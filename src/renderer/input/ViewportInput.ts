@@ -1,5 +1,5 @@
 import type { Camera } from '../camera';
-import type { SimulationCommands } from '../commands/SimulationCommands';
+import type { EditorController } from '../editor/EditorController';
 import type { PixiWebglRenderer } from '../render/PixiWebglRenderer';
 
 export interface ViewportInputHandlers {
@@ -11,30 +11,33 @@ export interface ViewportInputHandlers {
   onOpenScene: () => void;
   onSaveScene: () => void;
   onSaveSceneAs: () => void;
+  onDelete: () => void;
+  onEscape: () => void;
+  onContextMenu: (clientX: number, clientY: number, worldX: number, worldY: number) => void;
+  onPreviewLabel: (text: string, clientX: number, clientY: number) => void;
 }
 
 export class ViewportInput {
-  private dragging = false;
   private panning = false;
   private lastPanX = 0;
   private lastPanY = 0;
   private readonly canvas: HTMLCanvasElement;
   private readonly camera: Camera;
   private readonly renderer: PixiWebglRenderer;
-  private readonly commands: SimulationCommands;
+  private readonly editor: EditorController;
   private readonly handlers: ViewportInputHandlers;
 
   constructor(
     canvas: HTMLCanvasElement,
     camera: Camera,
     renderer: PixiWebglRenderer,
-    commands: SimulationCommands,
+    editor: EditorController,
     handlers: ViewportInputHandlers,
   ) {
     this.canvas = canvas;
     this.camera = camera;
     this.renderer = renderer;
-    this.commands = commands;
+    this.editor = editor;
     this.handlers = handlers;
   }
 
@@ -45,6 +48,7 @@ export class ViewportInput {
     this.canvas.addEventListener('pointercancel', this.onPointerCancel);
     this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
     this.canvas.addEventListener('auxclick', this.onAuxClick);
+    this.canvas.addEventListener('contextmenu', this.onContextMenu);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('blur', this.onBlur);
     window.addEventListener('resize', this.onResize);
@@ -57,12 +61,13 @@ export class ViewportInput {
     this.canvas.removeEventListener('pointercancel', this.onPointerCancel);
     this.canvas.removeEventListener('wheel', this.onWheel);
     this.canvas.removeEventListener('auxclick', this.onAuxClick);
+    this.canvas.removeEventListener('contextmenu', this.onContextMenu);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('blur', this.onBlur);
     window.removeEventListener('resize', this.onResize);
   }
 
-  private worldFromEvent(event: PointerEvent | WheelEvent): { x: number; y: number } {
+  private worldFromEvent(event: PointerEvent | WheelEvent | MouseEvent): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect();
     const size = this.renderer.size;
     return this.camera.screenToWorld(event.clientX - rect.left, event.clientY - rect.top, size.width, size.height);
@@ -83,8 +88,7 @@ export class ViewportInput {
     }
     if (event.button === 0) {
       const world = this.worldFromEvent(event);
-      this.dragging = true;
-      this.commands.pointerDown(world.x, world.y);
+      this.editor.pointerDown(world.x, world.y);
     }
   };
 
@@ -95,24 +99,25 @@ export class ViewportInput {
       this.lastPanY = event.clientY;
       return;
     }
-    if (this.dragging) {
-      const world = this.worldFromEvent(event);
-      this.commands.pointerMove(world.x, world.y);
-    }
+    const world = this.worldFromEvent(event);
+    this.editor.pointerMove(world.x, world.y);
+    this.handlers.onPreviewLabel(this.editor.previewLabel, event.clientX, event.clientY);
   };
 
-  private readonly endPointer = (): void => {
-    if (this.dragging) {
-      this.commands.pointerUp();
+  private readonly endPointer = (event: PointerEvent): void => {
+    if (this.panning) {
+      this.panning = false;
+      return;
     }
-    this.dragging = false;
-    this.panning = false;
+    const world = this.worldFromEvent(event);
+    this.editor.pointerUp(world.x, world.y);
+    this.handlers.onPreviewLabel('', event.clientX, event.clientY);
   };
 
   private readonly onPointerCancel = (): void => {
-    this.commands.cancelDrag();
-    this.dragging = false;
+    this.editor.cancelAction();
     this.panning = false;
+    this.handlers.onPreviewLabel('', 0, 0);
   };
 
   private readonly onWheel = (event: WheelEvent): void => {
@@ -127,13 +132,22 @@ export class ViewportInput {
     event.preventDefault();
   };
 
+  private readonly onContextMenu = (event: MouseEvent): void => {
+    event.preventDefault();
+    const world = this.worldFromEvent(event);
+    this.handlers.onContextMenu(event.clientX, event.clientY, world.x, world.y);
+  };
+
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (event.repeat) {
       return;
     }
     const target = event.target as HTMLElement | null;
     const typing = target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA');
-    if (!typing && (event.ctrlKey || event.metaKey)) {
+    if (typing) {
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) {
       if (event.code === 'KeyN') {
         event.preventDefault();
         this.handlers.onNewScene();
@@ -163,12 +177,15 @@ export class ViewportInput {
       this.handlers.onStep();
     } else if (event.code === 'KeyF') {
       this.handlers.onFit();
+    } else if (event.code === 'Delete' || event.code === 'Backspace') {
+      this.handlers.onDelete();
+    } else if (event.code === 'Escape') {
+      this.handlers.onEscape();
     }
   };
 
   private readonly onBlur = (): void => {
-    this.commands.cancelDrag();
-    this.dragging = false;
+    this.editor.cancelAction();
     this.panning = false;
   };
 

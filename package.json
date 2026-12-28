@@ -18,6 +18,8 @@
     "test:core": "node scripts/run-core-test.mjs",
     "test:scene": "node scripts/run-scene-test.mjs",
     "test:render": "node scripts/run-render-coords-test.mjs",
+    "test:editor": "node scripts/run-editor-test.mjs",
+    "test:autotest": "node scripts/run-autotest.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "sandbox": "npm run dev",
     "benchmark:build": "node scripts/build-native.mjs --benchmark",

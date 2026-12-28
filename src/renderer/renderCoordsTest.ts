@@ -7,6 +7,7 @@ import {
   worldToBodyLocal,
   worldToScreen,
 } from './coords';
+import { pickBody } from './editor/hitTest';
 import type { DynamicBody, Snapshot, SnapshotHeader, StaticBody } from './protocol';
 import { PixiWebglRenderer } from './render/PixiWebglRenderer';
 
@@ -294,7 +295,9 @@ async function renderCase(
 ): Promise<void> {
   camera.x = pose.x;
   camera.y = pose.y;
-  camera.pixelsPerMeter = 72;
+  if (camera.pixelsPerMeter <= 0) {
+    camera.pixelsPerMeter = 72;
+  }
   renderer.draw(camera, [body], snapshotFor(pose, { staticGeneration: generation, ...header }));
 }
 
@@ -337,6 +340,41 @@ async function main(): Promise<void> {
     await renderCase(renderer, camera, testCase.body, testCase.pose, generation);
     compareRenderedShape(renderer, camera, testCase.body, testCase.pose, testCase.label);
   }
+
+  const scaleBody = rectBody(80, 0, 1.1, 0.28);
+  const scalePose: DynamicBody = { id: 80, x: 0.2, y: 0.9, angle: 30 * DEG, flags: 0 };
+  for (const ppm of [36, 108]) {
+    generation += 1;
+    camera.pixelsPerMeter = ppm;
+    await renderCase(renderer, camera, scaleBody, scalePose, generation);
+    compareRenderedShape(renderer, camera, scaleBody, scalePose, `dynamic rectangle 30deg at ${ppm} px/m`);
+  }
+  camera.pixelsPerMeter = 72;
+
+  const pickBodyDesc = rectBody(81, 0, 1.1, 0.28);
+  const pickPose: DynamicBody = { id: 81, x: 0.2, y: 0.9, angle: 30 * DEG, flags: 0 };
+  const pickScene = { staticBodies: [pickBodyDesc], snapshot: snapshotFor(pickPose) };
+  if (pickBody(pickScene, pickPose.x, pickPose.y) !== pickBodyDesc.id) {
+    fail('select missed the physics body center');
+  }
+  if (pickBody(pickScene, pickPose.x + 3, pickPose.y + 3) !== null) {
+    fail('select hit empty space');
+  }
+  const corner = physicsLocalToWorld(pickPose.x, pickPose.y, pickPose.angle, 0.82, 0.16);
+  if (pickBody(pickScene, corner.x, corner.y) !== pickBodyDesc.id) {
+    fail('select missed a rotated interior point');
+  }
+  for (const ppm of [36, 108]) {
+    camera.pixelsPerMeter = ppm;
+    camera.x = pickPose.x;
+    camera.y = pickPose.y;
+    const screen = camera.worldToScreen(corner.x, corner.y, renderer.size.width, renderer.size.height);
+    const world = camera.screenToWorld(screen.x, screen.y, renderer.size.width, renderer.size.height);
+    if (pickBody(pickScene, world.x, world.y) !== pickBodyDesc.id) {
+      fail(`select missed the body at ${ppm} px/m`);
+    }
+  }
+  camera.pixelsPerMeter = 72;
 
   const dragBody = rectBody(90, 0, 1.2, 0.35);
   const dragPose: DynamicBody = { id: 90, x: 0.15, y: 1.05, angle: 30 * DEG, flags: 8 };

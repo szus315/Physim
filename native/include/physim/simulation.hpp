@@ -43,6 +43,10 @@ class Simulation {
   void pointerMove(float x, float y);
   void pointerUp();
   void cancelDrag();
+  std::uint32_t spawnBody(const SceneBodyRecord& record);
+  bool destroyBody(std::uint32_t id);
+  bool setBodyTransform(std::uint32_t id, float x, float y, float angle);
+  bool setBodyKind(std::uint32_t id, BodyKind kind);
 
   Snapshot copySnapshot() const;
   std::vector<std::uint8_t> copySnapshotBytes() const;
@@ -67,6 +71,10 @@ class Simulation {
     LoadScene,
     NewEmpty,
     LoadDemo,
+    SpawnBody,
+    DestroyBody,
+    SetBodyTransform,
+    SetBodyKind,
   };
 
   struct SceneRequest {
@@ -77,6 +85,19 @@ class Simulation {
     SceneCapture capture{};
   };
 
+  struct BodyEditRequest {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool done = false;
+    bool ok = true;
+    std::uint32_t bodyId = 0;
+    SceneBodyRecord record{};
+    float x = 0.0f;
+    float y = 0.0f;
+    float angle = 0.0f;
+    BodyKind kind = BodyKind::Dynamic;
+  };
+
   struct Command {
     CommandType type = CommandType::Pause;
     SimulationParams params{};
@@ -85,6 +106,7 @@ class Simulation {
     std::string text;
     std::string extra;
     std::shared_ptr<SceneRequest> sceneRequest;
+    std::shared_ptr<BodyEditRequest> bodyRequest;
   };
 
   struct VisualState;
@@ -98,6 +120,7 @@ class Simulation {
   void applyLoadedScene(const SceneCapture& scene, bool asOpened);
   void resetProfiler();
   void finishSceneRequest(const std::shared_ptr<SceneRequest>& request, bool ok);
+  void finishBodyRequest(const std::shared_ptr<BodyEditRequest>& request, bool ok, std::uint32_t bodyId = 0);
   void publishStaticScene();
   void beginVisualSuite(const std::string& suiteName, const std::string& outputRoot);
   void advanceVisual(float dt);

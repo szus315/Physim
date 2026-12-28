@@ -1,6 +1,7 @@
 import { Application, Container, Graphics, Particle, ParticleContainer, Rectangle } from 'pixi.js';
 import type { Camera } from '../camera';
-import { physicsAngleToParticleRotation, worldContainerScale } from '../coords';
+import { physicsAngleToParticleRotation, physicsLocalToWorld, worldContainerScale } from '../coords';
+import type { EditorOverlayState } from '../editor/types';
 import { FlagSleeping, type Snapshot, type StaticBody } from '../protocol';
 import { parseRgb, ShapeAtlasSet } from './shapeAtlas';
 
@@ -90,7 +91,7 @@ export class PixiWebglRenderer {
     return { width: this.cssWidth, height: this.cssHeight };
   }
 
-  draw(camera: Camera, staticBodies: StaticBody[], snapshot: Snapshot | null): void {
+  draw(camera: Camera, staticBodies: StaticBody[], snapshot: Snapshot | null, editor?: EditorOverlayState): void {
     const started = performance.now();
     this.drawCallCount = 0;
     this.syncCamera(camera);
@@ -100,7 +101,7 @@ export class PixiWebglRenderer {
     }
     if (snapshot) {
       this.syncTransforms(snapshot);
-      this.syncDrag(camera, snapshot);
+      this.syncOverlay(camera, staticBodies, snapshot, editor);
     } else {
       this.overlay.clear();
     }
@@ -295,19 +296,117 @@ export class PixiWebglRenderer {
     }
   }
 
-  private syncDrag(camera: Camera, snapshot: Snapshot): void {
+  private syncOverlay(
+    camera: Camera,
+    staticBodies: StaticBody[],
+    snapshot: Snapshot,
+    editor?: EditorOverlayState,
+  ): void {
     this.overlay.clear();
-    if (!snapshot.header.dragActive) {
+    if (snapshot.header.dragActive) {
+      const a = camera.worldToScreen(snapshot.header.grabX, snapshot.header.grabY, this.cssWidth, this.cssHeight);
+      const b = camera.worldToScreen(snapshot.header.cursorX, snapshot.header.cursorY, this.cssWidth, this.cssHeight);
+      this.overlay.setStrokeStyle({ width: 2, color: 0xffd666, alpha: 0.95 });
+      this.overlay.moveTo(a.x, a.y);
+      this.overlay.lineTo(b.x, b.y);
+      this.overlay.stroke();
+      this.overlay.circle(a.x, a.y, 4);
+      this.overlay.fill({ color: 0xffe08a });
+    }
+    if (!editor) {
       return;
     }
-    const a = camera.worldToScreen(snapshot.header.grabX, snapshot.header.grabY, this.cssWidth, this.cssHeight);
-    const b = camera.worldToScreen(snapshot.header.cursorX, snapshot.header.cursorY, this.cssWidth, this.cssHeight);
-    this.overlay.setStrokeStyle({ width: 2, color: 0xffd666, alpha: 0.95 });
-    this.overlay.moveTo(a.x, a.y);
-    this.overlay.lineTo(b.x, b.y);
+    if (editor.selectedId !== null) {
+      const desc = staticBodies.find((body) => body.id === editor.selectedId);
+      const pose = snapshot.bodies.find((body) => body.id === editor.selectedId);
+      if (desc && pose) {
+        this.strokeBody(camera, desc, pose.x, pose.y, pose.angle, 0xe7f2ff, 2.4);
+      }
+    }
+    if (editor.preview) {
+      if (editor.preview.kind === 'circle') {
+        this.strokeCircle(camera, editor.preview.x, editor.preview.y, editor.preview.radius);
+      } else {
+        this.strokeBody(
+          camera,
+          {
+            id: 0,
+            shape: 1,
+            kind: 0,
+            heavy: false,
+            color: '',
+            radius: 0,
+            halfWidth: editor.preview.halfWidth,
+            halfHeight: editor.preview.halfHeight,
+            vertices: [
+              { x: -editor.preview.halfWidth, y: -editor.preview.halfHeight },
+              { x: editor.preview.halfWidth, y: -editor.preview.halfHeight },
+              { x: editor.preview.halfWidth, y: editor.preview.halfHeight },
+              { x: -editor.preview.halfWidth, y: editor.preview.halfHeight },
+            ],
+          },
+          editor.preview.x,
+          editor.preview.y,
+          0,
+          0xb1d6ff,
+          1.6,
+          true,
+        );
+      }
+    }
+  }
+
+  private strokeCircle(camera: Camera, x: number, y: number, radius: number): void {
+    const center = camera.worldToScreen(x, y, this.cssWidth, this.cssHeight);
+    this.overlay.circle(center.x, center.y, Math.max(1, radius * camera.pixelsPerMeter));
+    this.overlay.fill({ color: 0x86b7e5, alpha: 0.28 });
+    this.overlay.setStrokeStyle({ width: 1.6, color: 0xb1d6ff, alpha: 0.95 });
     this.overlay.stroke();
-    this.overlay.circle(a.x, a.y, 4);
-    this.overlay.fill({ color: 0xffe08a });
+  }
+
+  private strokeBody(
+    camera: Camera,
+    desc: StaticBody,
+    x: number,
+    y: number,
+    angle: number,
+    color: number,
+    width: number,
+    fill = false,
+  ): void {
+    if (desc.shape === 0) {
+      const center = camera.worldToScreen(x, y, this.cssWidth, this.cssHeight);
+      this.overlay.circle(center.x, center.y, Math.max(1, desc.radius * camera.pixelsPerMeter));
+      if (fill) {
+        this.overlay.fill({ color: 0x86b7e5, alpha: 0.28 });
+      }
+      this.overlay.setStrokeStyle({ width, color, alpha: 0.95 });
+      this.overlay.stroke();
+      return;
+    }
+    const vertices =
+      desc.vertices.length >= 3
+        ? desc.vertices
+        : [
+            { x: -desc.halfWidth, y: -desc.halfHeight },
+            { x: desc.halfWidth, y: -desc.halfHeight },
+            { x: desc.halfWidth, y: desc.halfHeight },
+            { x: -desc.halfWidth, y: desc.halfHeight },
+          ];
+    const first = physicsLocalToWorld(x, y, angle, vertices[0].x, vertices[0].y);
+    const start = camera.worldToScreen(first.x, first.y, this.cssWidth, this.cssHeight);
+    this.overlay.moveTo(start.x, start.y);
+    for (let i = 1; i < vertices.length; i += 1) {
+      const world = physicsLocalToWorld(x, y, angle, vertices[i].x, vertices[i].y);
+      const screen = camera.worldToScreen(world.x, world.y, this.cssWidth, this.cssHeight);
+      this.overlay.lineTo(screen.x, screen.y);
+    }
+    this.overlay.closePath();
+    if (fill) {
+      this.overlay.fill({ color: 0x86b7e5, alpha: 0.28 });
+    }
+    this.overlay.setStrokeStyle({ width, color, alpha: 0.95 });
+    this.overlay.stroke();
   }
 
   private clearBodies(): void {

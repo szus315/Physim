@@ -9,6 +9,10 @@ export function registerSceneIpc(session: SceneSession, getWindow: () => Browser
   ipcMain.handle('physim:newScene', () => session.newScene());
   ipcMain.handle('physim:openDemoScene', () => session.openDemo());
   ipcMain.handle('physim:setAutosaveInterval', (_event, seconds: number) => session.setAutosaveInterval(seconds));
+  ipcMain.handle('physim:getUiSettings', () => session.uiSettings());
+  ipcMain.handle('physim:setUiSettings', (_event, settings: { dialogs: Record<string, { x: number; y: number; open: boolean; collapsed: boolean }> }) =>
+    session.setUiSettings(settings),
+  );
   ipcMain.handle('physim:autosave', async (_event, camera: SceneCamera, force?: boolean) => session.autosave(camera, Boolean(force)));
 
   ipcMain.handle('physim:openScene', async (_event, requestedPath?: string) => {

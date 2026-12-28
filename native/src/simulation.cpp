@@ -155,6 +155,19 @@ void Simulation::finishSceneRequest(const std::shared_ptr<SceneRequest>& request
   request->cv.notify_one();
 }
 
+void Simulation::finishBodyRequest(const std::shared_ptr<BodyEditRequest>& request, bool ok, std::uint32_t bodyId) {
+  if (!request) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(request->mutex);
+    request->ok = ok;
+    request->bodyId = bodyId;
+    request->done = true;
+  }
+  request->cv.notify_one();
+}
+
 SceneCapture Simulation::captureScene() {
   auto request = std::make_shared<SceneRequest>();
   if (!running_.load()) {
@@ -260,6 +273,89 @@ void Simulation::cancelDrag() {
   Command command;
   command.type = CommandType::CancelDrag;
   enqueue(std::move(command));
+}
+
+std::uint32_t Simulation::spawnBody(const SceneBodyRecord& record) {
+  auto request = std::make_shared<BodyEditRequest>();
+  request->record = record;
+  if (!running_.load()) {
+    const std::uint32_t id = world_->spawnBody(record);
+    if (id != 0) {
+      publishStaticScene();
+      publishSnapshot(0.0f);
+    }
+    return id;
+  }
+  Command command;
+  command.type = CommandType::SpawnBody;
+  command.bodyRequest = request;
+  enqueue(std::move(command));
+  std::unique_lock<std::mutex> lock(request->mutex);
+  request->cv.wait(lock, [&]() { return request->done; });
+  return request->ok ? request->bodyId : 0;
+}
+
+bool Simulation::destroyBody(std::uint32_t id) {
+  auto request = std::make_shared<BodyEditRequest>();
+  request->bodyId = id;
+  if (!running_.load()) {
+    const bool ok = world_->destroyBody(id);
+    if (ok) {
+      publishStaticScene();
+      publishSnapshot(0.0f);
+    }
+    return ok;
+  }
+  Command command;
+  command.type = CommandType::DestroyBody;
+  command.bodyRequest = request;
+  enqueue(std::move(command));
+  std::unique_lock<std::mutex> lock(request->mutex);
+  request->cv.wait(lock, [&]() { return request->done; });
+  return request->ok;
+}
+
+bool Simulation::setBodyTransform(std::uint32_t id, float x, float y, float angle) {
+  auto request = std::make_shared<BodyEditRequest>();
+  request->bodyId = id;
+  request->x = x;
+  request->y = y;
+  request->angle = angle;
+  if (!running_.load()) {
+    const bool ok = world_->setBodyTransform(id, x, y, angle);
+    if (ok) {
+      publishSnapshot(0.0f);
+    }
+    return ok;
+  }
+  Command command;
+  command.type = CommandType::SetBodyTransform;
+  command.bodyRequest = request;
+  enqueue(std::move(command));
+  std::unique_lock<std::mutex> lock(request->mutex);
+  request->cv.wait(lock, [&]() { return request->done; });
+  return request->ok;
+}
+
+bool Simulation::setBodyKind(std::uint32_t id, BodyKind kind) {
+  auto request = std::make_shared<BodyEditRequest>();
+  request->bodyId = id;
+  request->kind = kind;
+  if (!running_.load()) {
+    const bool ok = world_->setBodyKind(id, kind);
+    if (ok) {
+      publishStaticScene();
+      publishSnapshot(0.0f);
+    }
+    return ok;
+  }
+  Command command;
+  command.type = CommandType::SetBodyKind;
+  command.bodyRequest = request;
+  enqueue(std::move(command));
+  std::unique_lock<std::mutex> lock(request->mutex);
+  request->cv.wait(lock, [&]() { return request->done; });
+  return request->ok;
 }
 
 void Simulation::startVisualSuite(const std::string& suiteName, const std::string& outputRoot) {
@@ -605,6 +701,56 @@ void Simulation::processCommands() {
         break;
       case CommandType::StartVisual:
         beginVisualSuite(command.text, command.extra);
+        break;
+      case CommandType::SpawnBody:
+        if (visualActive() || !command.bodyRequest) {
+          finishBodyRequest(command.bodyRequest, false);
+          break;
+        }
+        {
+          const std::uint32_t id = world_->spawnBody(command.bodyRequest->record);
+          if (id != 0) {
+            publishStaticScene();
+          }
+          finishBodyRequest(command.bodyRequest, id != 0, id);
+        }
+        break;
+      case CommandType::DestroyBody:
+        if (visualActive() || !command.bodyRequest) {
+          finishBodyRequest(command.bodyRequest, false);
+          break;
+        }
+        {
+          const bool ok = world_->destroyBody(command.bodyRequest->bodyId);
+          if (ok) {
+            publishStaticScene();
+          }
+          finishBodyRequest(command.bodyRequest, ok, command.bodyRequest->bodyId);
+        }
+        break;
+      case CommandType::SetBodyTransform:
+        if (visualActive() || !command.bodyRequest) {
+          finishBodyRequest(command.bodyRequest, false);
+          break;
+        }
+        finishBodyRequest(
+            command.bodyRequest,
+            world_->setBodyTransform(command.bodyRequest->bodyId, command.bodyRequest->x, command.bodyRequest->y,
+                                     command.bodyRequest->angle),
+            command.bodyRequest->bodyId);
+        break;
+      case CommandType::SetBodyKind:
+        if (visualActive() || !command.bodyRequest) {
+          finishBodyRequest(command.bodyRequest, false);
+          break;
+        }
+        {
+          const bool ok = world_->setBodyKind(command.bodyRequest->bodyId, command.bodyRequest->kind);
+          if (ok) {
+            publishStaticScene();
+          }
+          finishBodyRequest(command.bodyRequest, ok, command.bodyRequest->bodyId);
+        }
         break;
     }
   }

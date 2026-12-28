@@ -16,6 +16,7 @@ native/out/
 autotest-result.json
 scene-test-result.json
 render-coords-test-result.json
+editor-test-result.json
 benchmark-results/run-*
 benchmark-results/latest.txt
 benchmark-results/renderer-latest.txt

@@ -20,6 +20,20 @@ const api = {
   pointerMove: (x: number, y: number): Promise<void> => ipcRenderer.invoke('physim:pointerMove', x, y),
   pointerUp: (): Promise<void> => ipcRenderer.invoke('physim:pointerUp'),
   cancelDrag: (): Promise<void> => ipcRenderer.invoke('physim:cancelDrag'),
+  spawnBody: (desc: {
+    shape: number;
+    kind: number;
+    x: number;
+    y: number;
+    angle?: number;
+    radius?: number;
+    halfWidth?: number;
+    halfHeight?: number;
+  }): Promise<number> => ipcRenderer.invoke('physim:spawnBody', desc),
+  destroyBody: (id: number): Promise<boolean> => ipcRenderer.invoke('physim:destroyBody', id),
+  setBodyTransform: (id: number, x: number, y: number, angle: number): Promise<boolean> =>
+    ipcRenderer.invoke('physim:setBodyTransform', id, x, y, angle),
+  setBodyKind: (id: number, kind: number): Promise<boolean> => ipcRenderer.invoke('physim:setBodyKind', id, kind),
   startVisualSuite: (suite: string, outputRoot: string): Promise<void> =>
     ipcRenderer.invoke('physim:startVisualSuite', suite, outputRoot),
   getVisualStatus: (): Promise<string> => ipcRenderer.invoke('physim:getVisualStatus'),
@@ -33,6 +47,8 @@ const api = {
   autosave: (camera: { x: number; y: number; pixelsPerMeter: number }, force?: boolean): Promise<unknown> =>
     ipcRenderer.invoke('physim:autosave', camera, force),
   setAutosaveInterval: (seconds: number): Promise<number> => ipcRenderer.invoke('physim:setAutosaveInterval', seconds),
+  getUiSettings: (): Promise<unknown> => ipcRenderer.invoke('physim:getUiSettings'),
+  setUiSettings: (settings: unknown): Promise<unknown> => ipcRenderer.invoke('physim:setUiSettings', settings),
 };
 
 contextBridge.exposeInMainWorld('physim', api);

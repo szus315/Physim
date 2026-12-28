@@ -1,11 +1,26 @@
 import { Camera } from '../camera';
 import { SimulationCommands } from '../commands/SimulationCommands';
+import { EditorController } from '../editor/EditorController';
+import { findBody, pickBody } from '../editor/hitTest';
+import type { BodyKindUi, EditorTool } from '../editor/types';
 import { NativePhysicsGateway } from '../gateway/PhysicsGateway';
 import { ViewportInput } from '../input/ViewportInput';
 import { PerformanceProfiler } from '../profiler';
-import type { SnapshotHeader } from '../protocol';
+import type { SnapshotHeader, StaticBody } from '../protocol';
 import { PixiWebglRenderer } from '../render/PixiWebglRenderer';
 import { SceneModel } from '../scene/SceneModel';
+
+export interface SelectedBodyView {
+  id: number;
+  kind: number;
+  shape: number;
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  halfWidth: number;
+  halfHeight: number;
+}
 
 export interface SandboxHudState {
   fps: number;
@@ -13,6 +28,8 @@ export interface SandboxHudState {
   header: SnapshotHeader | null;
   error: string;
   paused: boolean;
+  selected: SelectedBodyView | null;
+  pixelsPerMeter: number;
 }
 
 export interface CameraState {
@@ -26,6 +43,7 @@ export class SandboxRuntime {
   readonly commands = new SimulationCommands();
   readonly profiler = new PerformanceProfiler();
   readonly scene = new SceneModel();
+  readonly editor: EditorController;
   private readonly gateway = new NativePhysicsGateway();
   private readonly renderer = new PixiWebglRenderer();
   private input: ViewportInput | null = null;
@@ -36,6 +54,11 @@ export class SandboxRuntime {
   private visualNote = '';
   private paused = false;
   private onHud: ((state: SandboxHudState) => void) | null = null;
+  private previewLabelEl: HTMLElement | null = null;
+
+  constructor() {
+    this.editor = new EditorController(this.scene, this.commands);
+  }
 
   async start(
     host: HTMLElement,
@@ -45,14 +68,19 @@ export class SandboxRuntime {
       onOpenScene: () => void;
       onSaveScene: () => void;
       onSaveSceneAs: () => void;
+      onContextMenu: (clientX: number, clientY: number, worldX: number, worldY: number) => void;
     },
   ): Promise<void> {
     this.onHud = onHud;
     await this.renderer.mount(host);
-    this.input = new ViewportInput(this.renderer.canvas, this.camera, this.renderer, this.commands, {
+    this.previewLabelEl = document.createElement('div');
+    this.previewLabelEl.className = 'preview-label';
+    host.appendChild(this.previewLabelEl);
+    this.input = new ViewportInput(this.renderer.canvas, this.camera, this.renderer, this.editor, {
       onTogglePause: () => {
         const next = !this.paused;
         this.paused = next;
+        this.editor.paused = next;
         void this.commands.setPaused(next);
       },
       onReset: () => {
@@ -62,7 +90,20 @@ export class SandboxRuntime {
         void this.commands.stepOnce();
       },
       onFit: () => this.applyFit(),
-      ...sessionHandlers,
+      onDelete: () => {
+        void this.editor.deleteSelected();
+      },
+      onEscape: () => {
+        this.editor.cancelAction();
+        this.editor.select(null);
+        sessionHandlers.onContextMenu(-1, -1, 0, 0);
+      },
+      onContextMenu: sessionHandlers.onContextMenu,
+      onPreviewLabel: (text, clientX, clientY) => this.showPreviewLabel(text, clientX, clientY),
+      onNewScene: sessionHandlers.onNewScene,
+      onOpenScene: sessionHandlers.onOpenScene,
+      onSaveScene: sessionHandlers.onSaveScene,
+      onSaveSceneAs: sessionHandlers.onSaveSceneAs,
     });
     this.input.attach();
     this.running = true;
@@ -76,12 +117,29 @@ export class SandboxRuntime {
     this.input?.detach();
     this.input = null;
     this.commands.cancelDrag();
+    this.previewLabelEl?.remove();
+    this.previewLabelEl = null;
     this.renderer.destroy();
   }
 
   setPaused(paused: boolean): void {
     this.paused = paused;
+    this.editor.paused = paused;
     void this.commands.setPaused(paused);
+  }
+
+  setTool(tool: EditorTool): void {
+    this.editor.setTool(tool);
+  }
+
+  setCreateKind(kind: BodyKindUi): void {
+    this.editor.setCreateKind(kind);
+  }
+
+  selectAt(worldX: number, worldY: number): number | null {
+    const id = pickBody(this.scene, worldX, worldY);
+    this.editor.select(id);
+    return id;
   }
 
   cameraState(): CameraState {
@@ -99,6 +157,52 @@ export class SandboxRuntime {
     this.fitted = false;
   }
 
+  fitScene(): void {
+    this.applyFit();
+  }
+
+  staticBody(id: number): StaticBody | undefined {
+    return this.scene.staticBodies.find((body) => body.id === id);
+  }
+
+  private selectedView(): SelectedBodyView | null {
+    if (this.editor.selectedId === null) {
+      return null;
+    }
+    const found = findBody(this.scene, this.editor.selectedId);
+    if (!found) {
+      this.editor.select(null);
+      return null;
+    }
+    return {
+      id: found.desc.id,
+      kind: found.desc.kind,
+      shape: found.desc.shape,
+      x: found.pose.x,
+      y: found.pose.y,
+      angle: found.pose.angle,
+      radius: found.desc.radius,
+      halfWidth: found.desc.halfWidth,
+      halfHeight: found.desc.halfHeight,
+    };
+  }
+
+  private showPreviewLabel(text: string, clientX: number, clientY: number): void {
+    if (!this.previewLabelEl) {
+      return;
+    }
+    if (!text) {
+      this.previewLabelEl.style.display = 'none';
+      return;
+    }
+    const host = this.previewLabelEl.parentElement;
+    const rect = host?.getBoundingClientRect();
+    this.previewLabelEl.style.display = 'block';
+    this.previewLabelEl.textContent = text;
+    this.previewLabelEl.style.left = `${clientX - (rect?.left ?? 0) + 12}px`;
+    this.previewLabelEl.style.top = `${clientY - (rect?.top ?? 0) + 12}px`;
+  }
+
   private applyFit(): void {
     const header = this.scene.snapshot?.header;
     const size = this.renderer.size;
@@ -108,6 +212,18 @@ export class SandboxRuntime {
       this.camera.fitBounds(-13.5, -1.6, 13.5, 15, size.width, size.height);
     }
     this.fitted = true;
+  }
+
+  private emitHud(): void {
+    this.onHud?.({
+      fps: this.profiler.fps,
+      frameMs: this.profiler.frameMs,
+      header: this.scene.snapshot?.header ?? null,
+      error: this.visualNote,
+      paused: this.paused,
+      selected: this.selectedView(),
+      pixelsPerMeter: this.camera.pixelsPerMeter,
+    });
   }
 
   private async tick(): Promise<void> {
@@ -146,31 +262,21 @@ export class SandboxRuntime {
       }
       const snapshot = await this.gateway.loadSnapshot();
       this.scene.replaceSnapshot(snapshot);
+      this.editor.paused = snapshot.header.paused;
+      this.paused = snapshot.header.paused;
       if (!this.fitted && snapshot.header.bodyCount > 0) {
         this.applyFit();
       }
-      this.renderer.draw(this.camera, this.scene.staticBodies, snapshot);
+      this.renderer.draw(this.camera, this.scene.staticBodies, snapshot, this.editor.overlay());
       const now = performance.now();
       if (now - this.hudStamp > 120) {
         this.hudStamp = now;
-        this.paused = snapshot.header.paused;
-        this.onHud?.({
-          fps: this.profiler.fps,
-          frameMs: this.profiler.frameMs,
-          header: snapshot.header,
-          error: this.visualNote,
-          paused: snapshot.header.paused,
-        });
+        this.emitHud();
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      this.onHud?.({
-        fps: this.profiler.fps,
-        frameMs: this.profiler.frameMs,
-        header: this.scene.snapshot?.header ?? null,
-        error: message,
-        paused: this.paused,
-      });
+      this.visualNote = message;
+      this.emitHud();
     }
     requestAnimationFrame(() => {
       void this.tick();

@@ -20,6 +20,19 @@ interface PhysimApi {
   pointerMove: (x: number, y: number) => Promise<void>;
   pointerUp: () => Promise<void>;
   cancelDrag: () => Promise<void>;
+  spawnBody: (desc: {
+    shape: number;
+    kind: number;
+    x: number;
+    y: number;
+    angle?: number;
+    radius?: number;
+    halfWidth?: number;
+    halfHeight?: number;
+  }) => Promise<number>;
+  destroyBody: (id: number) => Promise<boolean>;
+  setBodyTransform: (id: number, x: number, y: number, angle: number) => Promise<boolean>;
+  setBodyKind: (id: number, kind: number) => Promise<boolean>;
   startVisualSuite: (suite: string, outputRoot: string) => Promise<void>;
   getVisualStatus: () => Promise<string>;
   getLaunchMode: () => Promise<{ visual: boolean; suite: string }>;
@@ -43,6 +56,14 @@ interface PhysimApi {
     force?: boolean,
   ) => Promise<{ wrote: boolean }>;
   setAutosaveInterval: (seconds: number) => Promise<number>;
+  getUiSettings: () => Promise<{
+    dialogs: Record<string, { x: number; y: number; open: boolean; collapsed: boolean }>;
+  }>;
+  setUiSettings: (settings: {
+    dialogs: Record<string, { x: number; y: number; open: boolean; collapsed: boolean }>;
+  }) => Promise<{
+    dialogs: Record<string, { x: number; y: number; open: boolean; collapsed: boolean }>;
+  }>;
 }
 
 interface SessionBootstrap {

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { registerSceneIpc } from './sceneIpc';
 import { SceneSession } from './sceneSession';
+import { runEditorTest } from './editorTest';
 import { runSceneTest } from './sceneTest';
 import type { NativeSceneCapture } from './sceneDocument';
 
@@ -17,6 +18,10 @@ type NativeAddon = {
   pointerMove: (x: number, y: number) => void;
   pointerUp: () => void;
   cancelDrag: () => void;
+  spawnBody: (desc: Record<string, unknown>) => number;
+  destroyBody: (id: number) => boolean;
+  setBodyTransform: (id: number, x: number, y: number, angle: number) => boolean;
+  setBodyKind: (id: number, kind: number) => boolean;
   getSnapshot: () => Buffer;
   getStaticScene: () => Buffer;
   getStaticGeneration: () => number;
@@ -255,6 +260,10 @@ async function runAutotest(): Promise<void> {
       (async () => {
         const canvas = document.querySelector('canvas');
         if (!canvas) return { error: 'no canvas' };
+        const dragTool = document.querySelector('button[title="Физическое перетаскивание"]');
+        if (dragTool instanceof HTMLElement) {
+          dragTool.click();
+        }
         const rect = canvas.getBoundingClientRect();
         const samples = [
           [0.35, 0.58],
@@ -320,7 +329,8 @@ app.whenReady().then(() => {
     const skipSession =
       process.env.PHYSIM_AUTOTEST === '1' ||
       process.env.PHYSIM_VISUAL === '1' ||
-      process.env.PHYSIM_SCENE_TEST === '1';
+      process.env.PHYSIM_SCENE_TEST === '1' ||
+      process.env.PHYSIM_EDITOR_TEST === '1';
     sceneSession = new SceneSession(app.getPath('userData'), native);
     if (!skipSession) {
       sceneSession.bootstrap();
@@ -332,7 +342,6 @@ app.whenReady().then(() => {
         .catch(() => app.exit(1));
       return;
     }
-
     ipcMain.handle('physim:getSnapshot', () => requireNative().getSnapshot());
     ipcMain.handle('physim:getStaticScene', () => requireNative().getStaticScene());
     ipcMain.handle('physim:getStaticGeneration', () => requireNative().getStaticGeneration());
@@ -354,9 +363,32 @@ app.whenReady().then(() => {
     ipcMain.handle('physim:pointerMove', (_event, x: number, y: number) => requireNative().pointerMove(x, y));
     ipcMain.handle('physim:pointerUp', () => requireNative().pointerUp());
     ipcMain.handle('physim:cancelDrag', () => requireNative().cancelDrag());
+    ipcMain.handle('physim:spawnBody', (_event, desc: Record<string, unknown>) => requireNative().spawnBody(desc));
+    ipcMain.handle('physim:destroyBody', (_event, id: number) => requireNative().destroyBody(id));
+    ipcMain.handle(
+      'physim:setBodyTransform',
+      (_event, id: number, x: number, y: number, angle: number) => requireNative().setBodyTransform(id, x, y, angle),
+    );
+    ipcMain.handle('physim:setBodyKind', (_event, id: number, kind: number) => requireNative().setBodyKind(id, kind));
   }
 
   createWindow();
+
+  if (process.env.PHYSIM_EDITOR_TEST === '1') {
+    const session = sceneSession;
+    const addon = native;
+    mainWindow?.webContents.on('did-finish-load', () => {
+      setTimeout(() => {
+        if (!session || !addon || !mainWindow) {
+          app.exit(1);
+          return;
+        }
+        void runEditorTest(session, addon, app.getPath('userData'), (script) => mainWindow!.webContents.executeJavaScript(script))
+          .then(() => app.exit(0))
+          .catch(() => app.exit(1));
+      }, 800);
+    });
+  }
 });
 
 app.on('window-all-closed', () => {
@@ -372,6 +404,7 @@ app.on('before-quit', (event) => {
     !sceneSession ||
     process.env.PHYSIM_AUTOTEST === '1' ||
     process.env.PHYSIM_SCENE_TEST === '1' ||
+    process.env.PHYSIM_EDITOR_TEST === '1' ||
     process.env.PHYSIM_RENDER_COORDS_TEST === '1'
   ) {
     native?.stop();

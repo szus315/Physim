@@ -81,6 +81,54 @@ Napi::Value CancelDrag(const Napi::CallbackInfo& info) {
   return info.Env().Undefined();
 }
 
+physim::SceneBodyRecord spawnRecordFromJs(const Napi::Object& item) {
+  physim::SceneBodyRecord body;
+  body.desc.shape = static_cast<physim::ShapeKind>(item.Get("shape").As<Napi::Number>().Uint32Value());
+  body.desc.kind = static_cast<physim::BodyKind>(item.Get("kind").As<Napi::Number>().Uint32Value());
+  body.x = item.Get("x").As<Napi::Number>().FloatValue();
+  body.y = item.Get("y").As<Napi::Number>().FloatValue();
+  body.angle = item.Has("angle") ? item.Get("angle").As<Napi::Number>().FloatValue() : 0.0f;
+  body.desc.radius = item.Has("radius") ? item.Get("radius").As<Napi::Number>().FloatValue() : 0.0f;
+  body.desc.halfWidth = item.Has("halfWidth") ? item.Get("halfWidth").As<Napi::Number>().FloatValue() : 0.0f;
+  body.desc.halfHeight = item.Has("halfHeight") ? item.Get("halfHeight").As<Napi::Number>().FloatValue() : 0.0f;
+  if (item.Has("color") && item.Get("color").IsObject()) {
+    const Napi::Object color = item.Get("color").As<Napi::Object>();
+    body.desc.color.r = static_cast<std::uint8_t>(color.Get("r").As<Napi::Number>().Uint32Value());
+    body.desc.color.g = static_cast<std::uint8_t>(color.Get("g").As<Napi::Number>().Uint32Value());
+    body.desc.color.b = static_cast<std::uint8_t>(color.Get("b").As<Napi::Number>().Uint32Value());
+  } else if (body.desc.kind == physim::BodyKind::Static) {
+    body.desc.color = {101, 116, 135};
+  } else {
+    body.desc.color = {121, 169, 189};
+  }
+  body.density = 1.0f;
+  body.friction = body.desc.kind == physim::BodyKind::Static ? 0.7f : 0.4f;
+  body.restitution = body.desc.kind == physim::BodyKind::Static ? 0.05f : 0.1f;
+  body.awake = true;
+  return body;
+}
+
+Napi::Value SpawnBody(const Napi::CallbackInfo& info) {
+  const physim::SceneBodyRecord record = spawnRecordFromJs(info[0].As<Napi::Object>());
+  return Napi::Number::New(info.Env(), sim().spawnBody(record));
+}
+
+Napi::Value DestroyBody(const Napi::CallbackInfo& info) {
+  return Napi::Boolean::New(info.Env(), sim().destroyBody(info[0].As<Napi::Number>().Uint32Value()));
+}
+
+Napi::Value SetBodyTransform(const Napi::CallbackInfo& info) {
+  return Napi::Boolean::New(
+      info.Env(),
+      sim().setBodyTransform(info[0].As<Napi::Number>().Uint32Value(), info[1].As<Napi::Number>().FloatValue(),
+                             info[2].As<Napi::Number>().FloatValue(), info[3].As<Napi::Number>().FloatValue()));
+}
+
+Napi::Value SetBodyKind(const Napi::CallbackInfo& info) {
+  const auto kind = static_cast<physim::BodyKind>(info[1].As<Napi::Number>().Uint32Value());
+  return Napi::Boolean::New(info.Env(), sim().setBodyKind(info[0].As<Napi::Number>().Uint32Value(), kind));
+}
+
 Napi::Buffer<std::uint8_t> bytesToBuffer(Napi::Env env, const std::vector<std::uint8_t>& bytes) {
   Napi::Buffer<std::uint8_t> buffer = Napi::Buffer<std::uint8_t>::Copy(env, bytes.data(), bytes.size());
   return buffer;
@@ -288,6 +336,10 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("pointerMove", Napi::Function::New(env, PointerMove));
   exports.Set("pointerUp", Napi::Function::New(env, PointerUp));
   exports.Set("cancelDrag", Napi::Function::New(env, CancelDrag));
+  exports.Set("spawnBody", Napi::Function::New(env, SpawnBody));
+  exports.Set("destroyBody", Napi::Function::New(env, DestroyBody));
+  exports.Set("setBodyTransform", Napi::Function::New(env, SetBodyTransform));
+  exports.Set("setBodyKind", Napi::Function::New(env, SetBodyKind));
   exports.Set("getSnapshot", Napi::Function::New(env, GetSnapshot));
   exports.Set("getStaticScene", Napi::Function::New(env, GetStaticScene));
   exports.Set("getStaticGeneration", Napi::Function::New(env, GetStaticGeneration));

@@ -209,6 +209,58 @@ int main() {
     }
   }
 
+  world.loadEmptyScene();
+  SceneBodyRecord spawnedCircle;
+  spawnedCircle.desc.shape = ShapeKind::Circle;
+  spawnedCircle.desc.kind = BodyKind::Dynamic;
+  spawnedCircle.desc.radius = 0.4f;
+  spawnedCircle.x = 1.0f;
+  spawnedCircle.y = 2.0f;
+  const std::uint32_t circleId = world.spawnBody(spawnedCircle);
+  SceneBodyRecord spawnedBox;
+  spawnedBox.desc.shape = ShapeKind::Box;
+  spawnedBox.desc.kind = BodyKind::Static;
+  spawnedBox.desc.halfWidth = 0.8f;
+  spawnedBox.desc.halfHeight = 0.3f;
+  spawnedBox.x = -1.5f;
+  spawnedBox.y = 0.5f;
+  spawnedBox.angle = 0.4f;
+  const std::uint32_t boxId = world.spawnBody(spawnedBox);
+  if (circleId == 0 || boxId == 0 || world.staticBodies().size() != 2) {
+    return fail("spawn body");
+  }
+  if (!world.setBodyTransform(circleId, 1.25f, 2.5f, 0.3f)) {
+    return fail("move spawned body");
+  }
+  if (!world.setBodyKind(boxId, BodyKind::Dynamic)) {
+    return fail("change body kind");
+  }
+  SceneCapture edited;
+  world.captureScene(edited);
+  if (edited.bodies.size() != 2) {
+    return fail("edited capture count");
+  }
+  const SceneBodyRecord* capturedCircle = nullptr;
+  const SceneBodyRecord* capturedBox = nullptr;
+  for (const SceneBodyRecord& body : edited.bodies) {
+    if (body.desc.id == circleId) {
+      capturedCircle = &body;
+    }
+    if (body.desc.id == boxId) {
+      capturedBox = &body;
+    }
+  }
+  if (!capturedCircle || std::fabs(capturedCircle->x - 1.25f) > 1.0e-4f || std::fabs(capturedCircle->y - 2.5f) > 1.0e-4f ||
+      std::fabs(capturedCircle->angle - 0.3f) > 2.0e-3f) {
+    return fail("edited circle transform");
+  }
+  if (!capturedBox || capturedBox->desc.kind != BodyKind::Dynamic) {
+    return fail("edited box kind");
+  }
+  if (!world.destroyBody(circleId) || world.staticBodies().size() != 1) {
+    return fail("destroy body");
+  }
+
   world.destroy();
 
   Simulation sim;
@@ -246,6 +298,33 @@ int main() {
   std::this_thread::sleep_for(std::chrono::milliseconds(40));
   sim.requestSingleStep();
   std::this_thread::sleep_for(std::chrono::milliseconds(40));
+  sim.newEmptyScene();
+  std::this_thread::sleep_for(std::chrono::milliseconds(40));
+  SceneBodyRecord liveCircle;
+  liveCircle.desc.shape = ShapeKind::Circle;
+  liveCircle.desc.kind = BodyKind::Dynamic;
+  liveCircle.desc.radius = 0.35f;
+  liveCircle.x = 0.0f;
+  liveCircle.y = 3.0f;
+  const std::uint32_t liveId = sim.spawnBody(liveCircle);
+  if (liveId == 0) {
+    sim.stop();
+    return fail("simulation spawn");
+  }
+  if (!sim.setBodyTransform(liveId, 0.5f, 3.2f, 0.2f) || !sim.setBodyKind(liveId, BodyKind::Static)) {
+    sim.stop();
+    return fail("simulation edit");
+  }
+  const SceneCapture liveCapture = sim.captureScene();
+  if (liveCapture.bodies.size() != 1 || liveCapture.bodies[0].desc.kind != BodyKind::Static ||
+      std::fabs(liveCapture.bodies[0].x - 0.5f) > 1.0e-3f) {
+    sim.stop();
+    return fail("simulation capture after edit");
+  }
+  if (!sim.destroyBody(liveId) || !sim.captureScene().bodies.empty()) {
+    sim.stop();
+    return fail("simulation destroy");
+  }
   sim.stop();
 
   std::cout << "physim_core_test ok: " << dynamicCount << " dynamic bodies, contacts=" << header->contactCount

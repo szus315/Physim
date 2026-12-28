@@ -27,6 +27,11 @@ class PhysicsWorld {
   void captureScene(SceneCapture& out) const;
   bool loadScene(const SceneCapture& scene);
   void loadEmptyScene();
+  std::uint32_t spawnBody(const SceneBodyRecord& record);
+  bool destroyBody(std::uint32_t id);
+  bool setBodyTransform(std::uint32_t id, float x, float y, float angle);
+  bool setBodyKind(std::uint32_t id, BodyKind kind);
+  std::uint32_t nextBodyId() const;
 
   void setGravity(float gravityY);
   void setCcd(bool enabled);
@@ -56,6 +61,8 @@ class PhysicsWorld {
   void* nativeWorldHandle() const;
 
  private:
+  bool addBody(const SceneBodyRecord& record);
+  void rebuildIdIndex();
   struct Impl;
   Impl* impl_ = nullptr;
   std::vector<BodyStaticDesc> staticBodies_;

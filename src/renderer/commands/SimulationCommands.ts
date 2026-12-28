@@ -45,4 +45,29 @@ export class SimulationCommands {
   cancelDrag(): void {
     void window.physim.cancelDrag();
   }
+
+  spawnBody(desc: {
+    shape: number;
+    kind: number;
+    x: number;
+    y: number;
+    angle?: number;
+    radius?: number;
+    halfWidth?: number;
+    halfHeight?: number;
+  }): Promise<number> {
+    return window.physim.spawnBody(desc);
+  }
+
+  destroyBody(id: number): Promise<boolean> {
+    return window.physim.destroyBody(id);
+  }
+
+  setBodyTransform(id: number, x: number, y: number, angle: number): Promise<boolean> {
+    return window.physim.setBodyTransform(id, x, y, angle);
+  }
+
+  setBodyKind(id: number, kind: number): Promise<boolean> {
+    return window.physim.setBodyKind(id, kind);
+  }
 }

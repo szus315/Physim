@@ -15,6 +15,17 @@ import { atomicWriteFile, ensureDir, fileExists, readTextFile } from './sceneFil
 
 export type SceneOrigin = 'demo' | 'empty' | 'file' | 'untitled';
 
+export interface DialogPersistState {
+  x: number;
+  y: number;
+  open: boolean;
+  collapsed: boolean;
+}
+
+export interface UiSettings {
+  dialogs: Record<string, DialogPersistState>;
+}
+
 export interface SessionState {
   autosaveIntervalSec: number;
   recentScenes: string[];
@@ -24,6 +35,7 @@ export interface SessionState {
   sceneName: string;
   origin: SceneOrigin;
   camera: SceneCamera;
+  ui: UiSettings;
 }
 
 export interface SessionBootstrap {
@@ -51,6 +63,28 @@ export interface NativeSceneApi {
 }
 
 const MAX_RECENT = 8;
+
+function sanitizeUiSettings(raw: unknown): UiSettings {
+  const dialogs: Record<string, DialogPersistState> = {};
+  if (!raw || typeof raw !== 'object' || !('dialogs' in raw) || typeof (raw as UiSettings).dialogs !== 'object') {
+    return { dialogs };
+  }
+  for (const [id, value] of Object.entries((raw as UiSettings).dialogs ?? {})) {
+    if (!value || typeof value !== 'object') {
+      continue;
+    }
+    if (!Number.isFinite(value.x) || !Number.isFinite(value.y)) {
+      continue;
+    }
+    dialogs[id] = {
+      x: value.x,
+      y: value.y,
+      open: Boolean(value.open),
+      collapsed: Boolean(value.collapsed),
+    };
+  }
+  return { dialogs };
+}
 
 function defaultSimulation(): SceneSimulation {
   return {
@@ -85,6 +119,7 @@ export class SceneSession {
       sceneName: 'Демонстрационная сцена',
       origin: 'demo',
       camera: { ...DEFAULT_CAMERA },
+      ui: { dialogs: {} },
     };
   }
 
@@ -281,6 +316,16 @@ export class SceneSession {
     this.state.recentScenes = [filePath, ...this.state.recentScenes.filter((item) => item !== filePath)].slice(0, MAX_RECENT);
   }
 
+  uiSettings(): UiSettings {
+    return { dialogs: { ...this.state.ui.dialogs } };
+  }
+
+  setUiSettings(settings: UiSettings): UiSettings {
+    this.state.ui = sanitizeUiSettings(settings);
+    this.persistState();
+    return this.uiSettings();
+  }
+
   private persistState(): void {
     ensureDir(this.sessionDir());
     atomicWriteFile(this.statePath(), `${JSON.stringify(this.state, null, 2)}\n`);
@@ -304,6 +349,7 @@ export class SceneSession {
         sceneName: typeof raw.sceneName === 'string' ? raw.sceneName : 'Сцена',
         origin: raw.origin === 'empty' || raw.origin === 'file' || raw.origin === 'untitled' ? raw.origin : 'demo',
         camera: raw.camera && Number.isFinite(raw.camera.x) ? raw.camera : { ...DEFAULT_CAMERA },
+        ui: sanitizeUiSettings(raw.ui),
       };
     } catch {
       return null;
