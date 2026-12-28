@@ -143,6 +143,92 @@ void Simulation::setParams(const SimulationParams& params) {
   enqueue(std::move(command));
 }
 
+void Simulation::finishSceneRequest(const std::shared_ptr<SceneRequest>& request, bool ok) {
+  if (!request) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(request->mutex);
+    request->ok = ok;
+    request->done = true;
+  }
+  request->cv.notify_one();
+}
+
+SceneCapture Simulation::captureScene() {
+  auto request = std::make_shared<SceneRequest>();
+  if (!running_.load()) {
+    world_->captureScene(request->capture);
+    request->capture.params = params_;
+    return request->capture;
+  }
+  Command command;
+  command.type = CommandType::CaptureScene;
+  command.sceneRequest = request;
+  enqueue(std::move(command));
+  std::unique_lock<std::mutex> lock(request->mutex);
+  request->cv.wait(lock, [&]() { return request->done; });
+  return request->capture;
+}
+
+bool Simulation::loadScene(const SceneCapture& scene) {
+  auto request = std::make_shared<SceneRequest>();
+  request->capture = scene;
+  if (!running_.load()) {
+    applyLoadedScene(scene, true);
+    return true;
+  }
+  Command command;
+  command.type = CommandType::LoadScene;
+  command.sceneRequest = request;
+  enqueue(std::move(command));
+  std::unique_lock<std::mutex> lock(request->mutex);
+  request->cv.wait(lock, [&]() { return request->done; });
+  return request->ok;
+}
+
+void Simulation::newEmptyScene() {
+  auto request = std::make_shared<SceneRequest>();
+  if (!running_.load()) {
+    origin_ = SceneOrigin::Empty;
+    openedScene_ = {};
+    openedScene_.params = params_;
+    world_->destroy();
+    world_->createEmpty(params_);
+    world_->loadEmptyScene();
+    publishStaticScene();
+    resetProfiler();
+    paused_.store(true);
+    return;
+  }
+  Command command;
+  command.type = CommandType::NewEmpty;
+  command.sceneRequest = request;
+  enqueue(std::move(command));
+  std::unique_lock<std::mutex> lock(request->mutex);
+  request->cv.wait(lock, [&]() { return request->done; });
+}
+
+void Simulation::loadDemoScene() {
+  auto request = std::make_shared<SceneRequest>();
+  if (!running_.load()) {
+    origin_ = SceneOrigin::Demo;
+    world_->destroy();
+    world_->create(params_);
+    world_->captureScene(openedScene_);
+    openedScene_.params = params_;
+    publishStaticScene();
+    resetProfiler();
+    return;
+  }
+  Command command;
+  command.type = CommandType::LoadDemo;
+  command.sceneRequest = request;
+  enqueue(std::move(command));
+  std::unique_lock<std::mutex> lock(request->mutex);
+  request->cv.wait(lock, [&]() { return request->done; });
+}
+
 void Simulation::pointerDown(float x, float y) {
   {
     std::lock_guard<std::mutex> lock(pointerMutex_);
@@ -233,11 +319,45 @@ void Simulation::publishStaticScene() {
   latestStaticBytes_ = encodeStaticScene(staticGeneration_, world_->staticBodies());
 }
 
-void Simulation::recreateWorld() {
+void Simulation::recreateWorld(bool restoreLive) {
+  SceneCapture live;
+  if (restoreLive) {
+    world_->captureScene(live);
+    live.params = params_;
+  }
   world_->destroy();
-  world_->create(params_);
+  world_->createEmpty(params_);
+  if (restoreLive) {
+    world_->loadScene(live);
+  } else if (origin_ == SceneOrigin::Demo) {
+    world_->rebuildDemoScene();
+    world_->captureScene(openedScene_);
+    openedScene_.params = params_;
+  } else if (origin_ == SceneOrigin::Empty) {
+    world_->loadEmptyScene();
+  } else {
+    world_->loadScene(openedScene_);
+  }
   publishStaticScene();
   resetProfiler();
+}
+
+void Simulation::applyLoadedScene(const SceneCapture& scene, bool asOpened) {
+  params_ = sanitized(scene.params);
+  world_->destroy();
+  world_->createEmpty(params_);
+  world_->setGravity(params_.gravity);
+  world_->setCcd(params_.ccd);
+  world_->setSleeping(params_.sleeping);
+  world_->loadScene(scene);
+  if (asOpened) {
+    origin_ = SceneOrigin::Document;
+    openedScene_ = scene;
+    openedScene_.params = params_;
+  }
+  publishStaticScene();
+  resetProfiler();
+  paused_.store(true);
 }
 
 void Simulation::applyParams(const SimulationParams& params, bool rebuildWorld) {
@@ -246,7 +366,7 @@ void Simulation::applyParams(const SimulationParams& params, bool rebuildWorld) 
       resolveWorkerCount(params_.workerAuto, params_.workerCount) != resolveWorkerCount(next.workerAuto, next.workerCount);
   params_ = next;
   if (rebuildWorld || workersChanged) {
-    recreateWorld();
+    recreateWorld(true);
     return;
   }
   world_->setGravity(params_.gravity);
@@ -386,7 +506,8 @@ void Simulation::finishVisualSuite() {
   writeSuiteArtifacts(suite, visual_->outputDir);
   visual_->active = false;
   visual_->scenario.reset();
-  recreateWorld();
+  origin_ = SceneOrigin::Demo;
+  recreateWorld(false);
   std::ostringstream status;
   status << "{\"active\":false,\"finished\":true,\"correctness\":" << (suite.correctnessPassed ? "true" : "false")
          << ",\"outputDir\":\"" << jsonEscape(visual_->outputDir) << "\",\"tests\":" << suite.tests.size() << "}";
@@ -416,9 +537,57 @@ void Simulation::processCommands() {
         if (visualActive()) {
           break;
         }
-        world_->rebuildDemoScene();
+        if (origin_ == SceneOrigin::Demo) {
+          world_->rebuildDemoScene();
+        } else if (origin_ == SceneOrigin::Empty) {
+          world_->loadEmptyScene();
+        } else {
+          world_->loadScene(openedScene_);
+        }
         publishStaticScene();
         resetProfiler();
+        break;
+      case CommandType::CaptureScene:
+        if (command.sceneRequest) {
+          world_->captureScene(command.sceneRequest->capture);
+          command.sceneRequest->capture.params = params_;
+        }
+        finishSceneRequest(command.sceneRequest, true);
+        break;
+      case CommandType::LoadScene:
+        if (visualActive() || !command.sceneRequest) {
+          finishSceneRequest(command.sceneRequest, false);
+          break;
+        }
+        applyLoadedScene(command.sceneRequest->capture, true);
+        finishSceneRequest(command.sceneRequest, true);
+        break;
+      case CommandType::NewEmpty:
+        if (!visualActive()) {
+          origin_ = SceneOrigin::Empty;
+          openedScene_ = {};
+          openedScene_.params = params_;
+          world_->destroy();
+          world_->createEmpty(params_);
+          world_->loadEmptyScene();
+          publishStaticScene();
+          resetProfiler();
+          paused_.store(true);
+        }
+        finishSceneRequest(command.sceneRequest, !visualActive());
+        break;
+      case CommandType::LoadDemo:
+        if (!visualActive()) {
+          origin_ = SceneOrigin::Demo;
+          world_->destroy();
+          world_->createEmpty(params_);
+          world_->rebuildDemoScene();
+          world_->captureScene(openedScene_);
+          openedScene_.params = params_;
+          publishStaticScene();
+          resetProfiler();
+        }
+        finishSceneRequest(command.sceneRequest, !visualActive());
         break;
       case CommandType::SetParams:
         if (!visualActive()) {
@@ -507,7 +676,7 @@ void Simulation::publishSnapshot(float stepMs) {
 
 void Simulation::threadMain() {
   params_ = sanitized(params_);
-  recreateWorld();
+  recreateWorld(false);
   publishSnapshot(0.0f);
 
   auto lastWall = Clock::now();

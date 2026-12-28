@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physim/demo_scene.hpp"
+#include "physim/scene_capture.hpp"
 #include "physim/types.hpp"
 
 #include <cstdint>
@@ -23,6 +24,9 @@ class PhysicsWorld {
   void rebuildDemoScene();
   void clearBodies();
   void adoptScene(const DemoSceneResult& scene);
+  void captureScene(SceneCapture& out) const;
+  bool loadScene(const SceneCapture& scene);
+  void loadEmptyScene();
 
   void setGravity(float gravityY);
   void setCcd(bool enabled);

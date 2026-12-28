@@ -1,9 +1,11 @@
 #pragma once
 
+#include "physim/scene_capture.hpp"
 #include "physim/snapshot.hpp"
 #include "physim/types.hpp"
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -32,6 +34,10 @@ class Simulation {
   void requestSingleStep();
   void resetScene();
   void setParams(const SimulationParams& params);
+  SceneCapture captureScene();
+  bool loadScene(const SceneCapture& scene);
+  void newEmptyScene();
+  void loadDemoScene();
 
   void pointerDown(float x, float y);
   void pointerMove(float x, float y);
@@ -57,6 +63,18 @@ class Simulation {
     PointerUp,
     CancelDrag,
     StartVisual,
+    CaptureScene,
+    LoadScene,
+    NewEmpty,
+    LoadDemo,
+  };
+
+  struct SceneRequest {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool done = false;
+    bool ok = true;
+    SceneCapture capture{};
   };
 
   struct Command {
@@ -66,6 +84,7 @@ class Simulation {
     float y = 0.0f;
     std::string text;
     std::string extra;
+    std::shared_ptr<SceneRequest> sceneRequest;
   };
 
   struct VisualState;
@@ -75,8 +94,10 @@ class Simulation {
   void processCommands();
   void applyParams(const SimulationParams& params, bool rebuildWorld);
   void publishSnapshot(float stepMs);
-  void recreateWorld();
+  void recreateWorld(bool restoreLive);
+  void applyLoadedScene(const SceneCapture& scene, bool asOpened);
   void resetProfiler();
+  void finishSceneRequest(const std::shared_ptr<SceneRequest>& request, bool ok);
   void publishStaticScene();
   void beginVisualSuite(const std::string& suiteName, const std::string& outputRoot);
   void advanceVisual(float dt);
@@ -87,6 +108,9 @@ class Simulation {
   SimulationParams params_{};
   std::unique_ptr<PhysicsWorld> world_;
   std::unique_ptr<VisualState> visual_;
+  enum class SceneOrigin { Demo, Empty, Document };
+  SceneOrigin origin_ = SceneOrigin::Demo;
+  SceneCapture openedScene_{};
 
   mutable std::mutex commandMutex_;
   std::vector<Command> commands_;

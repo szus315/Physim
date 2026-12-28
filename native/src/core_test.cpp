@@ -1,4 +1,5 @@
 #include "physim/physics_world.hpp"
+#include "physim/scene_capture.hpp"
 #include "physim/simulation.hpp"
 #include "physim/snapshot.hpp"
 #include "physim/types.hpp"
@@ -154,6 +155,58 @@ int main() {
   world.pointerUp();
   if (world.dragState().active) {
     return fail("drag still active after pointerUp");
+  }
+
+  SceneCapture captured;
+  world.captureScene(captured);
+  if (captured.bodies.size() != bodies.size()) {
+    return fail("scene capture body count");
+  }
+  std::vector<BodyKinematics> beforeLoad;
+  world.captureKinematics(beforeLoad);
+  if (!world.loadScene(captured)) {
+    return fail("scene load");
+  }
+  std::vector<BodyKinematics> afterLoad;
+  world.captureKinematics(afterLoad);
+  if (afterLoad.size() != beforeLoad.size()) {
+    return fail("scene load body count");
+  }
+  for (std::size_t i = 0; i < beforeLoad.size(); ++i) {
+    if (afterLoad[i].id != beforeLoad[i].id) {
+      return fail("scene load body id");
+    }
+    if (std::fabs(afterLoad[i].x - beforeLoad[i].x) > 1.0e-4f || std::fabs(afterLoad[i].y - beforeLoad[i].y) > 1.0e-4f ||
+        std::fabs(afterLoad[i].angle - beforeLoad[i].angle) > 2.0e-3f) {
+      return fail("scene load transform");
+    }
+    if (std::fabs(afterLoad[i].vx - beforeLoad[i].vx) > 1.0e-3f || std::fabs(afterLoad[i].vy - beforeLoad[i].vy) > 1.0e-3f ||
+        std::fabs(afterLoad[i].omega - beforeLoad[i].omega) > 1.0e-3f) {
+      return fail("scene load velocity");
+    }
+  }
+  SceneCapture recaptured;
+  world.captureScene(recaptured);
+  if (recaptured.bodies.size() != captured.bodies.size()) {
+    return fail("scene recapture body count");
+  }
+  for (std::size_t i = 0; i < captured.bodies.size(); ++i) {
+    const SceneBodyRecord& a = captured.bodies[i];
+    const SceneBodyRecord& b = recaptured.bodies[i];
+    if (a.desc.id != b.desc.id || a.desc.shape != b.desc.shape || a.desc.kind != b.desc.kind) {
+      return fail("scene recapture identity");
+    }
+    if (std::fabs(a.density - b.density) > 1.0e-4f || std::fabs(a.friction - b.friction) > 1.0e-4f ||
+        std::fabs(a.restitution - b.restitution) > 1.0e-4f) {
+      return fail("scene recapture material");
+    }
+    if (a.desc.shape == ShapeKind::Circle && std::fabs(a.desc.radius - b.desc.radius) > 1.0e-5f) {
+      return fail("scene recapture circle radius");
+    }
+    if (a.desc.shape == ShapeKind::Box &&
+        (std::fabs(a.desc.halfWidth - b.desc.halfWidth) > 1.0e-5f || std::fabs(a.desc.halfHeight - b.desc.halfHeight) > 1.0e-5f)) {
+      return fail("scene recapture box size");
+    }
   }
 
   world.destroy();

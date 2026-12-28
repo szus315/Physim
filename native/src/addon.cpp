@@ -1,8 +1,11 @@
+#include "physim/scene_capture.hpp"
 #include "physim/simulation.hpp"
 
 #include <napi.h>
 
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -106,6 +109,174 @@ Napi::Value GetVisualStatus(const Napi::CallbackInfo& info) {
   return Napi::String::New(info.Env(), sim().visualStatusJson());
 }
 
+Napi::Object vec2ToJs(Napi::Env env, const physim::Vec2& v) {
+  Napi::Object obj = Napi::Object::New(env);
+  obj.Set("x", v.x);
+  obj.Set("y", v.y);
+  return obj;
+}
+
+Napi::Object captureToJs(Napi::Env env, const physim::SceneCapture& capture) {
+  Napi::Object root = Napi::Object::New(env);
+  Napi::Object bounds = Napi::Object::New(env);
+  bounds.Set("minX", capture.bounds.minX);
+  bounds.Set("minY", capture.bounds.minY);
+  bounds.Set("maxX", capture.bounds.maxX);
+  bounds.Set("maxY", capture.bounds.maxY);
+  root.Set("bounds", bounds);
+
+  Napi::Object params = Napi::Object::New(env);
+  params.Set("physicsHz", capture.params.physicsHz);
+  params.Set("timeScale", capture.params.timeScale);
+  params.Set("substeps", capture.params.substeps);
+  params.Set("gravity", capture.params.gravity);
+  params.Set("ccd", capture.params.ccd);
+  params.Set("sleeping", capture.params.sleeping);
+  params.Set("workerAuto", capture.params.workerAuto);
+  params.Set("workerCount", capture.params.workerCount);
+  params.Set("seed", capture.params.seed);
+  root.Set("simulation", params);
+
+  Napi::Array bodies = Napi::Array::New(env, capture.bodies.size());
+  for (std::size_t i = 0; i < capture.bodies.size(); ++i) {
+    const physim::SceneBodyRecord& body = capture.bodies[i];
+    Napi::Object item = Napi::Object::New(env);
+    item.Set("id", body.desc.id);
+    item.Set("shape", static_cast<int>(body.desc.shape));
+    item.Set("kind", static_cast<int>(body.desc.kind));
+    item.Set("heavy", body.desc.heavy);
+    Napi::Object color = Napi::Object::New(env);
+    color.Set("r", body.desc.color.r);
+    color.Set("g", body.desc.color.g);
+    color.Set("b", body.desc.color.b);
+    item.Set("color", color);
+    item.Set("radius", body.desc.radius);
+    item.Set("halfWidth", body.desc.halfWidth);
+    item.Set("halfHeight", body.desc.halfHeight);
+    Napi::Array vertices = Napi::Array::New(env, body.desc.vertices.size());
+    for (std::size_t v = 0; v < body.desc.vertices.size(); ++v) {
+      vertices.Set(v, vec2ToJs(env, body.desc.vertices[v]));
+    }
+    item.Set("vertices", vertices);
+    item.Set("x", body.x);
+    item.Set("y", body.y);
+    item.Set("angle", body.angle);
+    item.Set("vx", body.vx);
+    item.Set("vy", body.vy);
+    item.Set("omega", body.omega);
+    item.Set("density", body.density);
+    item.Set("friction", body.friction);
+    item.Set("restitution", body.restitution);
+    item.Set("mass", body.mass);
+    item.Set("inertia", body.inertia);
+    item.Set("linearDamping", body.linearDamping);
+    item.Set("angularDamping", body.angularDamping);
+    item.Set("awake", body.awake);
+    bodies.Set(i, item);
+  }
+  root.Set("bodies", bodies);
+  return root;
+}
+
+float numberField(const Napi::Object& obj, const char* name, float fallback) {
+  return obj.Has(name) ? obj.Get(name).As<Napi::Number>().FloatValue() : fallback;
+}
+
+int intField(const Napi::Object& obj, const char* name, int fallback) {
+  return obj.Has(name) ? obj.Get(name).As<Napi::Number>().Int32Value() : fallback;
+}
+
+bool boolField(const Napi::Object& obj, const char* name, bool fallback) {
+  return obj.Has(name) ? obj.Get(name).As<Napi::Boolean>().Value() : fallback;
+}
+
+physim::SceneCapture captureFromJs(const Napi::Object& root) {
+  physim::SceneCapture capture;
+  if (root.Has("bounds") && root.Get("bounds").IsObject()) {
+    const Napi::Object bounds = root.Get("bounds").As<Napi::Object>();
+    capture.bounds.minX = numberField(bounds, "minX", capture.bounds.minX);
+    capture.bounds.minY = numberField(bounds, "minY", capture.bounds.minY);
+    capture.bounds.maxX = numberField(bounds, "maxX", capture.bounds.maxX);
+    capture.bounds.maxY = numberField(bounds, "maxY", capture.bounds.maxY);
+  }
+  if (root.Has("simulation") && root.Get("simulation").IsObject()) {
+    const Napi::Object params = root.Get("simulation").As<Napi::Object>();
+    capture.params.physicsHz = numberField(params, "physicsHz", capture.params.physicsHz);
+    capture.params.timeScale = numberField(params, "timeScale", capture.params.timeScale);
+    capture.params.substeps = intField(params, "substeps", capture.params.substeps);
+    capture.params.gravity = numberField(params, "gravity", capture.params.gravity);
+    capture.params.ccd = boolField(params, "ccd", capture.params.ccd);
+    capture.params.sleeping = boolField(params, "sleeping", capture.params.sleeping);
+    capture.params.workerAuto = boolField(params, "workerAuto", capture.params.workerAuto);
+    capture.params.workerCount = intField(params, "workerCount", capture.params.workerCount);
+    capture.params.seed = params.Has("seed") ? params.Get("seed").As<Napi::Number>().Uint32Value() : capture.params.seed;
+  }
+  if (!root.Has("bodies") || !root.Get("bodies").IsArray()) {
+    return capture;
+  }
+  const Napi::Array bodies = root.Get("bodies").As<Napi::Array>();
+  capture.bodies.reserve(bodies.Length());
+  for (std::uint32_t i = 0; i < bodies.Length(); ++i) {
+    const Napi::Object item = bodies.Get(i).As<Napi::Object>();
+    physim::SceneBodyRecord body;
+    body.desc.id = item.Get("id").As<Napi::Number>().Uint32Value();
+    body.desc.shape = static_cast<physim::ShapeKind>(item.Get("shape").As<Napi::Number>().Uint32Value());
+    body.desc.kind = static_cast<physim::BodyKind>(item.Get("kind").As<Napi::Number>().Uint32Value());
+    body.desc.heavy = boolField(item, "heavy", false);
+    if (item.Has("color") && item.Get("color").IsObject()) {
+      const Napi::Object color = item.Get("color").As<Napi::Object>();
+      body.desc.color.r = static_cast<std::uint8_t>(intField(color, "r", 200));
+      body.desc.color.g = static_cast<std::uint8_t>(intField(color, "g", 200));
+      body.desc.color.b = static_cast<std::uint8_t>(intField(color, "b", 200));
+    }
+    body.desc.radius = numberField(item, "radius", 0.0f);
+    body.desc.halfWidth = numberField(item, "halfWidth", 0.0f);
+    body.desc.halfHeight = numberField(item, "halfHeight", 0.0f);
+    if (item.Has("vertices") && item.Get("vertices").IsArray()) {
+      const Napi::Array vertices = item.Get("vertices").As<Napi::Array>();
+      for (std::uint32_t v = 0; v < vertices.Length(); ++v) {
+        const Napi::Object vertex = vertices.Get(v).As<Napi::Object>();
+        body.desc.vertices.push_back({numberField(vertex, "x", 0.0f), numberField(vertex, "y", 0.0f)});
+      }
+    }
+    body.x = numberField(item, "x", 0.0f);
+    body.y = numberField(item, "y", 0.0f);
+    body.angle = numberField(item, "angle", 0.0f);
+    body.vx = numberField(item, "vx", 0.0f);
+    body.vy = numberField(item, "vy", 0.0f);
+    body.omega = numberField(item, "omega", 0.0f);
+    body.density = numberField(item, "density", 1.0f);
+    body.friction = numberField(item, "friction", 0.4f);
+    body.restitution = numberField(item, "restitution", 0.1f);
+    body.mass = numberField(item, "mass", 0.0f);
+    body.inertia = numberField(item, "inertia", 0.0f);
+    body.linearDamping = numberField(item, "linearDamping", 0.0f);
+    body.angularDamping = numberField(item, "angularDamping", 0.0f);
+    body.awake = boolField(item, "awake", true);
+    capture.bodies.push_back(std::move(body));
+  }
+  return capture;
+}
+
+Napi::Value CaptureScene(const Napi::CallbackInfo& info) {
+  return captureToJs(info.Env(), sim().captureScene());
+}
+
+Napi::Value LoadScene(const Napi::CallbackInfo& info) {
+  const physim::SceneCapture capture = captureFromJs(info[0].As<Napi::Object>());
+  return Napi::Boolean::New(info.Env(), sim().loadScene(capture));
+}
+
+Napi::Value NewEmptyScene(const Napi::CallbackInfo& info) {
+  sim().newEmptyScene();
+  return info.Env().Undefined();
+}
+
+Napi::Value LoadDemoScene(const Napi::CallbackInfo& info) {
+  sim().loadDemoScene();
+  return info.Env().Undefined();
+}
+
 Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("start", Napi::Function::New(env, Start));
   exports.Set("stop", Napi::Function::New(env, Stop));
@@ -122,6 +293,10 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("getStaticGeneration", Napi::Function::New(env, GetStaticGeneration));
   exports.Set("startVisualSuite", Napi::Function::New(env, StartVisualSuite));
   exports.Set("getVisualStatus", Napi::Function::New(env, GetVisualStatus));
+  exports.Set("captureScene", Napi::Function::New(env, CaptureScene));
+  exports.Set("loadScene", Napi::Function::New(env, LoadScene));
+  exports.Set("newEmptyScene", Napi::Function::New(env, NewEmptyScene));
+  exports.Set("loadDemoScene", Napi::Function::New(env, LoadDemoScene));
   return exports;
 }
 

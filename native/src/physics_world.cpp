@@ -118,6 +118,128 @@ void PhysicsWorld::rebuildDemoScene() {
   adoptScene(buildDemoScene(impl_->worldId, seed_));
 }
 
+void PhysicsWorld::loadEmptyScene() {
+  clearBodies();
+  bounds_ = {-16.0f, -2.0f, 16.0f, 16.0f};
+}
+
+void PhysicsWorld::captureScene(SceneCapture& out) const {
+  out.bounds = bounds_;
+  out.bodies.clear();
+  out.bodies.reserve(staticBodies_.size());
+  for (std::size_t i = 0; i < staticBodies_.size(); ++i) {
+    SceneBodyRecord record;
+    record.desc = staticBodies_[i];
+    if (i < impl_->bodies.size() && b2Body_IsValid(impl_->bodies[i])) {
+      const b2BodyId bodyId = impl_->bodies[i];
+      const b2Pos p = b2Body_GetPosition(bodyId);
+      const b2Vec2 v = b2Body_GetLinearVelocity(bodyId);
+      record.x = static_cast<float>(p.x);
+      record.y = static_cast<float>(p.y);
+      record.angle = b2Rot_GetAngle(b2Body_GetRotation(bodyId));
+      record.vx = v.x;
+      record.vy = v.y;
+      record.omega = b2Body_GetAngularVelocity(bodyId);
+      record.mass = b2Body_GetMass(bodyId);
+      record.inertia = b2Body_GetRotationalInertia(bodyId);
+      record.linearDamping = b2Body_GetLinearDamping(bodyId);
+      record.angularDamping = b2Body_GetAngularDamping(bodyId);
+      record.awake = b2Body_IsAwake(bodyId);
+      b2ShapeId shapeId = b2_nullShapeId;
+      if (b2Body_GetShapes(bodyId, &shapeId, 1) > 0) {
+        record.density = b2Shape_GetDensity(shapeId);
+        record.friction = b2Shape_GetFriction(shapeId);
+        record.restitution = b2Shape_GetRestitution(shapeId);
+      }
+    }
+    out.bodies.push_back(record);
+  }
+}
+
+bool PhysicsWorld::loadScene(const SceneCapture& scene) {
+  if (B2_IS_NULL(impl_->worldId)) {
+    return false;
+  }
+  pointerUp();
+  clearBodies();
+  bounds_ = scene.bounds;
+  staticBodies_.reserve(scene.bodies.size());
+  impl_->bodies.reserve(scene.bodies.size());
+
+  for (const SceneBodyRecord& record : scene.bodies) {
+    if (record.desc.id == 0 || !std::isfinite(record.x) || !std::isfinite(record.y) || !std::isfinite(record.angle) ||
+        !std::isfinite(record.vx) || !std::isfinite(record.vy) || !std::isfinite(record.omega)) {
+      clearBodies();
+      return false;
+    }
+
+    b2BodyDef bodyDef = b2DefaultBodyDef();
+    bodyDef.type = record.desc.kind == BodyKind::Static ? b2_staticBody : b2_dynamicBody;
+    bodyDef.position = {record.x, record.y};
+    bodyDef.rotation = b2MakeRot(record.angle);
+    bodyDef.linearVelocity = {record.vx, record.vy};
+    bodyDef.angularVelocity = record.omega;
+    bodyDef.linearDamping = record.linearDamping;
+    bodyDef.angularDamping = record.angularDamping;
+    const b2BodyId bodyId = b2CreateBody(impl_->worldId, &bodyDef);
+
+    b2ShapeDef shapeDef = b2DefaultShapeDef();
+    shapeDef.density = record.density;
+    shapeDef.material.friction = record.friction;
+    shapeDef.material.restitution = record.restitution;
+
+    if (record.desc.shape == ShapeKind::Circle) {
+      if (!(record.desc.radius > 0.0f) || !std::isfinite(record.desc.radius)) {
+        b2DestroyBody(bodyId);
+        clearBodies();
+        return false;
+      }
+      const b2Circle circle{{0.0f, 0.0f}, record.desc.radius};
+      b2CreateCircleShape(bodyId, &shapeDef, &circle);
+    } else if (record.desc.shape == ShapeKind::Box) {
+      if (!(record.desc.halfWidth > 0.0f) || !(record.desc.halfHeight > 0.0f)) {
+        b2DestroyBody(bodyId);
+        clearBodies();
+        return false;
+      }
+      const b2Polygon box = b2MakeBox(record.desc.halfWidth, record.desc.halfHeight);
+      b2CreatePolygonShape(bodyId, &shapeDef, &box);
+    } else {
+      if (record.desc.vertices.size() < 3 || record.desc.vertices.size() > 8) {
+        b2DestroyBody(bodyId);
+        clearBodies();
+        return false;
+      }
+      std::vector<b2Vec2> points;
+      points.reserve(record.desc.vertices.size());
+      for (const Vec2& vertex : record.desc.vertices) {
+        points.push_back({vertex.x, vertex.y});
+      }
+      const b2Hull hull = b2ComputeHull(points.data(), static_cast<int>(points.size()));
+      const b2Polygon poly = b2MakePolygon(&hull, 0.0f);
+      b2CreatePolygonShape(bodyId, &shapeDef, &poly);
+    }
+
+    b2Body_SetTransform(bodyId, {record.x, record.y}, b2MakeRot(record.angle));
+    b2Body_SetLinearVelocity(bodyId, {record.vx, record.vy});
+    b2Body_SetAngularVelocity(bodyId, record.omega);
+    b2Body_SetAwake(bodyId, record.awake);
+    b2Body_SetUserData(bodyId, reinterpret_cast<void*>(static_cast<uintptr_t>(record.desc.id)));
+
+    BodyStaticDesc desc = record.desc;
+    if (desc.shape == ShapeKind::Box && desc.vertices.empty()) {
+      desc.vertices = {{-desc.halfWidth, -desc.halfHeight},
+                       {desc.halfWidth, -desc.halfHeight},
+                       {desc.halfWidth, desc.halfHeight},
+                       {-desc.halfWidth, desc.halfHeight}};
+    }
+    staticBodies_.push_back(desc);
+    impl_->bodies.push_back(bodyId);
+    impl_->idToIndex[desc.id] = staticBodies_.size() - 1;
+  }
+  return true;
+}
+
 void PhysicsWorld::setGravity(float gravityY) {
   if (B2_IS_NON_NULL(impl_->worldId)) {
     b2World_SetGravity(impl_->worldId, {0.0f, -std::fabs(gravityY)});
