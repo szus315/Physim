@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { registerSceneIpc } from './sceneIpc';
 import { SceneSession } from './sceneSession';
+import { runEditorPerf } from './editorPerf';
 import { runEditorTest } from './editorTest';
 import { runSceneTest } from './sceneTest';
 import type { NativeSceneCapture, SceneCamera } from './sceneDocument';
@@ -36,8 +37,34 @@ type NativeAddon = {
   getSnapshot: () => Buffer;
   getStaticScene: () => Buffer;
   getStaticGeneration: () => number;
-  getFrame: (knownGeneration: number) => { snapshot: Buffer; staticScene: Buffer | null; sceneEpoch: number };
+  getFrame: (
+    knownGeneration: number,
+    knownPropertyRevision?: number,
+  ) => {
+    snapshot: Buffer;
+    staticScene: Buffer | null;
+    sceneEpoch: number;
+    propertyRevision: number;
+    propertyUpdates: Array<{
+      id: number;
+      density?: number;
+      friction?: number;
+      restitution?: number;
+      color?: { r: number; g: number; b: number };
+      showBorder?: boolean;
+      text?: string;
+    }>;
+  };
   getSceneEpoch: () => number;
+  getCommandStats: () => {
+    enqueued: number;
+    executed: number;
+    coalesced: number;
+    queueSize: number;
+    maxQueueSize: number;
+    frameCopies: number;
+    frameCopyMs: number;
+  };
   startVisualSuite: (suite: string, outputRoot: string) => void;
   getVisualStatus: () => string;
   captureScene: () => NativeSceneCapture;
@@ -81,6 +108,7 @@ function skipSessionAutosave(): boolean {
     process.env.PHYSIM_AUTOTEST === '1' ||
     process.env.PHYSIM_SCENE_TEST === '1' ||
     process.env.PHYSIM_EDITOR_TEST === '1' ||
+    process.env.PHYSIM_EDITOR_PERF === '1' ||
     process.env.PHYSIM_RENDER_COORDS_TEST === '1' ||
     process.env.PHYSIM_RENDER_BENCH === '1'
   );
@@ -420,7 +448,8 @@ app.whenReady().then(async () => {
       process.env.PHYSIM_AUTOTEST === '1' ||
       process.env.PHYSIM_VISUAL === '1' ||
       process.env.PHYSIM_SCENE_TEST === '1' ||
-      process.env.PHYSIM_EDITOR_TEST === '1';
+      process.env.PHYSIM_EDITOR_TEST === '1' ||
+      process.env.PHYSIM_EDITOR_PERF === '1';
     sceneSession = new SceneSession(app.getPath('userData'), native);
     if (!skipSession) {
       await sceneSession.bootstrap();
@@ -435,8 +464,11 @@ app.whenReady().then(async () => {
     ipcMain.handle('physim:getSnapshot', () => requireNative().getSnapshot());
     ipcMain.handle('physim:getStaticScene', () => requireNative().getStaticScene());
     ipcMain.handle('physim:getStaticGeneration', () => requireNative().getStaticGeneration());
-    ipcMain.handle('physim:getFrame', (_event, knownGeneration: number) => requireNative().getFrame(knownGeneration));
+    ipcMain.handle('physim:getFrame', (_event, knownGeneration: number, knownPropertyRevision?: number) =>
+      requireNative().getFrame(knownGeneration, knownPropertyRevision),
+    );
     ipcMain.handle('physim:getSceneEpoch', () => requireNative().getSceneEpoch());
+    ipcMain.handle('physim:getCommandStats', () => requireNative().getCommandStats());
     ipcMain.handle('physim:startVisualSuite', (_event, suite: string, outputRoot: string) => {
       requireNative().startVisualSuite(suite, outputRoot);
     });
@@ -531,6 +563,28 @@ app.whenReady().then(async () => {
             app.exit(0);
           })
           .catch(() => app.exit(1));
+      }, 800);
+    });
+  }
+
+  if (process.env.PHYSIM_EDITOR_PERF === '1') {
+    const addon = native;
+    mainWindow?.webContents.on('did-finish-load', () => {
+      setTimeout(() => {
+        if (!addon || !mainWindow) {
+          app.exit(1);
+          return;
+        }
+        const outputDir = process.env.PHYSIM_EDITOR_PERF_OUT || path.join(process.cwd(), 'benchmark-results', 'editor-perf-baseline');
+        void runEditorPerf(addon, (script) => mainWindow!.webContents.executeJavaScript(script), outputDir)
+          .then(() => app.exit(0))
+          .catch((error) => {
+            fs.writeFileSync(
+              path.join(outputDir, 'summary.json'),
+              JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) }, null, 2),
+            );
+            app.exit(1);
+          });
       }, 800);
     });
   }

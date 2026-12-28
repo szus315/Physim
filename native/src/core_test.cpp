@@ -557,6 +557,64 @@ int main() {
     stage2.stop();
     return fail("noop material published static scene");
   }
+  MaterialPatch liveDensity;
+  liveDensity.hasDensity = true;
+  liveDensity.density = 3.4f;
+  const std::uint32_t generationBeforeLive = stage2.staticGeneration();
+  if (!stage2.setBodyMaterial(patchId, liveDensity)) {
+    stage2.stop();
+    return fail("live material patch");
+  }
+  const SceneCapture afterLive = stage2.captureScene();
+  const SceneBodyRecord* liveBody = nullptr;
+  for (const SceneBodyRecord& body : afterLive.bodies) {
+    if (body.desc.id == patchId) {
+      liveBody = &body;
+    }
+  }
+  if (!liveBody || std::fabs(liveBody->density - 3.4f) > 1.0e-4f || stage2.staticGeneration() != generationBeforeLive) {
+    stage2.stop();
+    return fail("material change rebuilt static generation");
+  }
+  const auto statsBeforeBurst = stage2.commandStats();
+  for (int i = 0; i < 24; ++i) {
+    MaterialPatch burst;
+    burst.hasDensity = true;
+    burst.density = 1.0f + 0.05f * static_cast<float>(i);
+    if (!stage2.setBodyMaterial(patchId, burst)) {
+      stage2.stop();
+      return fail("burst material");
+    }
+  }
+  const SceneCapture afterBurst = stage2.captureScene();
+  const SceneBodyRecord* burstBody = nullptr;
+  for (const SceneBodyRecord& body : afterBurst.bodies) {
+    if (body.desc.id == patchId) {
+      burstBody = &body;
+    }
+  }
+  const auto statsAfterBurst = stage2.commandStats();
+  if (!burstBody || std::fabs(burstBody->density - (1.0f + 0.05f * 23.0f)) > 1.0e-4f) {
+    stage2.stop();
+    return fail("burst lost final density");
+  }
+  if (statsAfterBurst.maxQueueSize > statsBeforeBurst.maxQueueSize + 8 && statsAfterBurst.coalesced == statsBeforeBurst.coalesced) {
+    stage2.stop();
+    return fail("burst commands were not coalesced");
+  }
+  MaterialPatch pendingDensity;
+  pendingDensity.hasDensity = true;
+  pendingDensity.density = 4.1f;
+  if (!stage2.setBodyMaterial(patchId, pendingDensity) || !stage2.destroyBody(patchId)) {
+    stage2.stop();
+    return fail("destroy during pending update");
+  }
+  for (const SceneBodyRecord& body : stage2.captureScene().bodies) {
+    if (body.desc.id == patchId) {
+      stage2.stop();
+      return fail("destroyed body survived pending update");
+    }
+  }
 
   stage2.stop();
 

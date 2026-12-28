@@ -702,6 +702,32 @@ export async function runEditorTest(
           return { error: 'ui appearance patches lost neighboring fields' };
         }
 
+        const rebuildsBefore = window.physimDebug?.rendererStats?.().rebuildCount ?? -1;
+        await window.physim.setPaused(true);
+        if (!await window.physim.setBodyMaterial(body.id, { density: 2.4 })) return { error: 'paused density patch failed' };
+        await sleep(80);
+        await window.physim.setPaused(false);
+        if (!await window.physim.setBodyMaterial(body.id, { friction: 0.48 })) return { error: 'running friction patch failed' };
+        await sleep(80);
+        const rebuildsAfterMaterial = window.physimDebug?.rendererStats?.().rebuildCount ?? -1;
+        if (rebuildsBefore >= 0 && rebuildsAfterMaterial !== rebuildsBefore) {
+          return { error: 'material edit rebuilt graphics' };
+        }
+        if (!await window.physim.setBodyAppearance(body.id, { color: { r: 90, g: 40, b: 20 } })) return { error: 'color patch failed' };
+        if (!await window.physim.setBodyAppearance(body.id, { showBorder: true })) return { error: 'border patch failed' };
+        if (!await window.physim.setBodyAppearance(body.id, { text: 'edge' })) return { error: 'text patch failed' };
+        await sleep(80);
+        const rebuildsAfterAppearance = window.physimDebug?.rendererStats?.().rebuildCount ?? -1;
+        if (rebuildsBefore >= 0 && rebuildsAfterAppearance !== rebuildsBefore) {
+          return { error: 'appearance edit rebuilt graphics' };
+        }
+        const savedAfterEdit = await window.physim.captureScene();
+        const savedBody = savedAfterEdit.bodies.find((item) => item.id === body.id);
+        if (!savedBody || Math.abs(savedBody.density - 2.4) > 1e-4 || savedBody.text !== 'edge' || savedBody.showBorder !== true) {
+          return { error: 'edited properties were not captured' };
+        }
+        await window.physim.setPaused(true);
+
         const newScene = document.querySelector('button[title="Новая сцена · Ctrl+N"]');
         if (!(newScene instanceof HTMLElement)) return { error: 'new scene button missing' };
         newScene.click();

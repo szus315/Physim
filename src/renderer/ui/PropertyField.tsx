@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { NumericInput } from './NumericInput';
 import { Slider } from './Slider';
 
@@ -24,19 +25,52 @@ export function PropertyField({
   field?: string;
   onChange: (value: number) => void;
 }) {
+  const [local, setLocal] = useState(value);
+  const [dragging, setDragging] = useState(false);
+  const frozenMax = useRef(Math.max(sliderMax, value));
+  const lastSent = useRef(value);
+
+  useEffect(() => {
+    if (!dragging) {
+      setLocal(value);
+      lastSent.current = value;
+      frozenMax.current = Math.max(sliderMax, value);
+    }
+  }, [dragging, sliderMax, value]);
+
+  const emit = (next: number): void => {
+    setLocal(next);
+    if (next === lastSent.current) {
+      return;
+    }
+    lastSent.current = next;
+    onChange(next);
+  };
+
   return (
     <div className="property-field" data-field={field}>
       <div className="line">
         <label>{label}</label>
-        <NumericInput value={value} min={min} max={max} step={step} onChange={onChange} />
+        <NumericInput value={local} min={min} max={max} step={step} onChange={emit} />
         <span className="unit">{unit ?? ''}</span>
       </div>
       <Slider
-        value={value}
+        value={local}
         min={sliderMin ?? min ?? 0}
-        max={Math.max(sliderMax, value)}
+        max={dragging ? frozenMax.current : Math.max(sliderMax, local)}
         step={step}
-        onChange={onChange}
+        onDragStart={() => {
+          frozenMax.current = Math.max(sliderMax, local);
+          setDragging(true);
+        }}
+        onDragEnd={() => {
+          setDragging(false);
+          if (local !== lastSent.current) {
+            lastSent.current = local;
+            onChange(local);
+          }
+        }}
+        onChange={emit}
       />
     </div>
   );

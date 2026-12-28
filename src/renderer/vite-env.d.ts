@@ -6,8 +6,32 @@ interface PhysimApi {
   getStaticGeneration: () => Promise<number>;
   getFrame: (
     knownGeneration: number,
-  ) => Promise<{ snapshot: ArrayBuffer | Uint8Array; staticScene: ArrayBuffer | Uint8Array | null; sceneEpoch: number }>;
+    knownPropertyRevision?: number,
+  ) => Promise<{
+    snapshot: ArrayBuffer | Uint8Array;
+    staticScene: ArrayBuffer | Uint8Array | null;
+    sceneEpoch: number;
+    propertyRevision: number;
+    propertyUpdates: Array<{
+      id: number;
+      density?: number;
+      friction?: number;
+      restitution?: number;
+      color?: { r: number; g: number; b: number };
+      showBorder?: boolean;
+      text?: string;
+    }>;
+  }>;
   getSceneEpoch: () => Promise<number>;
+  getCommandStats: () => Promise<{
+    enqueued: number;
+    executed: number;
+    coalesced: number;
+    queueSize: number;
+    maxQueueSize: number;
+    frameCopies: number;
+    frameCopyMs: number;
+  }>;
   setPaused: (paused: boolean) => Promise<void>;
   stepOnce: () => Promise<void>;
   resetScene: () => Promise<void>;

@@ -349,6 +349,20 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     if (!native.setBodyMaterial(targetId, { density: 2.2 }) || native.getStaticGeneration() !== generationBeforeNoop) {
       throw new Error('noop material published static scene');
     }
+    if (!native.setBodyMaterial(targetId, { density: 3.1 })) {
+      throw new Error('live material patch failed');
+    }
+    const afterLiveMaterial = native.captureScene().bodies.find((body) => body.id === targetId);
+    if (!afterLiveMaterial || Math.abs(afterLiveMaterial.density - 3.1) > 1e-4 || native.getStaticGeneration() !== generationBeforeNoop) {
+      throw new Error('material change published static scene');
+    }
+    for (let i = 0; i < 20; i += 1) {
+      native.setBodyMaterial(targetId, { density: 1.2 + i * 0.03 });
+    }
+    const afterBurst = native.captureScene().bodies.find((body) => body.id === targetId);
+    if (!afterBurst || Math.abs(afterBurst.density - (1.2 + 19 * 0.03)) > 1e-4) {
+      throw new Error('burst lost final density');
+    }
 
     native.setPaused(false);
     await sleep(40);

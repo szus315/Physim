@@ -48,6 +48,9 @@ if (model.applyFrame(snap(2), { generation: 3, bodies: [body] }, 5) || model.sta
 if (!model.applyFrame(snap(2), { generation: 2, bodies: [body] }, 5) || model.staticGeneration !== 2 || model.sceneEpoch !== 5) {
   throw new Error('consistent replacement rejected');
 }
+if (!model.applyFrame(snap(2), null, 5, 3, [{ id: 1, density: 2.5, color: { r: 1, g: 2, b: 3 } }]) || model.staticBodies[0].density !== 2.5 || model.staticBodies[0].color !== 'rgb(1, 2, 3)' || model.propertyRevision !== 3) {
+  throw new Error('property update was not applied');
+}
 `,
 ]);
 

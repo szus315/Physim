@@ -52,6 +52,7 @@ class PhysicsWorld {
   void captureDynamicState(std::vector<BodyDynamicState>& out) const;
   void captureKinematics(std::vector<BodyKinematics>& out) const;
   const std::vector<BodyStaticDesc>& staticBodies() const { return staticBodies_; }
+  const BodyStaticDesc* findStaticBody(std::uint32_t id) const;
   void refreshStaticMaterials();
   DragState dragState() const { return drag_; }
   SceneBounds bounds() const { return bounds_; }

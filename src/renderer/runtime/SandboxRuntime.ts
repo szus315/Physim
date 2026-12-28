@@ -109,6 +109,9 @@ export class SandboxRuntime {
     });
     this.onSceneReplace = sessionHandlers.onSceneReplace ?? null;
     this.input.attach();
+    (window as unknown as { physimDebug?: { rendererStats: () => ReturnType<PixiWebglRenderer['frameStats']> } }).physimDebug = {
+      rendererStats: () => this.renderer.frameStats(),
+    };
     this.running = true;
     requestAnimationFrame(() => {
       void this.tick();
@@ -239,8 +242,17 @@ export class SandboxRuntime {
     try {
       const previousIds = this.scene.staticBodies.map((body) => body.id).join(',');
       const previousEpoch = this.scene.sceneEpoch;
-      const frame = await this.gateway.loadFrame(this.scene.staticGeneration < 0 ? 0 : this.scene.staticGeneration);
-      const applied = this.scene.applyFrame(frame.snapshot, frame.staticScene, frame.sceneEpoch);
+      const frame = await this.gateway.loadFrame(
+        this.scene.staticGeneration < 0 ? 0 : this.scene.staticGeneration,
+        this.scene.propertyRevision,
+      );
+      const applied = this.scene.applyFrame(
+        frame.snapshot,
+        frame.staticScene,
+        frame.sceneEpoch,
+        frame.propertyRevision,
+        frame.propertyUpdates,
+      );
       const visualNow = performance.now();
       if (visualNow - this.visualStamp > 120) {
         this.visualStamp = visualNow;
@@ -270,6 +282,7 @@ export class SandboxRuntime {
           this.scene.snapshot,
           this.editor.overlay(),
           this.scene.staticGeneration,
+          this.scene.propertyRevision,
         );
       } else {
         this.commands.sceneEpoch = this.scene.sceneEpoch;
@@ -279,7 +292,7 @@ export class SandboxRuntime {
           this.onSceneReplace?.();
         }
         const nextIds = this.scene.staticBodies.map((body) => body.id).join(',');
-        const staticChanged = previousIds !== nextIds || frame.staticScene !== null;
+        const staticChanged = previousIds !== nextIds || frame.staticScene !== null || frame.propertyUpdates.length > 0;
         if (previousIds !== nextIds) {
           this.fitted = false;
         }
@@ -289,7 +302,14 @@ export class SandboxRuntime {
         if (!this.fitted && snapshot.header.bodyCount > 0) {
           this.applyFit();
         }
-        this.renderer.draw(this.camera, this.scene.staticBodies, snapshot, this.editor.overlay(), this.scene.staticGeneration);
+        this.renderer.draw(
+          this.camera,
+          this.scene.staticBodies,
+          snapshot,
+          this.editor.overlay(),
+          this.scene.staticGeneration,
+          this.scene.propertyRevision,
+        );
         const now = performance.now();
         if (staticChanged || now - this.hudStamp > 120) {
           this.hudStamp = now;

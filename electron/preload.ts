@@ -6,9 +6,32 @@ const api = {
   getStaticGeneration: (): Promise<number> => ipcRenderer.invoke('physim:getStaticGeneration'),
   getFrame: (
     knownGeneration: number,
-  ): Promise<{ snapshot: ArrayBuffer; staticScene: ArrayBuffer | null; sceneEpoch: number }> =>
-    ipcRenderer.invoke('physim:getFrame', knownGeneration),
+    knownPropertyRevision?: number,
+  ): Promise<{
+    snapshot: ArrayBuffer;
+    staticScene: ArrayBuffer | null;
+    sceneEpoch: number;
+    propertyRevision: number;
+    propertyUpdates: Array<{
+      id: number;
+      density?: number;
+      friction?: number;
+      restitution?: number;
+      color?: { r: number; g: number; b: number };
+      showBorder?: boolean;
+      text?: string;
+    }>;
+  }> => ipcRenderer.invoke('physim:getFrame', knownGeneration, knownPropertyRevision),
   getSceneEpoch: (): Promise<number> => ipcRenderer.invoke('physim:getSceneEpoch'),
+  getCommandStats: (): Promise<{
+    enqueued: number;
+    executed: number;
+    coalesced: number;
+    queueSize: number;
+    maxQueueSize: number;
+    frameCopies: number;
+    frameCopyMs: number;
+  }> => ipcRenderer.invoke('physim:getCommandStats'),
   setPaused: (paused: boolean): Promise<void> => ipcRenderer.invoke('physim:setPaused', paused),
   stepOnce: (): Promise<void> => ipcRenderer.invoke('physim:stepOnce'),
   resetScene: (): Promise<void> => ipcRenderer.invoke('physim:resetScene'),

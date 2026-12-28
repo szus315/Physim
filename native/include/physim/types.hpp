@@ -61,6 +61,12 @@ struct AppearancePatch {
   std::string text;
 };
 
+struct BodyPropertyUpdate {
+  std::uint32_t id = 0;
+  MaterialPatch material{};
+  AppearancePatch appearance{};
+};
+
 struct Vec2 {
   float x = 0.0f;
   float y = 0.0f;

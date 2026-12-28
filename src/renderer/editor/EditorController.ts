@@ -119,7 +119,7 @@ export class EditorController {
       this.pendingX = worldX + this.grabOffsetX;
       this.pendingY = worldY + this.grabOffsetY;
       this.transformDirty = true;
-      void this.flushTransform();
+      this.flushTransform();
       return;
     }
     if (this.rotating && this.selectedId !== null) {
@@ -130,7 +130,7 @@ export class EditorController {
       const pointerAngle = Math.atan2(worldY - found.pose.y, worldX - found.pose.x);
       this.pendingAngle = this.rotateStartAngle + (pointerAngle - this.rotatePointerAngle);
       this.transformDirty = true;
-      void this.flushTransform();
+      this.flushTransform();
     }
   }
 
@@ -146,7 +146,7 @@ export class EditorController {
     }
     this.moving = false;
     this.rotating = false;
-    void this.flushTransform();
+    this.flushTransform();
   }
 
   async deleteSelected(): Promise<void> {
@@ -232,11 +232,11 @@ export class EditorController {
     }
   }
 
-  private async flushTransform(): Promise<void> {
+  private flushTransform(): void {
     if (!this.transformDirty || this.selectedId === null) {
       return;
     }
     this.transformDirty = false;
-    await this.commands.setBodyTransform(this.selectedId, this.pendingX, this.pendingY, this.pendingAngle);
+    void this.commands.setBodyTransform(this.selectedId, this.pendingX, this.pendingY, this.pendingAngle);
   }
 }

@@ -11,6 +11,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace physim {
@@ -60,9 +61,21 @@ class Simulation {
     std::vector<std::uint8_t> snapshotBytes;
     std::vector<std::uint8_t> staticBytes;
     std::uint32_t sceneEpoch = 0;
+    std::uint32_t propertyRevision = 0;
     bool hasStatic = false;
+    std::vector<BodyPropertyUpdate> propertyUpdates;
   };
-  FrameCopy copyFrame(std::uint32_t knownGeneration) const;
+  FrameCopy copyFrame(std::uint32_t knownGeneration, std::uint32_t knownPropertyRevision = 0) const;
+  struct CommandStats {
+    std::uint32_t enqueued = 0;
+    std::uint32_t executed = 0;
+    std::uint32_t coalesced = 0;
+    std::uint32_t queueSize = 0;
+    std::uint32_t maxQueueSize = 0;
+    std::uint32_t frameCopies = 0;
+    double frameCopyMs = 0.0;
+  };
+  CommandStats commandStats() const;
 
   void startVisualSuite(const std::string& suiteName, const std::string& outputRoot);
   std::string visualStatusJson() const;
@@ -119,7 +132,11 @@ class Simulation {
     SimulationParams params{};
     float x = 0.0f;
     float y = 0.0f;
+    float angle = 0.0f;
+    std::uint32_t bodyId = 0;
     std::uint32_t sceneEpoch = 0;
+    MaterialPatch material{};
+    AppearancePatch appearance{};
     std::string text;
     std::string extra;
     std::shared_ptr<SceneRequest> sceneRequest;
@@ -141,6 +158,8 @@ class Simulation {
   void finishSceneRequest(const std::shared_ptr<SceneRequest>& request, bool ok);
   void finishBodyRequest(const std::shared_ptr<BodyEditRequest>& request, bool ok, std::uint32_t bodyId = 0);
   void publishStaticScene(bool replaceScene = false);
+  void publishPropertyUpdate(std::uint32_t id, const MaterialPatch* material, const AppearancePatch* appearance);
+  bool coalesceCommand(Command& pending, const Command& incoming);
   bool epochMatches(std::uint32_t sceneEpoch) const;
   void beginVisualSuite(const std::string& suiteName, const std::string& outputRoot);
   void advanceVisual(float dt);
@@ -158,6 +177,12 @@ class Simulation {
 
   mutable std::mutex commandMutex_;
   std::vector<Command> commands_;
+  std::uint32_t commandsEnqueued_ = 0;
+  std::uint32_t commandsExecuted_ = 0;
+  std::uint32_t commandsCoalesced_ = 0;
+  std::uint32_t maxQueueSize_ = 0;
+  mutable std::uint32_t frameCopies_ = 0;
+  mutable double frameCopyMs_ = 0.0;
 
   mutable std::mutex pointerMutex_;
   float pointerX_ = 0.0f;
@@ -170,6 +195,8 @@ class Simulation {
   std::vector<std::uint8_t> latestStaticBytes_;
   std::uint32_t staticGeneration_ = 0;
   std::uint32_t sceneEpoch_ = 0;
+  std::uint32_t propertyRevision_ = 0;
+  std::unordered_map<std::uint32_t, BodyPropertyUpdate> propertyUpdates_;
 
   std::thread thread_;
   std::atomic<bool> running_{false};

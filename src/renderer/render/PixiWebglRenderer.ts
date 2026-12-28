@@ -13,6 +13,8 @@ export interface RendererSize {
 export interface RendererFrameStats {
   drawCalls: number | null;
   transformMs: number;
+  rebuildCount: number;
+  appearanceUpdates: number;
 }
 
 export class PixiWebglRenderer {
@@ -26,8 +28,13 @@ export class PixiWebglRenderer {
   private cssHeight = 1;
   private dpr = 1;
   private staticGeneration = -1;
+  private propertyRevision = -1;
+  private structureKey = '';
+  private appearanceKey = '';
   private lastTransformMs = 0;
   private lastDrawCalls: number | null = null;
+  private rebuildCount = 0;
+  private appearanceUpdates = 0;
   private cameraKey = '';
   private drawCallCount = 0;
   private hookedGl: WebGL2RenderingContext | WebGLRenderingContext | null = null;
@@ -88,6 +95,7 @@ export class PixiWebglRenderer {
     snapshot: Snapshot | null,
     editor?: EditorOverlayState,
     staticGeneration?: number,
+    propertyRevision?: number,
   ): void {
     const started = performance.now();
     this.drawCallCount = 0;
@@ -101,8 +109,8 @@ export class PixiWebglRenderer {
       this.lastDrawCalls = this.hookedGl ? this.drawCallCount : null;
       return;
     }
-    if (snapshot && snapshot.header.staticGeneration !== this.staticGeneration) {
-      this.rebuildBodies(staticBodies, snapshot.header.staticGeneration);
+    if (snapshot) {
+      this.syncStaticBodies(staticBodies, snapshot.header.staticGeneration, propertyRevision);
     }
     if (snapshot) {
       this.syncTransforms(snapshot);
@@ -126,7 +134,12 @@ export class PixiWebglRenderer {
   }
 
   frameStats(): RendererFrameStats {
-    return { drawCalls: this.lastDrawCalls, transformMs: this.lastTransformMs };
+    return {
+      drawCalls: this.lastDrawCalls,
+      transformMs: this.lastTransformMs,
+      rebuildCount: this.rebuildCount,
+      appearanceUpdates: this.appearanceUpdates,
+    };
   }
 
   extractPixels(): { pixels: Uint8ClampedArray; width: number; height: number } {
@@ -229,9 +242,31 @@ export class PixiWebglRenderer {
     this.grid.stroke();
   }
 
-  private rebuildBodies(staticBodies: StaticBody[], generation: number): void {
-    this.shapes.rebuild(staticBodies);
+  private syncStaticBodies(staticBodies: StaticBody[], generation: number, propertyRevision?: number): void {
+    if (
+      propertyRevision !== undefined &&
+      generation === this.staticGeneration &&
+      propertyRevision === this.propertyRevision &&
+      this.structureKey !== ''
+    ) {
+      return;
+    }
+    const structure = this.shapes.structureKey(staticBodies);
+    const appearance = this.shapes.appearanceKey(staticBodies);
+    if (structure !== this.structureKey) {
+      this.shapes.rebuild(staticBodies);
+      this.structureKey = structure;
+      this.appearanceKey = appearance;
+      this.rebuildCount += 1;
+    } else if (appearance !== this.appearanceKey) {
+      this.shapes.applyAppearance(staticBodies);
+      this.appearanceKey = appearance;
+      this.appearanceUpdates += 1;
+    }
     this.staticGeneration = generation;
+    if (propertyRevision !== undefined) {
+      this.propertyRevision = propertyRevision;
+    }
   }
 
   private syncTransforms(snapshot: Snapshot): void {

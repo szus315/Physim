@@ -217,6 +217,67 @@ export class ShapeBatch {
     }
   }
 
+  structureKey(staticBodies: StaticBody[]): string {
+    return staticBodies
+      .map((body) => {
+        const vertices = body.vertices.map((vertex) => `${vertex.x}:${vertex.y}`).join(',');
+        return `${body.id}:${body.shape}:${body.radius}:${body.halfWidth}:${body.halfHeight}:${vertices}`;
+      })
+      .join('|');
+  }
+
+  appearanceKey(staticBodies: StaticBody[]): string {
+    return staticBodies.map((body) => `${body.id}:${body.color}:${body.showBorder ? 1 : 0}:${body.text}`).join('|');
+  }
+
+  applyAppearance(staticBodies: StaticBody[]): void {
+    const byId = new Map(staticBodies.map((body) => [body.id, body]));
+    this.applyInstancedAppearance(this.circles, byId);
+    this.applyInstancedAppearance(this.boxes, byId);
+    const polygons = staticBodies.filter((body) => body.shape === 2);
+    if (this.polygons) {
+      const borderChanged = this.polygons.bodies.some((body) => byId.get(body.id)?.showBorder !== body.showBorder);
+      if (borderChanged && this.polyShader && this.polyBorderShader) {
+        this.root.removeChild(this.polygons.fill);
+        this.root.removeChild(this.polygons.border);
+        this.polygons.fill.destroy();
+        this.polygons.border.destroy();
+        this.polygons.fillGeometry.destroy(true);
+        this.polygons.borderGeometry.destroy(true);
+        this.polygons = polygons.length > 0 ? this.createPolygons(polygons) : null;
+        if (this.polygons) {
+          this.root.addChild(this.polygons.fill);
+          this.root.addChild(this.polygons.border);
+        }
+      } else {
+        for (const packed of this.polygons.bodies) {
+          const body = byId.get(packed.id);
+          if (!body) {
+            continue;
+          }
+          packed.color = rgbBytes(body.color);
+          for (let i = 0; i < packed.fillCount; i += 1) {
+            const v = packed.fillOffset + i;
+            this.polygons.fillColors[v * 4] = packed.color[0] / 255;
+            this.polygons.fillColors[v * 4 + 1] = packed.color[1] / 255;
+            this.polygons.fillColors[v * 4 + 2] = packed.color[2] / 255;
+          }
+          if (packed.showBorder) {
+            for (let i = 0; i < packed.borderCount; i += 1) {
+              const v = packed.borderOffset + i;
+              this.polygons.borderColors[v * 4] = (packed.color[0] / 255) * 0.38;
+              this.polygons.borderColors[v * 4 + 1] = (packed.color[1] / 255) * 0.38;
+              this.polygons.borderColors[v * 4 + 2] = (packed.color[2] / 255) * 0.38;
+            }
+          }
+        }
+        this.polygons.fillColorBuffer.update();
+        this.polygons.borderColorBuffer.update();
+      }
+    }
+    this.syncLabelContent(staticBodies);
+  }
+
   rebuild(staticBodies: StaticBody[]): void {
     this.clear();
     this.ensureShaders();
@@ -477,6 +538,71 @@ export class ShapeBatch {
     layer.borderColorBuffer.update();
   }
 
+  private applyInstancedAppearance(layer: InstancedLayer | null, byId: Map<number, StaticBody>): void {
+    if (!layer) {
+      return;
+    }
+    for (let i = 0; i < layer.ids.length; i += 1) {
+      const body = byId.get(layer.ids[i]);
+      if (!body) {
+        continue;
+      }
+      const [r, g, b] = rgbBytes(body.color);
+      layer.color[i * 4] = r;
+      layer.color[i * 4 + 1] = g;
+      layer.color[i * 4 + 2] = b;
+      layer.meta[i * 2] = body.showBorder ? 1 : 0;
+    }
+    layer.colorBuffer.update();
+    layer.metaBuffer.update();
+  }
+
+  private syncLabelContent(staticBodies: StaticBody[]): void {
+    const needed = new Set<number>();
+    for (const body of staticBodies) {
+      if (body.shape !== 1 || !body.text) {
+        continue;
+      }
+      needed.add(body.id);
+      const existing = this.labels.get(body.id);
+      if (existing) {
+        if (existing.text !== body.text) {
+          existing.text = body.text;
+        }
+        continue;
+      }
+      this.addLabel(body);
+    }
+    for (const [id, label] of this.labels) {
+      if (!needed.has(id)) {
+        this.textLayer.removeChild(label);
+        label.destroy();
+        this.labels.delete(id);
+      }
+    }
+  }
+
+  private addLabel(body: StaticBody): void {
+    const label = new Text({
+      text: body.text,
+      style: {
+        fontFamily: 'Segoe UI, sans-serif',
+        fontSize: 24,
+        fill: 0x142332,
+        align: 'center',
+        wordWrap: true,
+        wordWrapWidth: 180,
+      },
+    });
+    label.anchor.set(0.5);
+    const worldHeight = Math.min(body.halfHeight * 1.35, 0.42);
+    const scale = worldHeight / 24;
+    label.scale.set(scale, -scale);
+    label.style.wordWrapWidth = Math.max(24, (body.halfWidth * 1.7) / scale);
+    this.textLayer.addChild(label);
+    this.labels.set(body.id, label);
+  }
+
   private rebuildLabels(staticBodies: StaticBody[]): void {
     for (const label of this.labels.values()) {
       this.textLayer.removeChild(label);
@@ -487,24 +613,7 @@ export class ShapeBatch {
       if (body.shape !== 1 || !body.text) {
         continue;
       }
-      const label = new Text({
-        text: body.text,
-        style: {
-          fontFamily: 'Segoe UI, sans-serif',
-          fontSize: 24,
-          fill: 0x142332,
-          align: 'center',
-          wordWrap: true,
-          wordWrapWidth: 180,
-        },
-      });
-      label.anchor.set(0.5);
-      const worldHeight = Math.min(body.halfHeight * 1.35, 0.42);
-      const scale = worldHeight / 24;
-      label.scale.set(scale, -scale);
-      label.style.wordWrapWidth = Math.max(24, (body.halfWidth * 1.7) / scale);
-      this.textLayer.addChild(label);
-      this.labels.set(body.id, label);
+      this.addLabel(body);
     }
   }
 

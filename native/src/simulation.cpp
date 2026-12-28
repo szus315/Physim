@@ -113,9 +113,73 @@ void Simulation::stop() {
   }
 }
 
+bool Simulation::coalesceCommand(Command& pending, const Command& incoming) {
+  if (pending.type != incoming.type || pending.sceneEpoch != incoming.sceneEpoch || pending.bodyRequest || incoming.bodyRequest) {
+    return false;
+  }
+  if (pending.type == CommandType::SetBodyMaterial && pending.bodyId == incoming.bodyId) {
+    if (incoming.material.hasDensity) {
+      pending.material.hasDensity = true;
+      pending.material.density = incoming.material.density;
+    }
+    if (incoming.material.hasFriction) {
+      pending.material.hasFriction = true;
+      pending.material.friction = incoming.material.friction;
+    }
+    if (incoming.material.hasRestitution) {
+      pending.material.hasRestitution = true;
+      pending.material.restitution = incoming.material.restitution;
+    }
+    return true;
+  }
+  if (pending.type == CommandType::SetBodyAppearance && pending.bodyId == incoming.bodyId) {
+    if (incoming.appearance.hasColor) {
+      pending.appearance.hasColor = true;
+      pending.appearance.color = incoming.appearance.color;
+    }
+    if (incoming.appearance.hasShowBorder) {
+      pending.appearance.hasShowBorder = true;
+      pending.appearance.showBorder = incoming.appearance.showBorder;
+    }
+    if (incoming.appearance.hasText) {
+      pending.appearance.hasText = true;
+      pending.appearance.text = incoming.appearance.text;
+    }
+    return true;
+  }
+  if (pending.type == CommandType::SetBodyTransform && pending.bodyId == incoming.bodyId) {
+    pending.x = incoming.x;
+    pending.y = incoming.y;
+    pending.angle = incoming.angle;
+    return true;
+  }
+  return false;
+}
+
 void Simulation::enqueue(Command command) {
   std::lock_guard<std::mutex> lock(commandMutex_);
+  if (!commands_.empty() && coalesceCommand(commands_.back(), command)) {
+    commandsCoalesced_ += 1;
+    commandsEnqueued_ += 1;
+    maxQueueSize_ = std::max(maxQueueSize_, static_cast<std::uint32_t>(commands_.size()));
+    return;
+  }
   commands_.push_back(std::move(command));
+  commandsEnqueued_ += 1;
+  maxQueueSize_ = std::max(maxQueueSize_, static_cast<std::uint32_t>(commands_.size()));
+}
+
+Simulation::CommandStats Simulation::commandStats() const {
+  std::lock_guard<std::mutex> lock(commandMutex_);
+  CommandStats stats;
+  stats.enqueued = commandsEnqueued_;
+  stats.executed = commandsExecuted_;
+  stats.coalesced = commandsCoalesced_;
+  stats.queueSize = static_cast<std::uint32_t>(commands_.size());
+  stats.maxQueueSize = maxQueueSize_;
+  stats.frameCopies = frameCopies_;
+  stats.frameCopyMs = frameCopyMs_;
+  return stats;
 }
 
 void Simulation::setPaused(bool paused) {
@@ -353,16 +417,10 @@ bool Simulation::destroyBody(std::uint32_t id, std::uint32_t sceneEpoch) {
 }
 
 bool Simulation::setBodyTransform(std::uint32_t id, float x, float y, float angle, std::uint32_t sceneEpoch) {
-  auto request = std::make_shared<BodyEditRequest>();
-  request->bodyId = id;
-  request->x = x;
-  request->y = y;
-  request->angle = angle;
-  request->sceneEpoch = sceneEpoch;
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(angle) || !epochMatches(sceneEpoch)) {
+    return false;
+  }
   if (!running_.load()) {
-    if (!epochMatches(sceneEpoch)) {
-      return false;
-    }
     const bool ok = world_->setBodyTransform(id, x, y, angle);
     if (ok) {
       publishSnapshot(0.0f);
@@ -371,11 +429,13 @@ bool Simulation::setBodyTransform(std::uint32_t id, float x, float y, float angl
   }
   Command command;
   command.type = CommandType::SetBodyTransform;
-  command.bodyRequest = request;
+  command.bodyId = id;
+  command.x = x;
+  command.y = y;
+  command.angle = angle;
+  command.sceneEpoch = sceneEpoch;
   enqueue(std::move(command));
-  std::unique_lock<std::mutex> lock(request->mutex);
-  request->cv.wait(lock, [&]() { return request->done; });
-  return request->ok;
+  return true;
 }
 
 bool Simulation::setBodyKind(std::uint32_t id, BodyKind kind, std::uint32_t sceneEpoch) {
@@ -403,53 +463,45 @@ bool Simulation::setBodyKind(std::uint32_t id, BodyKind kind, std::uint32_t scen
 }
 
 bool Simulation::setBodyMaterial(std::uint32_t id, const MaterialPatch& patch, std::uint32_t sceneEpoch) {
-  auto request = std::make_shared<BodyEditRequest>();
-  request->bodyId = id;
-  request->material = patch;
-  request->sceneEpoch = sceneEpoch;
+  if ((!patch.hasDensity && !patch.hasFriction && !patch.hasRestitution) || !epochMatches(sceneEpoch)) {
+    return false;
+  }
   if (!running_.load()) {
-    if (!epochMatches(sceneEpoch)) {
-      return false;
-    }
     bool changed = false;
     const bool ok = world_->setBodyMaterial(id, patch, changed);
     if (ok && changed) {
-      publishStaticScene();
+      publishPropertyUpdate(id, &patch, nullptr);
     }
     return ok;
   }
   Command command;
   command.type = CommandType::SetBodyMaterial;
-  command.bodyRequest = request;
+  command.bodyId = id;
+  command.material = patch;
+  command.sceneEpoch = sceneEpoch;
   enqueue(std::move(command));
-  std::unique_lock<std::mutex> lock(request->mutex);
-  request->cv.wait(lock, [&]() { return request->done; });
-  return request->ok;
+  return true;
 }
 
 bool Simulation::setBodyAppearance(std::uint32_t id, const AppearancePatch& patch, std::uint32_t sceneEpoch) {
-  auto request = std::make_shared<BodyEditRequest>();
-  request->bodyId = id;
-  request->appearance = patch;
-  request->sceneEpoch = sceneEpoch;
+  if ((!patch.hasColor && !patch.hasShowBorder && !patch.hasText) || !epochMatches(sceneEpoch)) {
+    return false;
+  }
   if (!running_.load()) {
-    if (!epochMatches(sceneEpoch)) {
-      return false;
-    }
     bool changed = false;
     const bool ok = world_->setBodyAppearance(id, patch, changed);
     if (ok && changed) {
-      publishStaticScene();
+      publishPropertyUpdate(id, nullptr, &patch);
     }
     return ok;
   }
   Command command;
   command.type = CommandType::SetBodyAppearance;
-  command.bodyRequest = request;
+  command.bodyId = id;
+  command.appearance = patch;
+  command.sceneEpoch = sceneEpoch;
   enqueue(std::move(command));
-  std::unique_lock<std::mutex> lock(request->mutex);
-  request->cv.wait(lock, [&]() { return request->done; });
-  return request->ok;
+  return true;
 }
 
 void Simulation::startVisualSuite(const std::string& suiteName, const std::string& outputRoot) {
@@ -485,7 +537,8 @@ std::uint32_t Simulation::sceneEpoch() const {
   return sceneEpoch_;
 }
 
-Simulation::FrameCopy Simulation::copyFrame(std::uint32_t knownGeneration) const {
+Simulation::FrameCopy Simulation::copyFrame(std::uint32_t knownGeneration, std::uint32_t knownPropertyRevision) const {
+  const auto started = Clock::now();
   std::lock_guard<std::mutex> lock(snapshotMutex_);
   FrameCopy frame;
   frame.snapshotBytes = latestSnapshotBytes_;
@@ -494,13 +547,21 @@ Simulation::FrameCopy Simulation::copyFrame(std::uint32_t knownGeneration) const
       latestSnapshotBytes_.size() >= sizeof(SnapshotHeader) ? reinterpret_cast<const SnapshotHeader*>(latestSnapshotBytes_.data())
                                                             : nullptr;
   const std::uint32_t snapshotGeneration = header ? header->staticGeneration : staticGeneration_;
+  frame.propertyRevision = propertyRevision_;
   if (snapshotGeneration != knownGeneration && latestStaticBytes_.size() >= sizeof(StaticHeader)) {
     const auto* staticHeader = reinterpret_cast<const StaticHeader*>(latestStaticBytes_.data());
     if (staticHeader->generation == snapshotGeneration) {
       frame.staticBytes = latestStaticBytes_;
       frame.hasStatic = true;
     }
+  } else if (propertyRevision_ != knownPropertyRevision) {
+    frame.propertyUpdates.reserve(propertyUpdates_.size());
+    for (const auto& entry : propertyUpdates_) {
+      frame.propertyUpdates.push_back(entry.second);
+    }
   }
+  frameCopies_ += 1;
+  frameCopyMs_ += secondsSince(started, Clock::now()) * 1000.0;
   return frame;
 }
 
@@ -542,10 +603,51 @@ void Simulation::publishStaticScene(bool replaceScene) {
   }
   staticGeneration_ += 1;
   latestStaticBytes_ = encodeStaticScene(staticGeneration_, bodies);
+  propertyUpdates_.clear();
+  propertyRevision_ += 1;
   snapshot.header.sequence = latestSnapshot_.header.sequence + 1;
   snapshot.header.staticGeneration = staticGeneration_;
   latestSnapshot_ = std::move(snapshot);
   latestSnapshotBytes_ = encodeSnapshot(latestSnapshot_);
+}
+
+void Simulation::publishPropertyUpdate(std::uint32_t id, const MaterialPatch* material, const AppearancePatch* appearance) {
+  const BodyStaticDesc* body = world_->findStaticBody(id);
+  if (!body) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(snapshotMutex_);
+  BodyPropertyUpdate& update = propertyUpdates_[id];
+  update.id = id;
+  if (material) {
+    if (material->hasDensity) {
+      update.material.hasDensity = true;
+      update.material.density = body->density;
+    }
+    if (material->hasFriction) {
+      update.material.hasFriction = true;
+      update.material.friction = body->friction;
+    }
+    if (material->hasRestitution) {
+      update.material.hasRestitution = true;
+      update.material.restitution = body->restitution;
+    }
+  }
+  if (appearance) {
+    if (appearance->hasColor) {
+      update.appearance.hasColor = true;
+      update.appearance.color = body->color;
+    }
+    if (appearance->hasShowBorder) {
+      update.appearance.hasShowBorder = true;
+      update.appearance.showBorder = body->showBorder;
+    }
+    if (appearance->hasText) {
+      update.appearance.hasText = true;
+      update.appearance.text = body->text;
+    }
+  }
+  propertyRevision_ += 1;
 }
 
 void Simulation::recreateWorld(bool restoreLive) {
@@ -768,6 +870,10 @@ void Simulation::processCommands() {
   }
 
   for (const Command& command : local) {
+    {
+      std::lock_guard<std::mutex> lock(commandMutex_);
+      commandsExecuted_ += 1;
+    }
     switch (command.type) {
       case CommandType::Pause:
         paused_.store(true);
@@ -882,15 +988,9 @@ void Simulation::processCommands() {
         }
         break;
       case CommandType::SetBodyTransform:
-        if (visualActive() || !command.bodyRequest || !epochMatches(command.bodyRequest->sceneEpoch)) {
-          finishBodyRequest(command.bodyRequest, false);
-          break;
+        if (!visualActive() && epochMatches(command.sceneEpoch)) {
+          world_->setBodyTransform(command.bodyId, command.x, command.y, command.angle);
         }
-        finishBodyRequest(
-            command.bodyRequest,
-            world_->setBodyTransform(command.bodyRequest->bodyId, command.bodyRequest->x, command.bodyRequest->y,
-                                     command.bodyRequest->angle),
-            command.bodyRequest->bodyId);
         break;
       case CommandType::SetBodyKind:
         if (visualActive() || !command.bodyRequest || !epochMatches(command.bodyRequest->sceneEpoch)) {
@@ -906,31 +1006,19 @@ void Simulation::processCommands() {
         }
         break;
       case CommandType::SetBodyMaterial:
-        if (visualActive() || !command.bodyRequest || !epochMatches(command.bodyRequest->sceneEpoch)) {
-          finishBodyRequest(command.bodyRequest, false);
-          break;
-        }
-        {
+        if (!visualActive() && epochMatches(command.sceneEpoch)) {
           bool changed = false;
-          const bool ok = world_->setBodyMaterial(command.bodyRequest->bodyId, command.bodyRequest->material, changed);
-          if (ok && changed) {
-            publishStaticScene();
+          if (world_->setBodyMaterial(command.bodyId, command.material, changed) && changed) {
+            publishPropertyUpdate(command.bodyId, &command.material, nullptr);
           }
-          finishBodyRequest(command.bodyRequest, ok, command.bodyRequest->bodyId);
         }
         break;
       case CommandType::SetBodyAppearance:
-        if (visualActive() || !command.bodyRequest || !epochMatches(command.bodyRequest->sceneEpoch)) {
-          finishBodyRequest(command.bodyRequest, false);
-          break;
-        }
-        {
+        if (!visualActive() && epochMatches(command.sceneEpoch)) {
           bool changed = false;
-          const bool ok = world_->setBodyAppearance(command.bodyRequest->bodyId, command.bodyRequest->appearance, changed);
-          if (ok && changed) {
-            publishStaticScene();
+          if (world_->setBodyAppearance(command.bodyId, command.appearance, changed) && changed) {
+            publishPropertyUpdate(command.bodyId, nullptr, &command.appearance);
           }
-          finishBodyRequest(command.bodyRequest, ok, command.bodyRequest->bodyId);
         }
         break;
     }

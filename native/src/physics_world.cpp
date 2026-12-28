@@ -128,6 +128,14 @@ void PhysicsWorld::loadEmptyScene() {
   nextBodyId_ = 1;
 }
 
+const BodyStaticDesc* PhysicsWorld::findStaticBody(std::uint32_t id) const {
+  const auto it = impl_->idToIndex.find(id);
+  if (it == impl_->idToIndex.end() || it->second >= staticBodies_.size()) {
+    return nullptr;
+  }
+  return &staticBodies_[it->second];
+}
+
 void PhysicsWorld::refreshStaticMaterials() {
   for (std::size_t i = 0; i < staticBodies_.size() && i < impl_->bodies.size(); ++i) {
     if (!b2Body_IsValid(impl_->bodies[i])) {

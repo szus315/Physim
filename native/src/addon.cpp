@@ -255,12 +255,44 @@ Napi::Value GetStaticGeneration(const Napi::CallbackInfo& info) {
   return Napi::Number::New(info.Env(), sim().staticGeneration());
 }
 
+Napi::Object propertyUpdateToJs(Napi::Env env, const physim::BodyPropertyUpdate& update) {
+  Napi::Object out = Napi::Object::New(env);
+  out.Set("id", update.id);
+  if (update.material.hasDensity) {
+    out.Set("density", update.material.density);
+  }
+  if (update.material.hasFriction) {
+    out.Set("friction", update.material.friction);
+  }
+  if (update.material.hasRestitution) {
+    out.Set("restitution", update.material.restitution);
+  }
+  if (update.appearance.hasColor) {
+    Napi::Object color = Napi::Object::New(env);
+    color.Set("r", update.appearance.color.r);
+    color.Set("g", update.appearance.color.g);
+    color.Set("b", update.appearance.color.b);
+    out.Set("color", color);
+  }
+  if (update.appearance.hasShowBorder) {
+    out.Set("showBorder", update.appearance.showBorder);
+  }
+  if (update.appearance.hasText) {
+    out.Set("text", update.appearance.text);
+  }
+  return out;
+}
+
 Napi::Value GetFrame(const Napi::CallbackInfo& info) {
   std::uint32_t known = 0;
+  std::uint32_t knownRevision = 0;
   if (info.Length() > 0 && info[0].IsNumber()) {
     readUint32(info[0], known);
   }
-  const physim::Simulation::FrameCopy frame = sim().copyFrame(known);
+  if (info.Length() > 1 && info[1].IsNumber()) {
+    readUint32(info[1], knownRevision);
+  }
+  const physim::Simulation::FrameCopy frame = sim().copyFrame(known, knownRevision);
   Napi::Object out = Napi::Object::New(info.Env());
   out.Set("snapshot", bytesToBuffer(info.Env(), frame.snapshotBytes));
   if (frame.hasStatic) {
@@ -269,11 +301,30 @@ Napi::Value GetFrame(const Napi::CallbackInfo& info) {
     out.Set("staticScene", info.Env().Null());
   }
   out.Set("sceneEpoch", frame.sceneEpoch);
+  out.Set("propertyRevision", frame.propertyRevision);
+  Napi::Array updates = Napi::Array::New(info.Env(), frame.propertyUpdates.size());
+  for (std::size_t i = 0; i < frame.propertyUpdates.size(); ++i) {
+    updates.Set(i, propertyUpdateToJs(info.Env(), frame.propertyUpdates[i]));
+  }
+  out.Set("propertyUpdates", updates);
   return out;
 }
 
 Napi::Value GetSceneEpoch(const Napi::CallbackInfo& info) {
   return Napi::Number::New(info.Env(), sim().sceneEpoch());
+}
+
+Napi::Value GetCommandStats(const Napi::CallbackInfo& info) {
+  const physim::Simulation::CommandStats stats = sim().commandStats();
+  Napi::Object out = Napi::Object::New(info.Env());
+  out.Set("enqueued", stats.enqueued);
+  out.Set("executed", stats.executed);
+  out.Set("coalesced", stats.coalesced);
+  out.Set("queueSize", stats.queueSize);
+  out.Set("maxQueueSize", stats.maxQueueSize);
+  out.Set("frameCopies", stats.frameCopies);
+  out.Set("frameCopyMs", stats.frameCopyMs);
+  return out;
 }
 
 Napi::Value StartVisualSuite(const Napi::CallbackInfo& info) {
@@ -559,6 +610,7 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("getStaticGeneration", Napi::Function::New(env, GetStaticGeneration));
   exports.Set("getFrame", Napi::Function::New(env, GetFrame));
   exports.Set("getSceneEpoch", Napi::Function::New(env, GetSceneEpoch));
+  exports.Set("getCommandStats", Napi::Function::New(env, GetCommandStats));
   exports.Set("startVisualSuite", Napi::Function::New(env, StartVisualSuite));
   exports.Set("getVisualStatus", Napi::Function::New(env, GetVisualStatus));
   exports.Set("captureScene", Napi::Function::New(env, CaptureScene));
