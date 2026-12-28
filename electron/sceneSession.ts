@@ -139,7 +139,7 @@ export class SceneSession {
     return path.join(this.sessionDir(), 'state.json');
   }
 
-  bootstrap(): SessionBootstrap {
+  async bootstrap(): Promise<SessionBootstrap> {
     ensureDir(this.sessionDir());
     if (!fileExists(this.statePath()) && !fileExists(this.autosavePath()) && !fileExists(this.autosavePrevPath())) {
       this.native.loadDemoScene();
@@ -147,11 +147,11 @@ export class SceneSession {
       this.state.sceneName = 'Демонстрационная сцена';
       this.state.lastOpenedPath = null;
       this.sessionPaused = false;
-      this.persistState();
+      await this.persistState();
       return this.snapshotBootstrap(true, false, false, '');
     }
 
-    const restored = this.tryRestoreAutosave(this.autosavePath()) || this.tryRestoreAutosave(this.autosavePrevPath());
+    const restored = (await this.tryRestoreAutosave(this.autosavePath())) || (await this.tryRestoreAutosave(this.autosavePrevPath()));
     if (!restored) {
       this.native.newEmptyScene();
       this.native.setPaused(true);
@@ -159,7 +159,7 @@ export class SceneSession {
       this.state.sceneName = 'Пустая сцена';
       this.state.lastOpenedPath = null;
       this.sessionPaused = true;
-      this.persistState();
+      await this.persistState();
       return this.snapshotBootstrap(false, false, true, 'Не удалось восстановить рабочий сеанс. Создана пустая сцена.');
     }
 
@@ -180,14 +180,13 @@ export class SceneSession {
   async saveManual(filePath: string, camera: SceneCamera): Promise<SceneDocument> {
     return this.enqueueWrite(async () => {
       const document = this.captureDocument(camera);
-      atomicWriteFile(filePath, serializeScene(document));
+      await atomicWriteFile(filePath, serializeScene(document));
       this.state.lastManualSavePath = filePath;
       this.state.lastOpenedPath = filePath;
       this.state.origin = 'file';
       this.state.camera = { ...camera };
       this.rememberRecent(filePath);
-      this.persistState();
-      this.lastAutosaveKey = this.autosaveKey(document);
+      await this.persistState();
       return document;
     });
   }
@@ -199,16 +198,16 @@ export class SceneSession {
       if (!force && key === this.lastAutosaveKey) {
         return { wrote: false };
       }
-      this.rotateAutosave();
-      atomicWriteFile(this.autosavePath(), serializeScene(document));
+      await this.rotateAutosave();
+      await atomicWriteFile(this.autosavePath(), serializeScene(document));
       this.state.camera = { ...camera };
-      this.persistState();
+      await this.persistState();
       this.lastAutosaveKey = key;
       return { wrote: true };
     });
   }
 
-  openFile(filePath: string): { ok: true; document: SceneDocument } | { ok: false; error: string } {
+  async openFile(filePath: string): Promise<{ ok: true; document: SceneDocument } | { ok: false; error: string }> {
     let text: string;
     try {
       text = readTextFile(filePath);
@@ -231,12 +230,12 @@ export class SceneSession {
     this.state.lastOpenedPath = filePath;
     this.state.camera = { ...parsed.document.camera };
     this.rememberRecent(filePath);
-    this.persistState();
+    await this.persistState();
     this.lastAutosaveKey = '';
     return parsed;
   }
 
-  newScene(): SessionBootstrap {
+  async newScene(): Promise<SessionBootstrap> {
     this.native.newEmptyScene();
     this.native.setPaused(true);
     this.sessionPaused = true;
@@ -245,12 +244,12 @@ export class SceneSession {
     this.state.origin = 'untitled';
     this.state.lastOpenedPath = null;
     this.state.camera = { ...DEFAULT_CAMERA };
-    this.persistState();
+    await this.persistState();
     this.lastAutosaveKey = '';
     return this.snapshotBootstrap(false, false, true, '');
   }
 
-  openDemo(): SessionBootstrap {
+  async openDemo(): Promise<SessionBootstrap> {
     this.native.loadDemoScene();
     this.sessionPaused = false;
     this.state.sceneId = randomUUID();
@@ -258,15 +257,15 @@ export class SceneSession {
     this.state.origin = 'demo';
     this.state.lastOpenedPath = null;
     this.state.camera = { ...DEFAULT_CAMERA };
-    this.persistState();
+    await this.persistState();
     this.lastAutosaveKey = '';
     return this.snapshotBootstrap(false, false, false, '');
   }
 
-  setAutosaveInterval(seconds: number): number {
+  async setAutosaveInterval(seconds: number): Promise<number> {
     const next = Math.min(600, Math.max(5, Math.round(seconds)));
     this.state.autosaveIntervalSec = next;
-    this.persistState();
+    await this.persistState();
     return next;
   }
 
@@ -274,7 +273,7 @@ export class SceneSession {
     return this.snapshotBootstrap(false, false, this.sessionPaused, '');
   }
 
-  private tryRestoreAutosave(filePath: string): false | 'current' | 'prev' {
+  private async tryRestoreAutosave(filePath: string): Promise<false | 'current' | 'prev'> {
     if (!fileExists(filePath)) {
       return false;
     }
@@ -291,25 +290,23 @@ export class SceneSession {
       this.state.sceneName = parsed.document.name;
       this.state.camera = { ...parsed.document.camera };
       this.state.origin = this.state.lastOpenedPath ? 'file' : this.state.origin === 'demo' ? 'demo' : 'untitled';
-      this.persistState();
+      await this.persistState();
       return filePath === this.autosavePrevPath() ? 'prev' : 'current';
     } catch {
       return false;
     }
   }
 
-  private rotateAutosave(): void {
+  private async rotateAutosave(): Promise<void> {
     if (!fileExists(this.autosavePath())) {
       return;
     }
-    try {
-      const parsed = loadSceneText(readTextFile(this.autosavePath()));
-      if (parsed.ok) {
-        atomicWriteFile(this.autosavePrevPath(), serializeScene(parsed.document));
-      }
-    } catch {
-      // Keep the previous recovery snapshot if the current autosave cannot be read.
+    const currentText = readTextFile(this.autosavePath());
+    const parsed = loadSceneText(currentText);
+    if (!parsed.ok) {
+      return;
     }
+    await atomicWriteFile(this.autosavePrevPath(), currentText.endsWith('\n') ? currentText : `${currentText}\n`);
   }
 
   private rememberRecent(filePath: string): void {
@@ -320,15 +317,15 @@ export class SceneSession {
     return { dialogs: { ...this.state.ui.dialogs } };
   }
 
-  setUiSettings(settings: UiSettings): UiSettings {
+  async setUiSettings(settings: UiSettings): Promise<UiSettings> {
     this.state.ui = sanitizeUiSettings(settings);
-    this.persistState();
+    await this.persistState();
     return this.uiSettings();
   }
 
-  private persistState(): void {
+  private async persistState(): Promise<void> {
     ensureDir(this.sessionDir());
-    atomicWriteFile(this.statePath(), `${JSON.stringify(this.state, null, 2)}\n`);
+    await atomicWriteFile(this.statePath(), `${JSON.stringify(this.state, null, 2)}\n`);
   }
 
   private readState(): SessionState | null {
@@ -382,9 +379,10 @@ export class SceneSession {
 
   private autosaveKey(document: SceneDocument): string {
     return JSON.stringify({
-      camera: document.camera,
+      bounds: document.bounds,
       simulation: document.simulation,
-      bodies: document.bodies.map((body) => [body.id, body.x, body.y, body.angle, body.vx, body.vy, body.omega, body.awake]),
+      camera: document.camera,
+      bodies: document.bodies,
     });
   }
 

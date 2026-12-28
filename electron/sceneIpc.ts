@@ -35,7 +35,7 @@ export function registerSceneIpc(session: SceneSession, getWindow: () => Browser
       }
       filePath = result.filePaths[0];
     }
-    const opened = session.openFile(filePath);
+    const opened = await session.openFile(filePath);
     if (!opened.ok) {
       return { ok: false, canceled: false, error: opened.error };
     }

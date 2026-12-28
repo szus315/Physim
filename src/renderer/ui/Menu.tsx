@@ -7,11 +7,12 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { hoverClusterKeep, hoverClusterLeave, setHoverClusterIdleHandler } from './hoverCluster';
 
 interface MenuApi {
   close: () => void;
   onHoverAttach?: (attachId: string, item: HTMLElement) => void;
-  onMenuPointerEnter?: () => void;
+  onHoverPlain?: () => void;
 }
 
 const MenuContext = createContext<MenuApi | null>(null);
@@ -22,8 +23,9 @@ export function Menu({
   zIndex = 40,
   onClose,
   onHoverAttach,
-  onPointerEnter,
-  onPointerLeave,
+  onHoverPlain,
+  onHoverIdle,
+  hoverCluster = false,
   children,
 }: {
   x: number;
@@ -31,8 +33,9 @@ export function Menu({
   zIndex?: number;
   onClose: () => void;
   onHoverAttach?: (attachId: string, item: HTMLElement) => void;
-  onPointerEnter?: () => void;
-  onPointerLeave?: () => void;
+  onHoverPlain?: () => void;
+  onHoverIdle?: () => void;
+  hoverCluster?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -69,14 +72,33 @@ export function Menu({
     };
   }, [onClose]);
 
+  useEffect(() => {
+    if (!hoverCluster) {
+      return;
+    }
+    setHoverClusterIdleHandler(() => onHoverIdle?.());
+    const el = ref.current;
+    const keep = (): void => {
+      hoverClusterKeep();
+    };
+    const leave = (): void => {
+      hoverClusterLeave();
+    };
+    el?.addEventListener('pointerenter', keep);
+    el?.addEventListener('pointerleave', leave);
+    return () => {
+      el?.removeEventListener('pointerenter', keep);
+      el?.removeEventListener('pointerleave', leave);
+      setHoverClusterIdleHandler(null);
+    };
+  }, [hoverCluster, onHoverIdle]);
+
   return (
-    <MenuContext.Provider value={{ close: onClose, onHoverAttach, onMenuPointerEnter: onPointerEnter }}>
+    <MenuContext.Provider value={{ close: onClose, onHoverAttach, onHoverPlain }}>
       <div
         ref={ref}
         className="float-panel menu"
         style={{ left: pos.x, top: pos.y, zIndex }}
-        onPointerEnter={onPointerEnter}
-        onPointerLeave={onPointerLeave}
         onPointerDown={(event) => event.stopPropagation()}
       >
         {children}
@@ -110,11 +132,15 @@ export function MenuItem({
       onPointerEnter={(event) => {
         if (attachId) {
           menu?.onHoverAttach?.(attachId, event.currentTarget);
+        } else {
+          menu?.onHoverPlain?.();
         }
       }}
       onMouseEnter={(event) => {
         if (attachId) {
           menu?.onHoverAttach?.(attachId, event.currentTarget);
+        } else {
+          menu?.onHoverPlain?.();
         }
       }}
       onClick={() => {
@@ -153,6 +179,10 @@ export function Submenu({
   const [open, setOpen] = useState(false);
   const [flip, setFlip] = useState(false);
   const [shiftY, setShiftY] = useState(0);
+  const menu = useContext(MenuContext);
+  const menuHoverPlain = (): void => {
+    menu?.onHoverPlain?.();
+  };
 
   useLayoutEffect(() => {
     if (!open) {
@@ -173,8 +203,14 @@ export function Submenu({
     <div
       ref={ref}
       className={`menu-branch${open ? ' open' : ''}`}
-      onPointerEnter={() => setOpen(true)}
-      onMouseEnter={() => setOpen(true)}
+      onPointerEnter={() => {
+        setOpen(true);
+        menuHoverPlain();
+      }}
+      onMouseEnter={() => {
+        setOpen(true);
+        menuHoverPlain();
+      }}
       onPointerLeave={() => setOpen(false)}
       onMouseLeave={() => setOpen(false)}
     >

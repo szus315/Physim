@@ -3,6 +3,7 @@
 #include "physim/demo_scene.hpp"
 
 #include <box2d/box2d.h>
+#include <box2d/collision.h>
 #include <box2d/math_functions.h>
 
 #include <algorithm>
@@ -178,7 +179,16 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
   }
   if (record.desc.id == 0 || impl_->idToIndex.find(record.desc.id) != impl_->idToIndex.end() || !std::isfinite(record.x) ||
       !std::isfinite(record.y) || !std::isfinite(record.angle) || !std::isfinite(record.vx) || !std::isfinite(record.vy) ||
-      !std::isfinite(record.omega)) {
+      !std::isfinite(record.omega) || !(record.density > 0.0f) || !std::isfinite(record.density) ||
+      !std::isfinite(record.friction) || record.friction < 0.0f || !std::isfinite(record.restitution) ||
+      record.restitution < 0.0f || !std::isfinite(record.linearDamping) || record.linearDamping < 0.0f ||
+      !std::isfinite(record.angularDamping) || record.angularDamping < 0.0f) {
+    return false;
+  }
+  if (record.desc.kind != BodyKind::Dynamic && record.desc.kind != BodyKind::Static) {
+    return false;
+  }
+  if (record.desc.shape != ShapeKind::Circle && record.desc.shape != ShapeKind::Box && record.desc.shape != ShapeKind::Polygon) {
     return false;
   }
 
@@ -191,6 +201,9 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
   bodyDef.linearDamping = record.linearDamping;
   bodyDef.angularDamping = record.angularDamping;
   const b2BodyId bodyId = b2CreateBody(impl_->worldId, &bodyDef);
+  if (B2_IS_NULL(bodyId)) {
+    return false;
+  }
 
   b2ShapeDef shapeDef = b2DefaultShapeDef();
   shapeDef.density = record.density;
@@ -205,7 +218,8 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
     const b2Circle circle{{0.0f, 0.0f}, record.desc.radius};
     b2CreateCircleShape(bodyId, &shapeDef, &circle);
   } else if (record.desc.shape == ShapeKind::Box) {
-    if (!(record.desc.halfWidth > 0.0f) || !(record.desc.halfHeight > 0.0f)) {
+    if (!(record.desc.halfWidth > 0.0f) || !(record.desc.halfHeight > 0.0f) || !std::isfinite(record.desc.halfWidth) ||
+        !std::isfinite(record.desc.halfHeight)) {
       b2DestroyBody(bodyId);
       return false;
     }
@@ -219,9 +233,17 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
     std::vector<b2Vec2> points;
     points.reserve(record.desc.vertices.size());
     for (const Vec2& vertex : record.desc.vertices) {
+      if (!std::isfinite(vertex.x) || !std::isfinite(vertex.y)) {
+        b2DestroyBody(bodyId);
+        return false;
+      }
       points.push_back({vertex.x, vertex.y});
     }
     const b2Hull hull = b2ComputeHull(points.data(), static_cast<int>(points.size()));
+    if (hull.count < 3 || !b2ValidateHull(&hull)) {
+      b2DestroyBody(bodyId);
+      return false;
+    }
     const b2Polygon poly = b2MakePolygon(&hull, 0.0f);
     b2CreatePolygonShape(bodyId, &shapeDef, &poly);
   }
@@ -250,6 +272,10 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
 
 bool PhysicsWorld::loadScene(const SceneCapture& scene) {
   if (B2_IS_NULL(impl_->worldId)) {
+    return false;
+  }
+  if (!std::isfinite(scene.bounds.minX) || !std::isfinite(scene.bounds.minY) || !std::isfinite(scene.bounds.maxX) ||
+      !std::isfinite(scene.bounds.maxY) || !(scene.bounds.minX < scene.bounds.maxX) || !(scene.bounds.minY < scene.bounds.maxY)) {
     return false;
   }
   pointerUp();
@@ -636,6 +662,10 @@ std::uint64_t PhysicsWorld::box2dBytes() const {
 
 void* PhysicsWorld::nativeWorldHandle() const {
   return reinterpret_cast<void*>(static_cast<uintptr_t>(b2StoreWorldId(impl_->worldId)));
+}
+
+bool PhysicsWorld::hasWorld() const {
+  return B2_IS_NON_NULL(impl_->worldId);
 }
 
 std::uint32_t PhysicsWorld::contactCount() const {

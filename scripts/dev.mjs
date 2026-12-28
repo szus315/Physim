@@ -11,7 +11,6 @@ function run(command, args) {
     cwd: root,
     env: { ...env, PHYSIM_DEV: '1' },
     stdio: 'inherit',
-    shell: process.platform === 'win32',
   });
 }
 
@@ -26,7 +25,6 @@ tsc.on('exit', (code) => {
     cwd: root,
     env,
     stdio: 'inherit',
-    shell: process.platform === 'win32',
   });
 
   wait.on('exit', (waitCode) => {

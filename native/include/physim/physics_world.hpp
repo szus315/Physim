@@ -63,6 +63,7 @@ class PhysicsWorld {
   WorldProfile profile() const;
   std::uint64_t box2dBytes() const;
   void* nativeWorldHandle() const;
+  bool hasWorld() const;
 
  private:
   bool addBody(const SceneBodyRecord& record);

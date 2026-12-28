@@ -153,6 +153,7 @@ export function App() {
     runtimeRef.current = runtime;
     sessionRef.current = sessionController;
     sessionController.setCameraProvider(() => runtime.cameraState());
+    window.physim.onQueryCamera(() => runtime.cameraState());
 
     void runtime
       .start(host, setHud, {
@@ -302,6 +303,10 @@ export function App() {
     const pos = placeBesideMenu(menu.x, item.getBoundingClientRect().top, 278, 280);
     openObjectWindow(kind, contextId, true, pos.x, pos.y);
   };
+
+  const closeAttachedDialogs = useCallback((): void => {
+    setWindows((current) => current.filter((item) => !item.attached));
+  }, []);
 
   const bodyOf = (id: number): StaticBody | undefined => runtimeRef.current?.staticBody(id);
 
@@ -506,6 +511,9 @@ export function App() {
           x={menu.x}
           y={menu.y}
           onClose={closeContext}
+          hoverCluster
+          onHoverIdle={closeAttachedDialogs}
+          onHoverPlain={closeAttachedDialogs}
           onHoverAttach={(attachId, item) => {
             if (attachId === 'appearance' || attachId === 'text' || attachId === 'material') {
               attachCategory(attachId, item);
@@ -723,7 +731,7 @@ export function App() {
             key={item.windowId}
             windowId={item.windowId}
             bodyId={item.bodyId}
-            title={objectDialogTitle(item.kind, body)}
+            title={objectDialogTitle(item.kind)}
             open
             attached={item.attached}
             collapsed={item.collapsed}

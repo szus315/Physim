@@ -127,7 +127,8 @@ class Simulation {
   void applyParams(const SimulationParams& params, bool rebuildWorld);
   void publishSnapshot(float stepMs);
   void recreateWorld(bool restoreLive);
-  void applyLoadedScene(const SceneCapture& scene, bool asOpened);
+  bool applyLoadedScene(const SceneCapture& scene, bool asOpened);
+  bool loadedParamsValid(const SimulationParams& params) const;
   void resetProfiler();
   void finishSceneRequest(const std::shared_ptr<SceneRequest>& request, bool ok);
   void finishBodyRequest(const std::shared_ptr<BodyEditRequest>& request, bool ok, std::uint32_t bodyId = 0);
@@ -138,6 +139,7 @@ class Simulation {
   void setVisualStatus(const std::string& json);
   bool visualActive() const;
 
+  SceneCapture lastCapture_{};
   SimulationParams params_{};
   std::unique_ptr<PhysicsWorld> world_;
   std::unique_ptr<VisualState> visual_;

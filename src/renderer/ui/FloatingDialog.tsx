@@ -1,4 +1,5 @@
 import { useEffect, useRef, type PointerEvent, type ReactNode } from 'react';
+import { hoverClusterHold, hoverClusterKeep, hoverClusterLeave, hoverClusterRelease } from './hoverCluster';
 
 export interface FloatingDialogProps {
   windowId: string;
@@ -15,8 +16,6 @@ export interface FloatingDialogProps {
   onFocus: () => void;
   onMove: (x: number, y: number) => void;
   onTitleDragStart?: () => void;
-  onPointerEnter?: () => void;
-  onPointerLeave?: () => void;
   children: ReactNode;
 }
 
@@ -39,13 +38,30 @@ export function FloatingDialog({
   onFocus,
   onMove,
   onTitleDragStart,
-  onPointerEnter,
-  onPointerLeave,
   children,
 }: FloatingDialogProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const posRef = useRef({ x, y });
   posRef.current = { x, y };
+
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!open || !attached || !el) {
+      return;
+    }
+    const keep = (): void => {
+      hoverClusterKeep();
+    };
+    const leave = (): void => {
+      hoverClusterLeave();
+    };
+    el.addEventListener('pointerenter', keep);
+    el.addEventListener('pointerleave', leave);
+    return () => {
+      el.removeEventListener('pointerenter', keep);
+      el.removeEventListener('pointerleave', leave);
+    };
+  }, [open, attached]);
 
   useEffect(() => {
     if (!open) {
@@ -89,6 +105,9 @@ export function FloatingDialog({
       // Synthetic test events may not own an active pointer.
     }
     let detached = false;
+    if (attached) {
+      hoverClusterHold();
+    }
     const move = (next: globalThis.PointerEvent): void => {
       if (!detached && (Math.abs(next.clientX - event.clientX) > 2 || Math.abs(next.clientY - event.clientY) > 2)) {
         detached = true;
@@ -102,6 +121,9 @@ export function FloatingDialog({
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', stop);
       window.removeEventListener('pointercancel', stop);
+      if (attached) {
+        hoverClusterRelease();
+      }
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', stop);
@@ -116,11 +138,19 @@ export function FloatingDialog({
       data-body-id={bodyId ?? ''}
       data-attached={attached ? '1' : '0'}
       style={{ left: x, top: y, zIndex }}
-      onPointerEnter={onPointerEnter}
-      onPointerLeave={onPointerLeave}
       onPointerDown={(event) => {
         event.stopPropagation();
         onFocus();
+        if (attached) {
+          hoverClusterHold();
+          const release = (): void => {
+            hoverClusterRelease();
+            window.removeEventListener('pointerup', release);
+            window.removeEventListener('pointercancel', release);
+          };
+          window.addEventListener('pointerup', release);
+          window.addEventListener('pointercancel', release);
+        }
       }}
     >
       <div className="float-titlebar" onPointerDown={startDrag}>

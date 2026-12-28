@@ -72,6 +72,7 @@ interface PhysimApi {
   }) => Promise<{
     dialogs: Record<string, { x: number; y: number; open: boolean; collapsed: boolean }>;
   }>;
+  onQueryCamera: (handler: () => { x: number; y: number; pixelsPerMeter: number }) => void;
 }
 
 interface SessionBootstrap {

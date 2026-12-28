@@ -342,7 +342,37 @@ int main() {
     sim.stop();
     return fail("simulation destroy");
   }
+
+  const std::uint32_t keepId = sim.spawnBody(liveCircle);
+  if (keepId == 0) {
+    sim.stop();
+    return fail("transaction spawn");
+  }
+  SceneCapture valid = sim.captureScene();
+  SceneCapture invalid = valid;
+  invalid.bodies[0].density = -1.0f;
+  if (sim.loadScene(invalid) || sim.captureScene().bodies.size() != 1 || sim.captureScene().bodies[0].desc.id != keepId) {
+    sim.stop();
+    return fail("invalid load mutated the live scene");
+  }
+  invalid = valid;
+  invalid.bodies[0].desc.shape = ShapeKind::Polygon;
+  invalid.bodies[0].desc.vertices = {{0.0f, 0.0f}, {1.0f, 0.0f}, {2.0f, 0.0f}};
+  if (sim.loadScene(invalid) || sim.captureScene().bodies.size() != 1) {
+    sim.stop();
+    return fail("degenerate polygon load mutated the live scene");
+  }
+  invalid = valid;
+  invalid.bodies[0].x = static_cast<float>(1.0e40);
+  if (std::isfinite(invalid.bodies[0].x) || sim.loadScene(invalid) || sim.captureScene().bodies[0].desc.id != keepId) {
+    sim.stop();
+    return fail("non-finite load mutated the live scene");
+  }
   sim.stop();
+  const SceneCapture afterStop = sim.captureScene();
+  if (afterStop.bodies.size() != 1 || afterStop.bodies[0].desc.id != keepId) {
+    return fail("capture after stop lost the last scene");
+  }
 
   std::cout << "physim_core_test ok: " << dynamicCount << " dynamic bodies, contacts=" << header->contactCount
             << ", workers_auto=" << hardwareWorkerHint() << "\n";

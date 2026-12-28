@@ -3,6 +3,8 @@
 
 #include <napi.h>
 
+#include <climits>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -249,88 +251,157 @@ Napi::Object captureToJs(Napi::Env env, const physim::SceneCapture& capture) {
   return root;
 }
 
-float numberField(const Napi::Object& obj, const char* name, float fallback) {
-  return obj.Has(name) ? obj.Get(name).As<Napi::Number>().FloatValue() : fallback;
+bool readFiniteFloat(const Napi::Value& value, float& out) {
+  if (!value.IsNumber()) {
+    return false;
+  }
+  const double raw = value.As<Napi::Number>().DoubleValue();
+  if (!std::isfinite(raw)) {
+    return false;
+  }
+  const float converted = static_cast<float>(raw);
+  if (!std::isfinite(converted)) {
+    return false;
+  }
+  out = converted;
+  return true;
 }
 
-int intField(const Napi::Object& obj, const char* name, int fallback) {
-  return obj.Has(name) ? obj.Get(name).As<Napi::Number>().Int32Value() : fallback;
+bool readInt(const Napi::Value& value, int& out) {
+  if (!value.IsNumber()) {
+    return false;
+  }
+  const double raw = value.As<Napi::Number>().DoubleValue();
+  if (!std::isfinite(raw) || std::floor(raw) != raw || raw < static_cast<double>(INT32_MIN) || raw > static_cast<double>(INT32_MAX)) {
+    return false;
+  }
+  out = static_cast<int>(raw);
+  return true;
+}
+
+bool readUint32(const Napi::Value& value, std::uint32_t& out) {
+  if (!value.IsNumber()) {
+    return false;
+  }
+  const double raw = value.As<Napi::Number>().DoubleValue();
+  if (!std::isfinite(raw) || std::floor(raw) != raw || raw < 0.0 || raw > 4294967295.0) {
+    return false;
+  }
+  out = static_cast<std::uint32_t>(raw);
+  return true;
+}
+
+bool numberField(const Napi::Object& obj, const char* name, float fallback, float& out) {
+  if (!obj.Has(name)) {
+    out = fallback;
+    return true;
+  }
+  return readFiniteFloat(obj.Get(name), out);
+}
+
+bool intField(const Napi::Object& obj, const char* name, int fallback, int& out) {
+  if (!obj.Has(name)) {
+    out = fallback;
+    return true;
+  }
+  return readInt(obj.Get(name), out);
 }
 
 bool boolField(const Napi::Object& obj, const char* name, bool fallback) {
   return obj.Has(name) ? obj.Get(name).As<Napi::Boolean>().Value() : fallback;
 }
 
-physim::SceneCapture captureFromJs(const Napi::Object& root) {
-  physim::SceneCapture capture;
-  if (root.Has("bounds") && root.Get("bounds").IsObject()) {
-    const Napi::Object bounds = root.Get("bounds").As<Napi::Object>();
-    capture.bounds.minX = numberField(bounds, "minX", capture.bounds.minX);
-    capture.bounds.minY = numberField(bounds, "minY", capture.bounds.minY);
-    capture.bounds.maxX = numberField(bounds, "maxX", capture.bounds.maxX);
-    capture.bounds.maxY = numberField(bounds, "maxY", capture.bounds.maxY);
+bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
+  capture = {};
+  if (!root.Has("bounds") || !root.Get("bounds").IsObject() || !root.Has("simulation") || !root.Get("simulation").IsObject() ||
+      !root.Has("bodies") || !root.Get("bodies").IsArray()) {
+    return false;
   }
-  if (root.Has("simulation") && root.Get("simulation").IsObject()) {
-    const Napi::Object params = root.Get("simulation").As<Napi::Object>();
-    capture.params.physicsHz = numberField(params, "physicsHz", capture.params.physicsHz);
-    capture.params.timeScale = numberField(params, "timeScale", capture.params.timeScale);
-    capture.params.substeps = intField(params, "substeps", capture.params.substeps);
-    capture.params.gravity = numberField(params, "gravity", capture.params.gravity);
-    capture.params.ccd = boolField(params, "ccd", capture.params.ccd);
-    capture.params.sleeping = boolField(params, "sleeping", capture.params.sleeping);
-    capture.params.workerAuto = boolField(params, "workerAuto", capture.params.workerAuto);
-    capture.params.workerCount = intField(params, "workerCount", capture.params.workerCount);
-    capture.params.seed = params.Has("seed") ? params.Get("seed").As<Napi::Number>().Uint32Value() : capture.params.seed;
+  const Napi::Object bounds = root.Get("bounds").As<Napi::Object>();
+  if (!numberField(bounds, "minX", capture.bounds.minX, capture.bounds.minX) ||
+      !numberField(bounds, "minY", capture.bounds.minY, capture.bounds.minY) ||
+      !numberField(bounds, "maxX", capture.bounds.maxX, capture.bounds.maxX) ||
+      !numberField(bounds, "maxY", capture.bounds.maxY, capture.bounds.maxY) || !(capture.bounds.minX < capture.bounds.maxX) ||
+      !(capture.bounds.minY < capture.bounds.maxY)) {
+    return false;
   }
-  if (!root.Has("bodies") || !root.Get("bodies").IsArray()) {
-    return capture;
+  const Napi::Object params = root.Get("simulation").As<Napi::Object>();
+  if (!numberField(params, "physicsHz", capture.params.physicsHz, capture.params.physicsHz) ||
+      !numberField(params, "timeScale", capture.params.timeScale, capture.params.timeScale) ||
+      !intField(params, "substeps", capture.params.substeps, capture.params.substeps) ||
+      !numberField(params, "gravity", capture.params.gravity, capture.params.gravity) ||
+      !intField(params, "workerCount", capture.params.workerCount, capture.params.workerCount)) {
+    return false;
+  }
+  capture.params.ccd = boolField(params, "ccd", capture.params.ccd);
+  capture.params.sleeping = boolField(params, "sleeping", capture.params.sleeping);
+  capture.params.workerAuto = boolField(params, "workerAuto", capture.params.workerAuto);
+  if (params.Has("seed") && !readUint32(params.Get("seed"), capture.params.seed)) {
+    return false;
   }
   const Napi::Array bodies = root.Get("bodies").As<Napi::Array>();
   capture.bodies.reserve(bodies.Length());
   for (std::uint32_t i = 0; i < bodies.Length(); ++i) {
+    if (!bodies.Get(i).IsObject()) {
+      return false;
+    }
     const Napi::Object item = bodies.Get(i).As<Napi::Object>();
     physim::SceneBodyRecord body;
-    body.desc.id = item.Get("id").As<Napi::Number>().Uint32Value();
-    body.desc.shape = static_cast<physim::ShapeKind>(item.Get("shape").As<Napi::Number>().Uint32Value());
-    body.desc.kind = static_cast<physim::BodyKind>(item.Get("kind").As<Napi::Number>().Uint32Value());
+    std::uint32_t shape = 0;
+    std::uint32_t kind = 0;
+    if (!readUint32(item.Get("id"), body.desc.id) || body.desc.id == 0 || !readUint32(item.Get("shape"), shape) || shape > 2 ||
+        !readUint32(item.Get("kind"), kind) || kind > 1) {
+      return false;
+    }
+    body.desc.shape = static_cast<physim::ShapeKind>(shape);
+    body.desc.kind = static_cast<physim::BodyKind>(kind);
     body.desc.heavy = boolField(item, "heavy", false);
     if (item.Has("color") && item.Get("color").IsObject()) {
       const Napi::Object color = item.Get("color").As<Napi::Object>();
-      body.desc.color.r = static_cast<std::uint8_t>(intField(color, "r", 200));
-      body.desc.color.g = static_cast<std::uint8_t>(intField(color, "g", 200));
-      body.desc.color.b = static_cast<std::uint8_t>(intField(color, "b", 200));
+      int r = 200;
+      int g = 200;
+      int b = 200;
+      if (!intField(color, "r", 200, r) || !intField(color, "g", 200, g) || !intField(color, "b", 200, b) || r < 0 || r > 255 ||
+          g < 0 || g > 255 || b < 0 || b > 255) {
+        return false;
+      }
+      body.desc.color.r = static_cast<std::uint8_t>(r);
+      body.desc.color.g = static_cast<std::uint8_t>(g);
+      body.desc.color.b = static_cast<std::uint8_t>(b);
     }
     body.desc.showBorder = boolField(item, "showBorder", true);
     if (item.Has("text") && item.Get("text").IsString()) {
       body.desc.text = item.Get("text").As<Napi::String>().Utf8Value();
     }
-    body.desc.radius = numberField(item, "radius", 0.0f);
-    body.desc.halfWidth = numberField(item, "halfWidth", 0.0f);
-    body.desc.halfHeight = numberField(item, "halfHeight", 0.0f);
+    if (!numberField(item, "radius", 0.0f, body.desc.radius) || !numberField(item, "halfWidth", 0.0f, body.desc.halfWidth) ||
+        !numberField(item, "halfHeight", 0.0f, body.desc.halfHeight) || !numberField(item, "x", 0.0f, body.x) ||
+        !numberField(item, "y", 0.0f, body.y) || !numberField(item, "angle", 0.0f, body.angle) ||
+        !numberField(item, "vx", 0.0f, body.vx) || !numberField(item, "vy", 0.0f, body.vy) ||
+        !numberField(item, "omega", 0.0f, body.omega) || !numberField(item, "density", 1.0f, body.density) ||
+        !numberField(item, "friction", 0.4f, body.friction) || !numberField(item, "restitution", 0.1f, body.restitution) ||
+        !numberField(item, "mass", 0.0f, body.mass) || !numberField(item, "inertia", 0.0f, body.inertia) ||
+        !numberField(item, "linearDamping", 0.0f, body.linearDamping) ||
+        !numberField(item, "angularDamping", 0.0f, body.angularDamping)) {
+      return false;
+    }
     if (item.Has("vertices") && item.Get("vertices").IsArray()) {
       const Napi::Array vertices = item.Get("vertices").As<Napi::Array>();
       for (std::uint32_t v = 0; v < vertices.Length(); ++v) {
+        if (!vertices.Get(v).IsObject()) {
+          return false;
+        }
         const Napi::Object vertex = vertices.Get(v).As<Napi::Object>();
-        body.desc.vertices.push_back({numberField(vertex, "x", 0.0f), numberField(vertex, "y", 0.0f)});
+        physim::Vec2 point;
+        if (!numberField(vertex, "x", 0.0f, point.x) || !numberField(vertex, "y", 0.0f, point.y)) {
+          return false;
+        }
+        body.desc.vertices.push_back(point);
       }
     }
-    body.x = numberField(item, "x", 0.0f);
-    body.y = numberField(item, "y", 0.0f);
-    body.angle = numberField(item, "angle", 0.0f);
-    body.vx = numberField(item, "vx", 0.0f);
-    body.vy = numberField(item, "vy", 0.0f);
-    body.omega = numberField(item, "omega", 0.0f);
-    body.density = numberField(item, "density", 1.0f);
-    body.friction = numberField(item, "friction", 0.4f);
-    body.restitution = numberField(item, "restitution", 0.1f);
-    body.mass = numberField(item, "mass", 0.0f);
-    body.inertia = numberField(item, "inertia", 0.0f);
-    body.linearDamping = numberField(item, "linearDamping", 0.0f);
-    body.angularDamping = numberField(item, "angularDamping", 0.0f);
     body.awake = boolField(item, "awake", true);
     capture.bodies.push_back(std::move(body));
   }
-  return capture;
+  return true;
 }
 
 Napi::Value CaptureScene(const Napi::CallbackInfo& info) {
@@ -338,7 +409,13 @@ Napi::Value CaptureScene(const Napi::CallbackInfo& info) {
 }
 
 Napi::Value LoadScene(const Napi::CallbackInfo& info) {
-  const physim::SceneCapture capture = captureFromJs(info[0].As<Napi::Object>());
+  if (info.Length() < 1 || !info[0].IsObject()) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  physim::SceneCapture capture;
+  if (!captureFromJs(info[0].As<Napi::Object>(), capture)) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
   return Napi::Boolean::New(info.Env(), sim().loadScene(capture));
 }
 

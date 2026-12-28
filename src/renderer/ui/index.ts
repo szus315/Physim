@@ -6,4 +6,5 @@ export { Menu, MenuItem, MenuSeparator, Submenu } from './Menu';
 export { NumericInput } from './NumericInput';
 export { PropertyField } from './PropertyField';
 export { Slider } from './Slider';
+export { HOVER_CLUSTER_DELAY_MS } from './hoverCluster';
 export { Icons } from './icons';

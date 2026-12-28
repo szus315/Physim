@@ -7,10 +7,14 @@ import { MATERIAL_PRESETS } from './materials';
 
 export type ObjectDialogKind = 'appearance' | 'text' | 'material';
 
-export function objectDialogTitle(kind: ObjectDialogKind, body: StaticBody): string {
-  const shape = body.shape === 1 ? 'прямоугольник' : body.shape === 2 ? 'полигон' : 'круг';
-  const prefix = kind === 'material' ? 'Материал' : kind === 'text' ? 'Текст' : 'Внешний вид';
-  return `${prefix} · ${shape} ${body.id}`;
+export function objectDialogTitle(kind: ObjectDialogKind): string {
+  if (kind === 'material') {
+    return 'Материал';
+  }
+  if (kind === 'text') {
+    return 'Текст';
+  }
+  return 'Внешний вид';
 }
 
 export function AppearanceDialogBody({

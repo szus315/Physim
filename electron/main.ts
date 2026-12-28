@@ -5,7 +5,8 @@ import { registerSceneIpc } from './sceneIpc';
 import { SceneSession } from './sceneSession';
 import { runEditorTest } from './editorTest';
 import { runSceneTest } from './sceneTest';
-import type { NativeSceneCapture } from './sceneDocument';
+import type { NativeSceneCapture, SceneCamera } from './sceneDocument';
+import { runSessionIntegrityTest } from './sessionIntegrityTest';
 
 type NativeAddon = {
   start: () => void;
@@ -60,6 +61,74 @@ const native = rendererHarness ? null : loadNative();
 let mainWindow: BrowserWindow | null = null;
 let sceneSession: SceneSession | null = null;
 let allowQuit = false;
+let nativeStopped = false;
+let shutdownPromise: Promise<void> | null = null;
+let cameraWaiter: ((camera: SceneCamera | null) => void) | null = null;
+
+function skipSessionAutosave(): boolean {
+  return (
+    process.env.PHYSIM_AUTOTEST === '1' ||
+    process.env.PHYSIM_SCENE_TEST === '1' ||
+    process.env.PHYSIM_EDITOR_TEST === '1' ||
+    process.env.PHYSIM_RENDER_COORDS_TEST === '1' ||
+    process.env.PHYSIM_RENDER_BENCH === '1'
+  );
+}
+
+function stopNativeOnce(): void {
+  if (nativeStopped) {
+    return;
+  }
+  nativeStopped = true;
+  native?.stop();
+}
+
+function requestLiveCamera(): Promise<SceneCamera | null> {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (cameraWaiter) {
+        cameraWaiter = null;
+        resolve(null);
+      }
+    }, 800);
+    cameraWaiter = (camera) => {
+      clearTimeout(timer);
+      cameraWaiter = null;
+      resolve(camera);
+    };
+    mainWindow?.webContents.send('physim:queryCamera');
+  });
+}
+
+async function finishShutdown(): Promise<void> {
+  if (shutdownPromise) {
+    return shutdownPromise;
+  }
+  shutdownPromise = (async () => {
+    try {
+      if (sceneSession && !skipSessionAutosave()) {
+        const liveCamera = await requestLiveCamera();
+        const camera = liveCamera ?? sceneSession.currentState().camera;
+        await Promise.race([
+          sceneSession.autosave(camera, true),
+          new Promise((_, reject) => {
+            setTimeout(() => reject(new Error('final autosave timeout')), 8000);
+          }),
+        ]);
+      }
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : error);
+    } finally {
+      stopNativeOnce();
+      allowQuit = true;
+      app.quit();
+    }
+  })();
+  return shutdownPromise;
+}
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -77,6 +146,14 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  mainWindow.on('close', (event) => {
+    if (allowQuit || skipSessionAutosave() || !sceneSession) {
+      return;
+    }
+    event.preventDefault();
+    app.quit();
   });
 
   const dev = process.env.PHYSIM_DEV === '1';
@@ -322,7 +399,7 @@ if (process.env.PHYSIM_USER_DATA) {
   app.setPath('userData', process.env.PHYSIM_USER_DATA);
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (native) {
     native.start();
     if (process.env.PHYSIM_VISUAL === '1') {
@@ -335,7 +412,7 @@ app.whenReady().then(() => {
       process.env.PHYSIM_EDITOR_TEST === '1';
     sceneSession = new SceneSession(app.getPath('userData'), native);
     if (!skipSession) {
-      sceneSession.bootstrap();
+      await sceneSession.bootstrap();
     }
     registerSceneIpc(sceneSession, () => mainWindow);
     if (process.env.PHYSIM_SCENE_TEST === '1') {
@@ -383,9 +460,56 @@ app.whenReady().then(() => {
         requireNative().setBodyAppearance(id, color, showBorder, text),
     );
     ipcMain.handle('physim:captureScene', () => requireNative().captureScene());
+    ipcMain.on('physim:cameraReply', (_event, camera: SceneCamera) => {
+      if (!cameraWaiter) {
+        return;
+      }
+      if (
+        camera &&
+        Number.isFinite(camera.x) &&
+        Number.isFinite(camera.y) &&
+        Number.isFinite(camera.pixelsPerMeter) &&
+        camera.pixelsPerMeter > 0
+      ) {
+        cameraWaiter(camera);
+        return;
+      }
+      cameraWaiter(null);
+    });
   }
 
   createWindow();
+
+  if (process.env.PHYSIM_SESSION_TEST) {
+    const session = sceneSession;
+    const addon = native;
+    mainWindow?.webContents.on('did-finish-load', () => {
+      setTimeout(() => {
+        if (!session || !addon || !mainWindow) {
+          app.exit(1);
+          return;
+        }
+        void runSessionIntegrityTest(
+          process.env.PHYSIM_SESSION_TEST || '',
+          session,
+          addon,
+          app.getPath('userData'),
+          (script) => mainWindow!.webContents.executeJavaScript(script),
+        )
+          .then((quitApp) => {
+            if (quitApp) {
+              app.quit();
+              if (process.env.PHYSIM_SESSION_TEST === 'shutdown') {
+                app.quit();
+              }
+              return;
+            }
+            app.exit(0);
+          })
+          .catch(() => app.exit(1));
+      }, 800);
+    });
+  }
 
   if (process.env.PHYSIM_EDITOR_TEST === '1') {
     const session = sceneSession;
@@ -405,32 +529,16 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
-  native?.stop();
   if (process.platform !== 'darwin') {
     app.quit();
   }
 });
 
 app.on('before-quit', (event) => {
-  if (
-    allowQuit ||
-    !sceneSession ||
-    process.env.PHYSIM_AUTOTEST === '1' ||
-    process.env.PHYSIM_SCENE_TEST === '1' ||
-    process.env.PHYSIM_EDITOR_TEST === '1' ||
-    process.env.PHYSIM_RENDER_COORDS_TEST === '1'
-  ) {
-    native?.stop();
+  if (allowQuit || !sceneSession || skipSessionAutosave()) {
+    stopNativeOnce();
     return;
   }
   event.preventDefault();
-  const camera = sceneSession.currentState().camera;
-  void sceneSession
-    .autosave(camera, true)
-    .catch(() => undefined)
-    .finally(() => {
-      allowQuit = true;
-      native?.stop();
-      app.quit();
-    });
+  void finishShutdown();
 });

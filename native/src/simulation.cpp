@@ -171,9 +171,13 @@ void Simulation::finishBodyRequest(const std::shared_ptr<BodyEditRequest>& reque
 SceneCapture Simulation::captureScene() {
   auto request = std::make_shared<SceneRequest>();
   if (!running_.load()) {
-    world_->captureScene(request->capture);
-    request->capture.params = params_;
-    return request->capture;
+    if (world_ && world_->hasWorld()) {
+      world_->captureScene(request->capture);
+      request->capture.params = params_;
+      lastCapture_ = request->capture;
+      return request->capture;
+    }
+    return lastCapture_;
   }
   Command command;
   command.type = CommandType::CaptureScene;
@@ -181,6 +185,7 @@ SceneCapture Simulation::captureScene() {
   enqueue(std::move(command));
   std::unique_lock<std::mutex> lock(request->mutex);
   request->cv.wait(lock, [&]() { return request->done; });
+  lastCapture_ = request->capture;
   return request->capture;
 }
 
@@ -188,8 +193,7 @@ bool Simulation::loadScene(const SceneCapture& scene) {
   auto request = std::make_shared<SceneRequest>();
   request->capture = scene;
   if (!running_.load()) {
-    applyLoadedScene(scene, true);
-    return true;
+    return applyLoadedScene(scene, true);
   }
   Command command;
   command.type = CommandType::LoadScene;
@@ -485,14 +489,30 @@ void Simulation::recreateWorld(bool restoreLive) {
   resetProfiler();
 }
 
-void Simulation::applyLoadedScene(const SceneCapture& scene, bool asOpened) {
-  params_ = sanitized(scene.params);
+bool Simulation::loadedParamsValid(const SimulationParams& params) const {
+  return std::isfinite(params.physicsHz) && params.physicsHz >= 30.0f && params.physicsHz <= 1000.0f &&
+         std::isfinite(params.timeScale) && params.timeScale >= 0.0f && params.timeScale <= 4.0f && params.substeps >= 1 &&
+         params.substeps <= 16 && std::isfinite(params.gravity) && params.gravity >= 0.0f && params.gravity <= 40.0f &&
+         params.workerCount >= 0;
+}
+
+bool Simulation::applyLoadedScene(const SceneCapture& scene, bool asOpened) {
+  if (!loadedParamsValid(scene.params)) {
+    return false;
+  }
+  auto prepared = std::make_unique<PhysicsWorld>();
+  prepared->createEmpty(scene.params);
+  prepared->setGravity(scene.params.gravity);
+  prepared->setCcd(scene.params.ccd);
+  prepared->setSleeping(scene.params.sleeping);
+  if (!prepared->loadScene(scene)) {
+    prepared->destroy();
+    return false;
+  }
+
+  params_ = scene.params;
   world_->destroy();
-  world_->createEmpty(params_);
-  world_->setGravity(params_.gravity);
-  world_->setCcd(params_.ccd);
-  world_->setSleeping(params_.sleeping);
-  world_->loadScene(scene);
+  world_ = std::move(prepared);
   if (asOpened) {
     origin_ = SceneOrigin::Document;
     openedScene_ = scene;
@@ -501,6 +521,7 @@ void Simulation::applyLoadedScene(const SceneCapture& scene, bool asOpened) {
   publishStaticScene();
   resetProfiler();
   paused_.store(true);
+  return true;
 }
 
 void Simulation::applyParams(const SimulationParams& params, bool rebuildWorld) {
@@ -697,14 +718,15 @@ void Simulation::processCommands() {
         }
         finishSceneRequest(command.sceneRequest, true);
         break;
-      case CommandType::LoadScene:
+      case CommandType::LoadScene: {
         if (visualActive() || !command.sceneRequest) {
           finishSceneRequest(command.sceneRequest, false);
           break;
         }
-        applyLoadedScene(command.sceneRequest->capture, true);
-        finishSceneRequest(command.sceneRequest, true);
+        const bool loaded = applyLoadedScene(command.sceneRequest->capture, true);
+        finishSceneRequest(command.sceneRequest, loaded);
         break;
+      }
       case CommandType::NewEmpty:
         if (!visualActive()) {
           origin_ = SceneOrigin::Empty;

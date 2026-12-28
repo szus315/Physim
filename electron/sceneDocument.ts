@@ -247,7 +247,9 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
     !isFiniteNumber(bounds.minX) ||
     !isFiniteNumber(bounds.minY) ||
     !isFiniteNumber(bounds.maxX) ||
-    !isFiniteNumber(bounds.maxY)
+    !isFiniteNumber(bounds.maxY) ||
+    !(bounds.minX < bounds.maxX) ||
+    !(bounds.minY < bounds.maxY)
   ) {
     errors.push('Некорректные границы сцены.');
   }
@@ -267,7 +269,13 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
     errors.push('Некорректные настройки симуляции.');
   }
   const camera = raw.camera as Record<string, unknown> | undefined;
-  if (!camera || !isFiniteNumber(camera.x) || !isFiniteNumber(camera.y) || !isFiniteNumber(camera.pixelsPerMeter)) {
+  if (
+    !camera ||
+    !isFiniteNumber(camera.x) ||
+    !isFiniteNumber(camera.y) ||
+    !isFiniteNumber(camera.pixelsPerMeter) ||
+    !(camera.pixelsPerMeter > 0)
+  ) {
     errors.push('Некорректная камера.');
   }
   if (!Array.isArray(raw.bodies)) {
@@ -282,7 +290,7 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
         return;
       }
       const body = entry as Record<string, unknown>;
-      if (!isFiniteNumber(body.id) || body.id <= 0 || !Number.isInteger(body.id)) {
+      if (!isFiniteNumber(body.id) || body.id < 1 || body.id > 0xffffffff || !Number.isInteger(body.id)) {
         errors.push(`Тело ${index}: некорректный id.`);
         return;
       }

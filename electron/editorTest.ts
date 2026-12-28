@@ -147,10 +147,14 @@ export async function runEditorTest(
           clientY: center.y,
           button: 2,
         }));
-        await sleep(40);
-        const materialItem = [...document.querySelectorAll('.menu-item')].find((button) =>
-          (button.textContent || '').includes('Материал'),
-        );
+        let materialItem;
+        for (let attempt = 0; attempt < 10; attempt += 1) {
+          await sleep(40);
+          materialItem = [...document.querySelectorAll('.menu-item')].find((button) =>
+            (button.textContent || '').includes('Материал'),
+          );
+          if (materialItem instanceof HTMLElement) break;
+        }
         if (!(materialItem instanceof HTMLElement)) return { error: 'select context menu missing' };
         if ([...document.querySelectorAll('.menu-item')].some((button) => (button.textContent || '').includes('Выделить'))) {
           return { error: 'context menu still has select item' };
@@ -166,6 +170,9 @@ export async function runEditorTest(
         );
         if (!(materialDialog instanceof HTMLElement)) {
           return { error: 'hover did not open material dialog' };
+        }
+        if ((materialDialog.querySelector('strong')?.textContent || '').trim() !== 'Материал') {
+          return { error: 'material dialog title still contains object id' };
         }
         const close = materialDialog.querySelector('button[title="Закрыть"]');
         if (close instanceof HTMLElement) close.click();
@@ -287,7 +294,7 @@ export async function runEditorTest(
     if (native.captureScene().bodies.length !== 0) {
       throw new Error('empty scene after edit');
     }
-    const opened = session.openFile(savePath);
+    const opened = await session.openFile(savePath);
     if (!opened.ok) {
       throw new Error(opened.error);
     }
@@ -440,6 +447,31 @@ export async function runEditorTest(
         if (materialWindows.length !== 1 || materialWindows[0].getAttribute('data-attached') !== '1') {
           return { error: 'hover did not attach material dialog' };
         }
+        if ((materialWindows[0].querySelector('strong')?.textContent || '').trim() !== 'Материал') {
+          return { error: 'attached material title is not generic' };
+        }
+        const menuEl = document.querySelector('.menu:not(.submenu)');
+        if (!(menuEl instanceof HTMLElement)) return { error: 'context menu missing during hover' };
+        const hoverLeave = (el) => el.dispatchEvent(new PointerEvent('pointerleave', { bubbles: false, pointerType: 'mouse' }));
+        const hoverEnter = (el) => el.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, pointerType: 'mouse' }));
+        hoverLeave(menuEl);
+        await sleep(80);
+        if (!document.querySelector('.float-dialog.attached')) return { error: 'attached dialog closed before hover delay' };
+        hoverEnter(materialWindows[0]);
+        await sleep(220);
+        if (!document.querySelector('.float-dialog.attached') || !document.querySelector('.menu')) {
+          return { error: 'moving from menu to dialog closed the cluster' };
+        }
+        hoverLeave(menuEl);
+        hoverLeave(materialWindows[0]);
+        await sleep(220);
+        if (document.querySelector('.float-dialog.attached')) return { error: 'leaving menu and dialog did not close attached dialog' };
+        if (!document.querySelector('.menu')) return { error: 'leaving cluster closed the context menu' };
+        await hoverItem('Материал');
+        materialWindows = windowsOf('Материал', bodyA.id);
+        if (materialWindows.length !== 1 || materialWindows[0].getAttribute('data-attached') !== '1') {
+          return { error: 'material dialog did not reopen after hover leave' };
+        }
         const density = materialWindows[0].querySelector('[data-field="density"] input[type="range"]');
         if (!(density instanceof HTMLInputElement)) return { error: 'density slider missing' };
         const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -475,6 +507,9 @@ export async function runEditorTest(
         if (materialWindows.length !== 1 || materialWindows[0].getAttribute('data-attached') !== '0') {
           return { error: 'title drag did not detach the dialog' };
         }
+        materialWindows[0].dispatchEvent(new PointerEvent('pointerleave', { bubbles: false, pointerType: 'mouse' }));
+        await sleep(220);
+        if (windowsOf('Материал', bodyA.id).length !== 1) return { error: 'independent dialog closed on pointer leave' };
         const detachedId = materialWindows[0].getAttribute('data-window-id');
 
         await openContext(bodyA);
@@ -522,8 +557,14 @@ export async function runEditorTest(
         glass.click();
         await sleep(160);
         await hoverItem('Внешний вид');
+        if (document.querySelector('.float-dialog.attached')?.textContent?.includes('Материал')) {
+          return { error: 'previous attached category stayed open' };
+        }
         const appearance = windowsOf('Внешний вид', bodyA.id)[0];
         if (!(appearance instanceof HTMLElement)) return { error: 'appearance dialog missing' };
+        if ((appearance.querySelector('strong')?.textContent || '').trim() !== 'Внешний вид') {
+          return { error: 'appearance dialog title is not generic' };
+        }
         const color = appearance.querySelector('input[type="color"]');
         const border = appearance.querySelector('input[type="checkbox"]');
         if (!(color instanceof HTMLInputElement) || !(border instanceof HTMLInputElement)) return { error: 'appearance controls missing' };
@@ -535,6 +576,9 @@ export async function runEditorTest(
 
         await hoverItem('Текст');
         const textDialog = windowsOf('Текст', bodyA.id)[0];
+        if ((textDialog?.querySelector('strong')?.textContent || '').trim() !== 'Текст') {
+          return { error: 'text dialog title is not generic' };
+        }
         const textarea = textDialog?.querySelector('textarea');
         if (!(textarea instanceof HTMLTextAreaElement)) return { error: 'text dialog missing' };
         const setText = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;

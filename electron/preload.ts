@@ -58,6 +58,12 @@ const api = {
   setAutosaveInterval: (seconds: number): Promise<number> => ipcRenderer.invoke('physim:setAutosaveInterval', seconds),
   getUiSettings: (): Promise<unknown> => ipcRenderer.invoke('physim:getUiSettings'),
   setUiSettings: (settings: unknown): Promise<unknown> => ipcRenderer.invoke('physim:setUiSettings', settings),
+  onQueryCamera: (handler: () => { x: number; y: number; pixelsPerMeter: number }): void => {
+    ipcRenderer.removeAllListeners('physim:queryCamera');
+    ipcRenderer.on('physim:queryCamera', () => {
+      ipcRenderer.send('physim:cameraReply', handler());
+    });
+  },
 };
 
 contextBridge.exposeInMainWorld('physim', api);

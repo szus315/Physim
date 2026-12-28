@@ -1,5 +1,5 @@
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -100,11 +100,27 @@ const unsupported = loadSceneText(JSON.stringify({ ...document, formatVersion: 9
 if (unsupported.ok || !unsupported.error.includes('Неподдерживаемая версия')) {
   fail('unsupported version');
 }
+const overflowId = structuredClone(document);
+overflowId.bodies[0].id = 4294967296;
+if (loadSceneText(JSON.stringify(overflowId)).ok) {
+  fail('overflow id accepted');
+}
+const badCamera = structuredClone(document);
+badCamera.camera.pixelsPerMeter = 0;
+if (loadSceneText(JSON.stringify(badCamera)).ok) {
+  fail('non-positive camera scale accepted');
+}
+const badBounds = structuredClone(document);
+badBounds.bounds.minX = 4;
+badBounds.bounds.maxX = 4;
+if (loadSceneText(JSON.stringify(badBounds)).ok) {
+  fail('invalid bounds accepted');
+}
 
 const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'physim-scene-'));
 try {
   const filePath = path.join(tempRoot, 'scene.physcene');
-  atomicWriteFile(filePath, serializeScene(document));
+  await atomicWriteFile(filePath, serializeScene(document));
   const loadedFile = loadSceneText(readFileSync(filePath, 'utf8'));
   if (!loadedFile.ok) {
     fail('atomic write round trip');
@@ -114,18 +130,89 @@ try {
   writeFileSync(blocked, 'not-a-dir');
   let writeFailed = false;
   try {
-    atomicWriteFile(path.join(blocked, 'scene.physcene'), '{}');
+    await atomicWriteFile(path.join(blocked, 'scene.physcene'), '{}');
   } catch {
     writeFailed = true;
   }
   if (!writeFailed) {
     fail('write error not reported');
   }
+  if (readFileSync(blocked, 'utf8') !== 'not-a-dir') {
+    fail('temp write error damaged unrelated file');
+  }
+
+  const preservedPath = path.join(tempRoot, 'preserved.physcene');
+  await atomicWriteFile(preservedPath, 'keep-me');
+  const preservedDir = tempRoot;
+  let tempWriteFailed = false;
+  if (process.platform === 'win32') {
+    spawnSync('icacls', [preservedDir, '/deny', `${process.env.USERNAME}:(W)`], { stdio: 'ignore' });
+  }
+  try {
+    await atomicWriteFile(preservedPath, 'overwrite');
+  } catch {
+    tempWriteFailed = true;
+  } finally {
+    if (process.platform === 'win32') {
+      spawnSync('icacls', [preservedDir, '/remove:d', process.env.USERNAME], { stdio: 'ignore' });
+    }
+  }
+  if (!tempWriteFailed) {
+    fail('denied temp write unexpectedly succeeded');
+  }
+  if (readFileSync(preservedPath, 'utf8') !== 'keep-me') {
+    fail('temp write error destroyed the previous file');
+  }
+
+  const lockedPath = path.join(tempRoot, 'locked.physcene');
+  await atomicWriteFile(lockedPath, 'original-scene');
+  let replaceFailed = false;
+  if (process.platform === 'win32') {
+    const holder = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-Command',
+        `$fs = [System.IO.File]::Open('${lockedPath.replace(/'/g, "''")}', 'Open', 'ReadWrite', 'None'); Start-Sleep -Seconds 8; $fs.Close()`,
+      ],
+      { stdio: 'ignore' },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    try {
+      await atomicWriteFile(lockedPath, 'replacement-scene');
+    } catch {
+      replaceFailed = true;
+    } finally {
+      holder.kill();
+      await new Promise((resolve) => {
+        holder.once('exit', resolve);
+        setTimeout(resolve, 1000);
+      });
+    }
+  } else {
+    const lockedFd = openSync(lockedPath, 'r+');
+    try {
+      await atomicWriteFile(lockedPath, 'replacement-scene');
+    } catch {
+      replaceFailed = true;
+    } finally {
+      closeSync(lockedFd);
+    }
+  }
+  if (!replaceFailed) {
+    fail('locked replace unexpectedly succeeded');
+  }
+  if (readFileSync(lockedPath, 'utf8') !== 'original-scene') {
+    fail('replace error destroyed the previous file');
+  }
 
   let current = structuredClone(sampleCapture);
   const native = {
     captureScene: () => structuredClone(current),
     loadScene: (capture) => {
+      if (capture.bodies.some((body) => !(body.density > 0))) {
+        return false;
+      }
       current = structuredClone(capture);
       return true;
     },
@@ -141,17 +228,42 @@ try {
   const userData = path.join(tempRoot, 'user');
   mkdirSync(userData, { recursive: true });
   const session = new SceneSession(userData, native);
-  const first = session.bootstrap();
+  const first = await session.bootstrap();
   if (!first.firstLaunch) {
     fail('first launch');
   }
   current.bodies[0].x = 8.5;
   await session.autosave({ x: 1, y: 2, pixelsPerMeter: 30 }, true);
+  current.bodies[0].density = 4.2;
+  const densityAutosave = await session.autosave({ x: 1, y: 2, pixelsPerMeter: 30 });
+  if (!densityAutosave.wrote) {
+    fail('density change skipped autosave');
+  }
+  current.bodies[0].friction = 0.81;
+  current.bodies[0].restitution = 0.27;
+  current.bodies[0].showBorder = false;
+  current.bodies[0].text = 'crate';
+  current.bodies[0].kind = 1;
+  current.bodies[0].color = { r: 1, g: 2, b: 3 };
+  const propsAutosave = await session.autosave({ x: 1, y: 2, pixelsPerMeter: 30 });
+  if (!propsAutosave.wrote) {
+    fail('property change skipped autosave');
+  }
+  const unchanged = await session.autosave({ x: 1, y: 2, pixelsPerMeter: 30 });
+  if (unchanged.wrote) {
+    fail('unchanged scene rewrote autosave');
+  }
+  await session.saveManual(path.join(tempRoot, 'manual.physcene'), { x: 1, y: 2, pixelsPerMeter: 30 });
+  current.bodies[0].density = 1.4;
+  const afterManual = await session.autosave({ x: 1, y: 2, pixelsPerMeter: 30 });
+  if (!afterManual.wrote) {
+    fail('manual save blocked autosave');
+  }
   current.bodies[0].x = 9.25;
   await session.autosave({ x: 1, y: 2, pixelsPerMeter: 33 }, true);
   current.bodies[0].x = 0;
   const restored = new SceneSession(userData, native);
-  const boot = restored.bootstrap();
+  const boot = await restored.bootstrap();
   if (!boot.restored || current.bodies[0].x !== 9.25) {
     fail('session restore');
   }
@@ -159,15 +271,30 @@ try {
     fail('camera restore');
   }
 
+  const beforeFailed = structuredClone(current);
+  const failedDoc = structuredClone(document);
+  failedDoc.bodies[0].density = -3;
+  const failedPath = path.join(tempRoot, 'invalid-native.physcene');
+  writeFileSync(failedPath, serializeScene(failedDoc));
+  const failedOpen = await restored.openFile(failedPath);
+  if (failedOpen.ok || current.bodies[0].density !== beforeFailed.bodies[0].density || restored.currentState().sceneId !== boot.sceneId) {
+    fail('failed load mutated scene or session');
+  }
+
   writeFileSync(path.join(userData, 'session', 'autosave.physcene'), '{');
   current.bodies[0].x = 0;
   const recovered = new SceneSession(userData, native);
-  const recoveredBoot = recovered.bootstrap();
+  const recoveredBoot = await recovered.bootstrap();
   if (!recoveredBoot.restored || current.bodies[0].x !== 8.5) {
     fail('backup autosave restore');
   }
 } finally {
-  rmSync(tempRoot, { recursive: true, force: true });
+  try {
+    rmSync(tempRoot, { recursive: true, force: true });
+  } catch {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
 }
 
 const liveData = mkdtempSync(path.join(os.tmpdir(), 'physim-scene-live-'));
@@ -195,5 +322,50 @@ rmSync(liveData, { recursive: true, force: true });
 if (live.status !== 0) {
   fail('live scene test process');
 }
+
+run(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['vite', 'build']);
+
+function runSession(mode, userData) {
+  const launched = spawnSync(electronBin, ['.'], {
+    cwd: root,
+    env: {
+      ...env,
+      PHYSIM_SESSION_TEST: mode,
+      PHYSIM_USER_DATA: userData,
+    },
+    encoding: 'utf8',
+    timeout: 60000,
+  });
+  if (launched.stdout) {
+    process.stdout.write(launched.stdout);
+  }
+  if (launched.stderr) {
+    process.stderr.write(launched.stderr);
+  }
+  if (launched.status !== 0) {
+    fail(`session ${mode} process`);
+  }
+}
+
+const sessionData = mkdtempSync(path.join(os.tmpdir(), 'physim-session-'));
+runSession('prepare', sessionData);
+const autosavePath = path.join(sessionData, 'session', 'autosave.physcene');
+const autosaved = loadSceneText(readFileSync(autosavePath, 'utf8'));
+if (!autosaved.ok || autosaved.document.bodies.length !== 2) {
+  fail('quit did not persist non-empty scene');
+}
+if (Math.abs(autosaved.document.bodies[0].density - 2.4) > 1e-4 && Math.abs(autosaved.document.bodies[1].density - 2.4) > 1e-4) {
+  fail('quit autosave missed density');
+}
+runSession('restore', sessionData);
+rmSync(sessionData, { recursive: true, force: true });
+
+const shutdownData = mkdtempSync(path.join(os.tmpdir(), 'physim-shutdown-'));
+runSession('shutdown', shutdownData);
+const shutdownSave = loadSceneText(readFileSync(path.join(shutdownData, 'session', 'autosave.physcene'), 'utf8'));
+if (!shutdownSave.ok || shutdownSave.document.bodies.length !== 2) {
+  fail('repeated quit lost the session autosave');
+}
+rmSync(shutdownData, { recursive: true, force: true });
 
 console.log('SCENE_TEST PASS');
