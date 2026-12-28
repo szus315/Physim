@@ -1,10 +1,10 @@
 import { Camera } from '../camera';
 import { SimulationCommands, type SimulationUiParams } from '../commands/SimulationCommands';
-import { NativePhysicsGateway, type PhysicsGateway } from '../gateway/PhysicsGateway';
+import { NativePhysicsGateway } from '../gateway/PhysicsGateway';
 import { ViewportInput } from '../input/ViewportInput';
 import { PerformanceProfiler } from '../profiler';
 import type { SnapshotHeader } from '../protocol';
-import type { SceneRenderer } from '../render/types';
+import { PixiWebglRenderer } from '../render/PixiWebglRenderer';
 import { SceneModel } from '../scene/SceneModel';
 
 export interface SandboxHudState {
@@ -20,8 +20,8 @@ export class SandboxRuntime {
   readonly commands = new SimulationCommands();
   readonly profiler = new PerformanceProfiler();
   readonly scene = new SceneModel();
-  private readonly gateway: PhysicsGateway;
-  private readonly renderer: SceneRenderer;
+  private readonly gateway = new NativePhysicsGateway();
+  private readonly renderer = new PixiWebglRenderer();
   private input: ViewportInput | null = null;
   private running = false;
   private fitted = false;
@@ -30,11 +30,6 @@ export class SandboxRuntime {
   private visualNote = '';
   private paused = false;
   private onHud: ((state: SandboxHudState) => void) | null = null;
-
-  constructor(renderer: SceneRenderer, gateway: PhysicsGateway = new NativePhysicsGateway()) {
-    this.renderer = renderer;
-    this.gateway = gateway;
-  }
 
   async start(host: HTMLElement, params: SimulationUiParams, onHud: (state: SandboxHudState) => void): Promise<void> {
     this.onHud = onHud;

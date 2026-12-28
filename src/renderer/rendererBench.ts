@@ -1,7 +1,6 @@
 import { Camera } from './camera';
-import { createSceneRenderer, resolveRendererKind } from './render/createRenderer';
+import { PixiWebglRenderer } from './render/PixiWebglRenderer';
 import { createPreparedScene, snapshotAt } from './render/preparedScene';
-import type { RendererKind } from './render/types';
 
 interface SampleStats {
   median: number;
@@ -10,7 +9,6 @@ interface SampleStats {
 }
 
 interface CaseResult {
-  renderer: RendererKind;
   bodies: number;
   repeats: number;
   frames: number;
@@ -41,7 +39,6 @@ declare global {
 }
 
 const BODY_COUNTS = [600, 2500, 5000, 10000, 50000];
-const RENDERERS: RendererKind[] = ['canvas2d', 'pixi-webgl'];
 
 function percentile(values: number[], p: number): number {
   const sorted = [...values].sort((a, b) => a - b);
@@ -83,12 +80,12 @@ function heapBytes(): number | null {
   return memory ? memory.usedJSHeapSize : null;
 }
 
-async function runCase(kind: RendererKind, bodies: number, refreshHz: number): Promise<CaseResult> {
+async function runCase(bodies: number, refreshHz: number): Promise<CaseResult> {
   const host = document.getElementById('host');
   if (!host) {
     throw new Error('host is missing');
   }
-  const renderer = createSceneRenderer(kind);
+  const renderer = new PixiWebglRenderer();
   await renderer.mount(host);
   renderer.resize();
   const camera = new Camera();
@@ -133,7 +130,6 @@ async function runCase(kind: RendererKind, bodies: number, refreshHz: number): P
   host.replaceChildren();
   const fps = stats(fpsValues);
   return {
-    renderer: kind,
     bodies,
     repeats,
     frames,
@@ -152,15 +148,11 @@ async function main(): Promise<void> {
     const refreshHz = await measureRefreshHz();
     const host = document.getElementById('host');
     const results: CaseResult[] = [];
-    const requested = new URLSearchParams(window.location.search).get('renderer');
     const counts = new URLSearchParams(window.location.search).get('bodies');
     const bodyCounts = counts ? counts.split(',').map((value) => Number(value)).filter((value) => value > 0) : BODY_COUNTS;
-    const renderers = requested ? [resolveRendererKind(requested)] : RENDERERS;
     for (const bodies of bodyCounts) {
-      for (const kind of renderers) {
-        window.__PHYSIM_RENDER_BENCH__ = { done: false, progress: `${kind}:${bodies}` };
-        results.push(await runCase(kind, bodies, refreshHz));
-      }
+      window.__PHYSIM_RENDER_BENCH__ = { done: false, progress: String(bodies) };
+      results.push(await runCase(bodies, refreshHz));
     }
     window.__PHYSIM_RENDER_BENCH__ = {
       done: true,

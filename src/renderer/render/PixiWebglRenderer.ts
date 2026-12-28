@@ -2,7 +2,16 @@ import { Application, Container, Graphics, Particle, ParticleContainer } from 'p
 import type { Camera } from '../camera';
 import { FlagSleeping, type Snapshot, type StaticBody } from '../protocol';
 import { parseRgb, ShapeAtlasSet } from './shapeAtlas';
-import type { RendererFrameStats, RendererSize, SceneRenderer } from './types';
+
+export interface RendererSize {
+  width: number;
+  height: number;
+}
+
+export interface RendererFrameStats {
+  drawCalls: number | null;
+  transformMs: number;
+}
 
 interface BodyVisual {
   particle: Particle;
@@ -12,8 +21,7 @@ interface BodyVisual {
   lastFlags: number;
 }
 
-export class PixiWebglRenderer implements SceneRenderer {
-  readonly kind = 'pixi-webgl' as const;
+export class PixiWebglRenderer {
   canvas: HTMLCanvasElement;
   private app: Application | null = null;
   private readonly world = new Container();

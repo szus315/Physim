@@ -42,11 +42,6 @@ const renderBench = process.env.PHYSIM_RENDER_BENCH === '1';
 const native = renderBench ? null : loadNative();
 let mainWindow: BrowserWindow | null = null;
 
-function rendererQuery(): Record<string, string> {
-  const renderer = process.env.PHYSIM_RENDERER;
-  return renderer ? { renderer } : {};
-}
-
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -107,12 +102,9 @@ function createWindow(): void {
     }
     setTimeout(startPoll, 1000);
   } else if (dev) {
-    const params = new URLSearchParams(rendererQuery()).toString();
-    void mainWindow.loadURL(`http://127.0.0.1:5173${params ? `?${params}` : ''}`);
+    void mainWindow.loadURL('http://127.0.0.1:5173');
   } else {
-    void mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
-      query: rendererQuery(),
-    });
+    void mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   }
 
   if (process.env.PHYSIM_AUTOTEST === '1') {

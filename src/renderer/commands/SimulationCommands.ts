@@ -8,7 +8,7 @@ export interface SimulationUiParams {
   workerCount: number;
 }
 
-// All physics mutations go through this command facade. Renderers, React state
+// All physics mutations go through this command facade. The renderer, React state
 // and input handlers must not touch the native world directly.
 export class SimulationCommands {
   paused = false;

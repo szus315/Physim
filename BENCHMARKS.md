@@ -14,6 +14,7 @@ npm run benchmark:visual
 npm run benchmark:compare
 npm run benchmark:research-quick
 npm run benchmark:research
+npm run benchmark:renderer
 ```
 
 `benchmark:quick` — короткий набор: 600 тел, 320 Гц, 4 подшага.  
@@ -22,7 +23,7 @@ npm run benchmark:research
 `benchmark:compare` — сравнение последнего запуска с `benchmark-results/baseline`.  
 `benchmark:research-quick` — сокращённая матрица исследования пределов backend.  
 `benchmark:research` — подробное исследование: потоки, частота, sleeping и CCD, не менее 5 повторов. Research-запуски не перезаписывают baseline.  
-`benchmark:renderer` — сравнение Canvas 2D и PixiJS WebGL на подготовленных snapshots. Результаты: [RENDERER.md](RENDERER.md).
+`benchmark:renderer` — измерение PixiJS WebGL на подготовленных snapshots. Результаты: [RENDERER.md](RENDERER.md).
 
 Прямой CLI headless runner:
 

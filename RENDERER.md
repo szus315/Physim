@@ -1,6 +1,6 @@
 # Renderer benchmark
 
-Сравнение Canvas 2D и PixiJS 8 WebGL на заранее подготовленных динамических snapshots. Физический решатель в измерение не входит.
+Измерение PixiJS 8 WebGL на заранее подготовленных динамических snapshots. Физический решатель в измерение не входит.
 
 Команда:
 
@@ -8,11 +8,27 @@
 npm run benchmark:renderer
 ```
 
-Сцены: 600, 2500, 5000, 10000 и 50000 объектов. Для каждого renderer считаются FPS, CPU frame time, median/P95, стоимость обновления transforms, JS heap и draw calls для WebGL.
+Сцены: 600, 2500, 5000, 10000 и 50000 объектов. Считаются FPS, CPU frame time, median/P95, стоимость обновления transforms, JS heap и draw calls.
 
 CPU frame time — время CPU на подготовку и отправку кадра, не GPU time. Если FPS близок к частоте монитора, результат ограничен vsync.
 
-Последний прогон: `benchmark-results/run-renderer-1798458604002`.
+## Текущее измерение PixiJS
+
+Прогон `benchmark-results/run-renderer-1798459605152` после удаления Canvas 2D.
+
+| Объекты | FPS median | CPU frame median, мс | CPU frame P95, мс | Transform median, мс | Draw calls | VSync |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 600 | 164.84 | 0.30 | 0.50 | 0.10 | 2 | да |
+| 2500 | 164.80 | 0.60 | 0.90 | 0.30 | 2 | да |
+| 5000 | 164.84 | 0.70 | 1.10 | 0.30 | 2 | да |
+| 10000 | 164.84 | 1.00 | 1.30 | 0.60 | 2 | да |
+| 50000 | 118.74 | 4.20 | 5.01 | 2.80 | 2 | да |
+
+Условия этого прогона: viewport 1424×861, `devicePixelRatio=1`, измеренная частота кадров монитора ≈ 82.6 Гц. `performance.memory.usedJSHeapSize` во всех случаях вернул одно квантованное значение 10000000 байт.
+
+## Историческое сравнение Canvas 2D и PixiJS
+
+Прогон `benchmark-results/run-renderer-1798458604002` зафиксировал выбор PixiJS 8 WebGL. Canvas 2D после этого удалён из приложения.
 
 | Объекты | Renderer | FPS median | CPU frame median, мс | CPU frame P95, мс | Transform median, мс | Draw calls | VSync |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |
@@ -27,6 +43,4 @@ CPU frame time — время CPU на подготовку и отправку 
 | 50000 | Canvas 2D | 0.97 | 908.15 | 1308.32 | 3.50 | н/д | нет |
 | 50000 | PixiJS WebGL | 134.95 | 4.10 | 6.10 | 2.80 | 2 | нет |
 
-Условия прогона: viewport 1424×861, `devicePixelRatio=1`, измеренная частота кадров монитора ≈ 163.9 Гц. `performance.memory.usedJSHeapSize` во всех случаях вернул одно квантованное значение 10000000 байт, поэтому эта метрика не различает renderer.
-
-Основной renderer: **PixiJS 8 WebGL**. Canvas 2D остаётся через `?renderer=canvas2d`.
+Условия того прогона: viewport 1424×861, `devicePixelRatio=1`, измеренная частота кадров монитора ≈ 163.9 Гц. `performance.memory.usedJSHeapSize` во всех случаях вернул одно квантованное значение 10000000 байт.

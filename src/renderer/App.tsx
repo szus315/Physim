@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { type SimulationUiParams } from './commands/SimulationCommands';
 import type { SnapshotHeader } from './protocol';
-import { createSceneRenderer, resolveRendererKind } from './render/createRenderer';
 import { SandboxRuntime, type SandboxHudState } from './runtime/SandboxRuntime';
 
 const defaultParams: SimulationUiParams = {
@@ -35,8 +34,7 @@ export function App() {
     if (!host) {
       return;
     }
-    const rendererKind = resolveRendererKind(new URLSearchParams(window.location.search).get('renderer'));
-    const runtime = new SandboxRuntime(createSceneRenderer(rendererKind));
+    const runtime = new SandboxRuntime();
     runtimeRef.current = runtime;
     void runtime.start(host, paramsRef.current, (state) => {
       setHud(state);

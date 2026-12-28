@@ -1,6 +1,6 @@
 import type { Camera } from '../camera';
 import type { SimulationCommands } from '../commands/SimulationCommands';
-import type { SceneRenderer } from '../render/types';
+import type { PixiWebglRenderer } from '../render/PixiWebglRenderer';
 
 export interface ViewportInputHandlers {
   onTogglePause: () => void;
@@ -16,14 +16,14 @@ export class ViewportInput {
   private lastPanY = 0;
   private readonly canvas: HTMLCanvasElement;
   private readonly camera: Camera;
-  private readonly renderer: SceneRenderer;
+  private readonly renderer: PixiWebglRenderer;
   private readonly commands: SimulationCommands;
   private readonly handlers: ViewportInputHandlers;
 
   constructor(
     canvas: HTMLCanvasElement,
     camera: Camera,
-    renderer: SceneRenderer,
+    renderer: PixiWebglRenderer,
     commands: SimulationCommands,
     handlers: ViewportInputHandlers,
   ) {

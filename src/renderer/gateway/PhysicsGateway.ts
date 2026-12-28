@@ -1,12 +1,6 @@
 import { parseSnapshot, parseStaticScene, type Snapshot, type StaticBody } from '../protocol';
 
-export interface PhysicsGateway {
-  loadStaticScene(): Promise<{ generation: number; bodies: StaticBody[] }>;
-  loadSnapshot(): Promise<Snapshot>;
-  staticGeneration(): Promise<number>;
-}
-
-export class NativePhysicsGateway implements PhysicsGateway {
+export class NativePhysicsGateway {
   async loadStaticScene(): Promise<{ generation: number; bodies: StaticBody[] }> {
     const buffer = await window.physim.getStaticScene();
     return parseStaticScene(buffer);
