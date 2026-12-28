@@ -84,6 +84,11 @@ export function createPreparedScene(count: number, seed = 169217280): PreparedSc
         halfWidth: 0,
         halfHeight: 0,
         vertices: [],
+        showBorder: true,
+        text: '',
+        density: 1,
+        friction: 0.4,
+        restitution: 0.1,
       };
     } else if (kindRoll < 9) {
       const halfWidth = 0.12 + Math.round(random() * 3) * 0.02;
@@ -103,6 +108,11 @@ export function createPreparedScene(count: number, seed = 169217280): PreparedSc
           { x: halfWidth, y: halfHeight },
           { x: -halfWidth, y: halfHeight },
         ],
+        showBorder: true,
+        text: '',
+        density: 1,
+        friction: 0.4,
+        restitution: 0.1,
       };
     } else {
       const radius = 0.14 + Math.round(random() * 3) * 0.02;
@@ -120,6 +130,11 @@ export function createPreparedScene(count: number, seed = 169217280): PreparedSc
         halfWidth: radius,
         halfHeight: radius,
         vertices,
+        showBorder: true,
+        text: '',
+        density: 1,
+        friction: 0.4,
+        restitution: 0.1,
       };
     }
     bodies.push({

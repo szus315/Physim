@@ -34,6 +34,15 @@ const api = {
   setBodyTransform: (id: number, x: number, y: number, angle: number): Promise<boolean> =>
     ipcRenderer.invoke('physim:setBodyTransform', id, x, y, angle),
   setBodyKind: (id: number, kind: number): Promise<boolean> => ipcRenderer.invoke('physim:setBodyKind', id, kind),
+  setBodyMaterial: (id: number, density: number, friction: number, restitution: number): Promise<boolean> =>
+    ipcRenderer.invoke('physim:setBodyMaterial', id, density, friction, restitution),
+  setBodyAppearance: (
+    id: number,
+    color: { r: number; g: number; b: number },
+    showBorder: boolean,
+    text: string,
+  ): Promise<boolean> => ipcRenderer.invoke('physim:setBodyAppearance', id, color, showBorder, text),
+  captureScene: (): Promise<unknown> => ipcRenderer.invoke('physim:captureScene'),
   startVisualSuite: (suite: string, outputRoot: string): Promise<void> =>
     ipcRenderer.invoke('physim:startVisualSuite', suite, outputRoot),
   getVisualStatus: (): Promise<string> => ipcRenderer.invoke('physim:getVisualStatus'),

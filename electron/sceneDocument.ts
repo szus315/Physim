@@ -25,6 +25,8 @@ export interface SceneBodyDocument {
   shape: 'circle' | 'box' | 'polygon';
   heavy: boolean;
   color: { r: number; g: number; b: number };
+  showBorder: boolean;
+  text: string;
   radius: number;
   halfWidth: number;
   halfHeight: number;
@@ -68,6 +70,8 @@ export interface NativeSceneCapture {
     kind: number;
     heavy: boolean;
     color: { r: number; g: number; b: number };
+    showBorder?: boolean;
+    text?: string;
     radius: number;
     halfWidth: number;
     halfHeight: number;
@@ -137,6 +141,8 @@ export function documentFromCapture(
       shape: shapeName(body.shape),
       heavy: body.heavy,
       color: { ...body.color },
+      showBorder: body.showBorder !== false,
+      text: body.text ?? '',
       radius: body.radius,
       halfWidth: body.halfWidth,
       halfHeight: body.halfHeight,
@@ -172,6 +178,8 @@ export function captureFromDocument(document: SceneDocument): NativeSceneCapture
       kind: body.kind === 'static' ? 1 : 0,
       heavy: body.heavy,
       color: { ...body.color },
+      showBorder: body.showBorder !== false,
+      text: body.text ?? '',
       radius: body.radius,
       halfWidth: body.halfWidth,
       halfHeight: body.halfHeight,
@@ -329,6 +337,12 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
       if (typeof body.heavy !== 'boolean' || typeof body.awake !== 'boolean') {
         errors.push(`Тело ${body.id}: некорректные флаги.`);
       }
+      if (body.showBorder !== undefined && typeof body.showBorder !== 'boolean') {
+        errors.push(`Тело ${body.id}: некорректный флаг границ.`);
+      }
+      if (body.text !== undefined && typeof body.text !== 'string') {
+        errors.push(`Тело ${body.id}: текст должен быть строкой.`);
+      }
       if (body.shape === 'circle' && isFiniteNumber(body.radius) && !(body.radius > 0)) {
         errors.push(`Тело ${body.id}: радиус должен быть положительным.`);
       }
@@ -351,6 +365,8 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
             g: Number(color?.g ?? 200),
             b: Number(color?.b ?? 200),
           },
+          showBorder: body.showBorder !== false,
+          text: typeof body.text === 'string' ? body.text.slice(0, 512) : '',
           radius: Number(body.radius),
           halfWidth: Number(body.halfWidth),
           halfHeight: Number(body.halfHeight),

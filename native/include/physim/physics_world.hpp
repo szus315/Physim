@@ -5,6 +5,7 @@
 #include "physim/types.hpp"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace physim {
@@ -31,6 +32,8 @@ class PhysicsWorld {
   bool destroyBody(std::uint32_t id);
   bool setBodyTransform(std::uint32_t id, float x, float y, float angle);
   bool setBodyKind(std::uint32_t id, BodyKind kind);
+  bool setBodyMaterial(std::uint32_t id, float density, float friction, float restitution);
+  bool setBodyAppearance(std::uint32_t id, ColorRgb color, bool showBorder, const std::string& text);
   std::uint32_t nextBodyId() const;
 
   void setGravity(float gravityY);
@@ -49,6 +52,7 @@ class PhysicsWorld {
   void captureDynamicState(std::vector<BodyDynamicState>& out) const;
   void captureKinematics(std::vector<BodyKinematics>& out) const;
   const std::vector<BodyStaticDesc>& staticBodies() const { return staticBodies_; }
+  void refreshStaticMaterials();
   DragState dragState() const { return drag_; }
   SceneBounds bounds() const { return bounds_; }
   std::uint32_t contactCount() const;

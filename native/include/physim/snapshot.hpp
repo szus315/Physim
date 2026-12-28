@@ -9,6 +9,7 @@ namespace physim {
 
 inline constexpr std::uint32_t kSnapshotMagic = 0x4D595350u;  // 'PSYM'
 inline constexpr std::uint32_t kSnapshotVersion = 2;
+inline constexpr std::uint32_t kStaticSceneVersion = 3;
 inline constexpr std::uint32_t kStaticMagic = 0x54415453u;  // 'STAT'
 
 #pragma pack(push, 1)
@@ -57,7 +58,7 @@ struct SnapshotBody {
 
 struct StaticHeader {
   std::uint32_t magic = kStaticMagic;
-  std::uint32_t version = kSnapshotVersion;
+  std::uint32_t version = kStaticSceneVersion;
   std::uint32_t generation = 0;
   std::uint32_t bodyCount = 0;
 };

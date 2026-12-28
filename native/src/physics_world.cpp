@@ -124,6 +124,21 @@ void PhysicsWorld::loadEmptyScene() {
   bounds_ = {-16.0f, -2.0f, 16.0f, 16.0f};
 }
 
+void PhysicsWorld::refreshStaticMaterials() {
+  for (std::size_t i = 0; i < staticBodies_.size() && i < impl_->bodies.size(); ++i) {
+    if (!b2Body_IsValid(impl_->bodies[i])) {
+      continue;
+    }
+    b2ShapeId shapeId = b2_nullShapeId;
+    if (b2Body_GetShapes(impl_->bodies[i], &shapeId, 1) <= 0) {
+      continue;
+    }
+    staticBodies_[i].density = b2Shape_GetDensity(shapeId);
+    staticBodies_[i].friction = b2Shape_GetFriction(shapeId);
+    staticBodies_[i].restitution = b2Shape_GetRestitution(shapeId);
+  }
+}
+
 void PhysicsWorld::captureScene(SceneCapture& out) const {
   out.bounds = bounds_;
   out.bodies.clear();
@@ -218,6 +233,9 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
   b2Body_SetUserData(bodyId, reinterpret_cast<void*>(static_cast<uintptr_t>(record.desc.id)));
 
   BodyStaticDesc desc = record.desc;
+  desc.density = record.density;
+  desc.friction = record.friction;
+  desc.restitution = record.restitution;
   if (desc.shape == ShapeKind::Box && desc.vertices.empty()) {
     desc.vertices = {{-desc.halfWidth, -desc.halfHeight},
                      {desc.halfWidth, -desc.halfHeight},
@@ -327,6 +345,43 @@ bool PhysicsWorld::setBodyKind(std::uint32_t id, BodyKind kind) {
   }
   b2Body_SetAwake(bodyId, true);
   staticBodies_[it->second].kind = kind;
+  return true;
+}
+
+bool PhysicsWorld::setBodyMaterial(std::uint32_t id, float density, float friction, float restitution) {
+  const auto it = impl_->idToIndex.find(id);
+  if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size() || !(density > 0.0f) || !std::isfinite(density) ||
+      !std::isfinite(friction) || !std::isfinite(restitution) || friction < 0.0f || restitution < 0.0f) {
+    return false;
+  }
+  const b2BodyId bodyId = impl_->bodies[it->second];
+  if (!b2Body_IsValid(bodyId)) {
+    return false;
+  }
+  b2ShapeId shapeId = b2_nullShapeId;
+  if (b2Body_GetShapes(bodyId, &shapeId, 1) <= 0) {
+    return false;
+  }
+  b2Shape_SetDensity(shapeId, density, true);
+  b2Shape_SetFriction(shapeId, friction);
+  b2Shape_SetRestitution(shapeId, std::min(1.0f, restitution));
+  b2Body_SetAwake(bodyId, true);
+  BodyStaticDesc& desc = staticBodies_[it->second];
+  desc.density = density;
+  desc.friction = friction;
+  desc.restitution = std::min(1.0f, restitution);
+  return true;
+}
+
+bool PhysicsWorld::setBodyAppearance(std::uint32_t id, ColorRgb color, bool showBorder, const std::string& text) {
+  const auto it = impl_->idToIndex.find(id);
+  if (it == impl_->idToIndex.end() || it->second >= staticBodies_.size()) {
+    return false;
+  }
+  BodyStaticDesc& desc = staticBodies_[it->second];
+  desc.color = color;
+  desc.showBorder = showBorder;
+  desc.text = text.size() > 512 ? text.substr(0, 512) : text;
   return true;
 }
 

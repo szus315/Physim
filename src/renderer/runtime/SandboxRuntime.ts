@@ -171,7 +171,9 @@ export class SandboxRuntime {
     }
     const found = findBody(this.scene, this.editor.selectedId);
     if (!found) {
-      this.editor.select(null);
+      if (!this.scene.staticBodies.some((body) => body.id === this.editor.selectedId)) {
+        this.editor.select(null);
+      }
       return null;
     }
     return {
@@ -233,10 +235,16 @@ export class SandboxRuntime {
     this.profiler.beginFrame();
     try {
       const generation = await this.gateway.staticGeneration();
+      let staticChanged = false;
       if (generation !== this.scene.staticGeneration) {
+        const previousIds = this.scene.staticBodies.map((body) => body.id).join(',');
         const scene = await this.gateway.loadStaticScene();
         this.scene.replaceStaticScene(scene.generation, scene.bodies);
-        this.fitted = false;
+        const nextIds = scene.bodies.map((body) => body.id).join(',');
+        if (previousIds !== nextIds) {
+          this.fitted = false;
+        }
+        staticChanged = true;
       }
       const visualNow = performance.now();
       if (visualNow - this.visualStamp > 120) {
@@ -269,7 +277,7 @@ export class SandboxRuntime {
       }
       this.renderer.draw(this.camera, this.scene.staticBodies, snapshot, this.editor.overlay());
       const now = performance.now();
-      if (now - this.hudStamp > 120) {
+      if (staticChanged || now - this.hudStamp > 120) {
         this.hudStamp = now;
         this.emitHud();
       }

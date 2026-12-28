@@ -358,6 +358,52 @@ bool Simulation::setBodyKind(std::uint32_t id, BodyKind kind) {
   return request->ok;
 }
 
+bool Simulation::setBodyMaterial(std::uint32_t id, float density, float friction, float restitution) {
+  auto request = std::make_shared<BodyEditRequest>();
+  request->bodyId = id;
+  request->density = density;
+  request->friction = friction;
+  request->restitution = restitution;
+  if (!running_.load()) {
+    const bool ok = world_->setBodyMaterial(id, density, friction, restitution);
+    if (ok) {
+      publishStaticScene();
+      publishSnapshot(0.0f);
+    }
+    return ok;
+  }
+  Command command;
+  command.type = CommandType::SetBodyMaterial;
+  command.bodyRequest = request;
+  enqueue(std::move(command));
+  std::unique_lock<std::mutex> lock(request->mutex);
+  request->cv.wait(lock, [&]() { return request->done; });
+  return request->ok;
+}
+
+bool Simulation::setBodyAppearance(std::uint32_t id, ColorRgb color, bool showBorder, const std::string& text) {
+  auto request = std::make_shared<BodyEditRequest>();
+  request->bodyId = id;
+  request->color = color;
+  request->showBorder = showBorder;
+  request->appearanceText = text;
+  if (!running_.load()) {
+    const bool ok = world_->setBodyAppearance(id, color, showBorder, text);
+    if (ok) {
+      publishStaticScene();
+      publishSnapshot(0.0f);
+    }
+    return ok;
+  }
+  Command command;
+  command.type = CommandType::SetBodyAppearance;
+  command.bodyRequest = request;
+  enqueue(std::move(command));
+  std::unique_lock<std::mutex> lock(request->mutex);
+  request->cv.wait(lock, [&]() { return request->done; });
+  return request->ok;
+}
+
 void Simulation::startVisualSuite(const std::string& suiteName, const std::string& outputRoot) {
   Command command;
   command.type = CommandType::StartVisual;
@@ -412,6 +458,7 @@ void Simulation::resetProfiler() {
 void Simulation::publishStaticScene() {
   staticGeneration_ += 1;
   std::lock_guard<std::mutex> lock(snapshotMutex_);
+  world_->refreshStaticMaterials();
   latestStaticBytes_ = encodeStaticScene(staticGeneration_, world_->staticBodies());
 }
 
@@ -746,6 +793,34 @@ void Simulation::processCommands() {
         }
         {
           const bool ok = world_->setBodyKind(command.bodyRequest->bodyId, command.bodyRequest->kind);
+          if (ok) {
+            publishStaticScene();
+          }
+          finishBodyRequest(command.bodyRequest, ok, command.bodyRequest->bodyId);
+        }
+        break;
+      case CommandType::SetBodyMaterial:
+        if (visualActive() || !command.bodyRequest) {
+          finishBodyRequest(command.bodyRequest, false);
+          break;
+        }
+        {
+          const bool ok = world_->setBodyMaterial(command.bodyRequest->bodyId, command.bodyRequest->density,
+                                                  command.bodyRequest->friction, command.bodyRequest->restitution);
+          if (ok) {
+            publishStaticScene();
+          }
+          finishBodyRequest(command.bodyRequest, ok, command.bodyRequest->bodyId);
+        }
+        break;
+      case CommandType::SetBodyAppearance:
+        if (visualActive() || !command.bodyRequest) {
+          finishBodyRequest(command.bodyRequest, false);
+          break;
+        }
+        {
+          const bool ok = world_->setBodyAppearance(command.bodyRequest->bodyId, command.bodyRequest->color,
+                                                    command.bodyRequest->showBorder, command.bodyRequest->appearanceText);
           if (ok) {
             publishStaticScene();
           }

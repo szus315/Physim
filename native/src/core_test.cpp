@@ -260,6 +260,23 @@ int main() {
   if (!world.destroyBody(circleId) || world.staticBodies().size() != 1) {
     return fail("destroy body");
   }
+  if (!world.setBodyMaterial(boxId, 2.5f, 0.2f, 0.1f)) {
+    return fail("set material");
+  }
+  if (!world.setBodyAppearance(boxId, {10, 20, 30}, false, "box")) {
+    return fail("set appearance");
+  }
+  SceneCapture materialCapture;
+  world.captureScene(materialCapture);
+  if (materialCapture.bodies.size() != 1 || std::fabs(materialCapture.bodies[0].density - 2.5f) > 1.0e-4f ||
+      std::fabs(materialCapture.bodies[0].friction - 0.2f) > 1.0e-4f || materialCapture.bodies[0].desc.showBorder ||
+      materialCapture.bodies[0].desc.text != "box" || materialCapture.bodies[0].desc.color.r != 10) {
+    return fail("material capture");
+  }
+  const float area = materialCapture.bodies[0].desc.halfWidth * materialCapture.bodies[0].desc.halfHeight * 4.0f;
+  if (!(materialCapture.bodies[0].mass > 0.0f) || std::fabs(materialCapture.bodies[0].mass - 2.5f * area) > 1.0e-3f) {
+    return fail("density mass relation");
+  }
 
   world.destroy();
 

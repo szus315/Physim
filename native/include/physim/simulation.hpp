@@ -47,6 +47,8 @@ class Simulation {
   bool destroyBody(std::uint32_t id);
   bool setBodyTransform(std::uint32_t id, float x, float y, float angle);
   bool setBodyKind(std::uint32_t id, BodyKind kind);
+  bool setBodyMaterial(std::uint32_t id, float density, float friction, float restitution);
+  bool setBodyAppearance(std::uint32_t id, ColorRgb color, bool showBorder, const std::string& text);
 
   Snapshot copySnapshot() const;
   std::vector<std::uint8_t> copySnapshotBytes() const;
@@ -75,6 +77,8 @@ class Simulation {
     DestroyBody,
     SetBodyTransform,
     SetBodyKind,
+    SetBodyMaterial,
+    SetBodyAppearance,
   };
 
   struct SceneRequest {
@@ -96,6 +100,12 @@ class Simulation {
     float y = 0.0f;
     float angle = 0.0f;
     BodyKind kind = BodyKind::Dynamic;
+    float density = 1.0f;
+    float friction = 0.4f;
+    float restitution = 0.1f;
+    ColorRgb color{};
+    bool showBorder = true;
+    std::string appearanceText;
   };
 
   struct Command {

@@ -33,6 +33,14 @@ interface PhysimApi {
   destroyBody: (id: number) => Promise<boolean>;
   setBodyTransform: (id: number, x: number, y: number, angle: number) => Promise<boolean>;
   setBodyKind: (id: number, kind: number) => Promise<boolean>;
+  setBodyMaterial: (id: number, density: number, friction: number, restitution: number) => Promise<boolean>;
+  setBodyAppearance: (
+    id: number,
+    color: { r: number; g: number; b: number },
+    showBorder: boolean,
+    text: string,
+  ) => Promise<boolean>;
+  captureScene: () => Promise<unknown>;
   startVisualSuite: (suite: string, outputRoot: string) => Promise<void>;
   getVisualStatus: () => Promise<string>;
   getLaunchMode: () => Promise<{ visual: boolean; suite: string }>;

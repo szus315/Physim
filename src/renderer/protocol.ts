@@ -1,5 +1,6 @@
 export const SNAPSHOT_MAGIC = 0x4d595350;
 export const STATIC_MAGIC = 0x54415453;
+export const STATIC_SCENE_VERSION = 3;
 export const SNAPSHOT_HEADER_SIZE = 132;
 export const SNAPSHOT_BODY_SIZE = 20;
 
@@ -20,6 +21,11 @@ export interface StaticBody {
   halfWidth: number;
   halfHeight: number;
   vertices: Array<{ x: number; y: number }>;
+  showBorder: boolean;
+  text: string;
+  density: number;
+  friction: number;
+  restitution: number;
 }
 
 export interface SnapshotHeader {
@@ -80,6 +86,10 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
   if (magic !== STATIC_MAGIC) {
     throw new Error('invalid static scene magic');
   }
+  const version = view.getUint32(4, true);
+  if (version !== STATIC_SCENE_VERSION) {
+    throw new Error('invalid static scene version');
+  }
   const generation = view.getUint32(8, true);
   const bodyCount = view.getUint32(12, true);
   const bodies: StaticBody[] = [];
@@ -105,6 +115,16 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
       });
       offset += 8;
     }
+    const showBorder = view.getUint8(offset) !== 0;
+    const textLen = view.getUint16(offset + 1, true);
+    offset += 3;
+    const textBytes = bytes.subarray(offset, offset + textLen);
+    offset += textLen;
+    const text = new TextDecoder().decode(textBytes);
+    const density = view.getFloat32(offset, true);
+    const friction = view.getFloat32(offset + 4, true);
+    const restitution = view.getFloat32(offset + 8, true);
+    offset += 12;
     bodies.push({
       id,
       shape,
@@ -115,6 +135,11 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
       halfWidth,
       halfHeight,
       vertices,
+      showBorder,
+      text,
+      density,
+      friction,
+      restitution,
     });
   }
   return { generation, bodies };

@@ -1,12 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { type SimulationUiParams } from './commands/SimulationCommands';
 import { pickBody } from './editor/hitTest';
 import { TOOL_HINTS, type BodyKindUi, type EditorTool } from './editor/types';
-import type { SnapshotHeader } from './protocol';
+import type { SnapshotHeader, StaticBody } from './protocol';
 import { SandboxRuntime, type SandboxHudState } from './runtime/SandboxRuntime';
 import { SessionController, type SessionView } from './session/SessionController';
+import { Checkbox } from './ui/Checkbox';
 import { FloatingDialog } from './ui/FloatingDialog';
+import { IconButton } from './ui/IconButton';
 import { Icons } from './ui/icons';
+import { Menu, MenuItem, MenuSeparator, Submenu } from './ui/Menu';
+import { NumericInput } from './ui/NumericInput';
+import {
+  AppearanceDialogBody,
+  MaterialDialogBody,
+  objectDialogTitle,
+  TextDialogBody,
+  type ObjectDialogKind,
+} from './ui/ObjectDialogs';
 
 const defaultParams: SimulationUiParams = {
   physicsHz: 320,
@@ -18,7 +29,7 @@ const defaultParams: SimulationUiParams = {
   workerCount: 8,
 };
 
-interface DialogState {
+interface SystemDialogState {
   open: boolean;
   collapsed: boolean;
   x: number;
@@ -26,10 +37,20 @@ interface DialogState {
   z: number;
 }
 
-const defaultDialogs: Record<string, DialogState> = {
+interface ObjectWindow {
+  windowId: string;
+  kind: ObjectDialogKind;
+  bodyId: number;
+  attached: boolean;
+  collapsed: boolean;
+  x: number;
+  y: number;
+  z: number;
+}
+
+const defaultSystemDialogs: Record<'settings' | 'profiler', SystemDialogState> = {
   settings: { open: false, collapsed: false, x: 0, y: 88, z: 10 },
   profiler: { open: false, collapsed: false, x: 0, y: 128, z: 11 },
-  properties: { open: false, collapsed: false, x: 0, y: 168, z: 12 },
 };
 
 function paramsFromSession(session: SessionView): SimulationUiParams {
@@ -47,14 +68,14 @@ function paramsFromSession(session: SessionView): SimulationUiParams {
   };
 }
 
-function shapeLabel(shape: number): string {
-  if (shape === 1) {
-    return 'Прямоугольник';
-  }
-  if (shape === 2) {
-    return 'Полигон';
-  }
-  return 'Круг';
+function placeBesideMenu(menuX: number, menuY: number, width: number, height: number): { x: number; y: number } {
+  const menu = document.querySelector('.menu:not(.submenu)');
+  const rect = menu?.getBoundingClientRect();
+  const right = rect ? rect.right + 8 : menuX + 228;
+  const left = rect ? rect.left - width - 8 : menuX - width - 8;
+  const x = right + width + 6 <= window.innerWidth ? right : Math.max(4, left);
+  const y = Math.max(4, Math.min(menuY, window.innerHeight - height - 6));
+  return { x, y };
 }
 
 export function App() {
@@ -62,6 +83,7 @@ export function App() {
   const runtimeRef = useRef<SandboxRuntime | null>(null);
   const sessionRef = useRef<SessionController | null>(null);
   const persistTimer = useRef<number | null>(null);
+  const windowSerial = useRef(0);
   const [params, setParams] = useState<SimulationUiParams>(defaultParams);
   const [paused, setPaused] = useState(false);
   const [session, setSession] = useState<SessionView | null>(null);
@@ -69,7 +91,8 @@ export function App() {
   const [createKind, setCreateKind] = useState<BodyKindUi>(0);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [contextId, setContextId] = useState<number | null>(null);
-  const [dialogs, setDialogs] = useState(defaultDialogs);
+  const [systemDialogs, setSystemDialogs] = useState(defaultSystemDialogs);
+  const [windows, setWindows] = useState<ObjectWindow[]>([]);
   const [hud, setHud] = useState<SandboxHudState>({
     fps: 0,
     frameMs: 0,
@@ -80,7 +103,7 @@ export function App() {
     pixelsPerMeter: 42,
   });
 
-  const persistDialogs = (next: Record<string, DialogState>): void => {
+  const persistDialogs = (next: Record<'settings' | 'profiler', SystemDialogState>): void => {
     if (persistTimer.current !== null) {
       window.clearTimeout(persistTimer.current);
     }
@@ -97,13 +120,20 @@ export function App() {
     }, 200);
   };
 
-  const updateDialogs = (updater: (current: Record<string, DialogState>) => Record<string, DialogState>): void => {
-    setDialogs((current) => {
+  const updateSystemDialogs = (
+    updater: (current: Record<'settings' | 'profiler', SystemDialogState>) => Record<'settings' | 'profiler', SystemDialogState>,
+  ): void => {
+    setSystemDialogs((current) => {
       const next = updater(current);
       persistDialogs(next);
       return next;
     });
   };
+
+  const closeContext = useCallback((): void => {
+    setMenu(null);
+    setWindows((current) => current.filter((item) => !item.attached));
+  }, []);
 
   const applySession = (view: SessionView): void => {
     setSession(view);
@@ -124,8 +154,6 @@ export function App() {
     sessionRef.current = sessionController;
     sessionController.setCameraProvider(() => runtime.cameraState());
 
-    const hideMenus = (): void => setMenu(null);
-
     void runtime
       .start(host, setHud, {
         onNewScene: () => {
@@ -142,30 +170,31 @@ export function App() {
         },
         onContextMenu: (clientX, clientY, worldX, worldY) => {
           if (clientX < 0) {
-            hideMenus();
+            closeContext();
             return;
           }
           const id = pickBody(runtime.scene, worldX, worldY);
           if (id === null) {
-            hideMenus();
+            closeContext();
             return;
           }
           runtime.editor.select(id);
           setContextId(id);
+          setWindows((current) => current.filter((item) => !item.attached));
           setMenu({
             id: 'context',
-            x: Math.max(3, Math.min(clientX, window.innerWidth - 180)),
-            y: Math.max(3, Math.min(clientY, window.innerHeight - 160)),
+            x: clientX,
+            y: clientY,
           });
         },
       })
       .then(async () => {
         await sessionController.start(applySession);
         const stored = await window.physim.getUiSettings();
-        setDialogs((current) => {
+        setSystemDialogs((current) => {
           const next = { ...current };
           for (const [id, value] of Object.entries(stored.dialogs)) {
-            if (next[id]) {
+            if (id === 'settings' || id === 'profiler') {
               next[id] = { ...next[id], ...value };
             }
           }
@@ -175,44 +204,44 @@ export function App() {
           if (next.profiler.x === 0) {
             next.profiler.x = Math.max(12, window.innerWidth - 280);
           }
-          if (next.properties.x === 0) {
-            next.properties.x = Math.max(12, window.innerWidth - 280);
-          }
           return next;
         });
       });
 
-    const onPointerDown = (event: PointerEvent): void => {
-      const target = event.target as HTMLElement | null;
-      if (!target?.closest('.float-panel') && !target?.closest('.menu')) {
-        hideMenus();
-      }
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-
     return () => {
-      window.removeEventListener('pointerdown', onPointerDown);
       sessionController.stop();
       runtime.stop();
       runtimeRef.current = null;
       sessionRef.current = null;
     };
-  }, []);
+  }, [closeContext]);
+
+  useEffect(() => {
+    const live = new Set(runtimeRef.current?.scene.staticBodies.map((body) => body.id) ?? []);
+    if (live.size === 0 && !hud.header) {
+      return;
+    }
+    setWindows((current) => current.filter((item) => live.has(item.bodyId)));
+    if (contextId !== null && hud.header && !live.has(contextId) && hud.header.bodyCount === live.size) {
+      closeContext();
+    }
+  }, [closeContext, contextId, hud]);
 
   const header: SnapshotHeader | null = hud.header;
   const speedPct = header ? header.achievedSpeed * 100 : 0;
   const sessionError = session?.error ?? '';
   const scaleWidth = Math.max(24, Math.min(160, hud.pixelsPerMeter));
+  const contextBody = contextId !== null ? runtimeRef.current?.staticBody(contextId) : undefined;
 
   const chooseTool = (next: EditorTool): void => {
     setTool(next);
     runtimeRef.current?.setTool(next);
-    setMenu(null);
+    closeContext();
   };
 
-  const openDialog = (id: string): void => {
-    updateDialogs((current) => {
-      const maxZ = Math.max(...Object.values(current).map((dialog) => dialog.z), 10);
+  const openSystemDialog = (id: 'settings' | 'profiler'): void => {
+    updateSystemDialogs((current) => {
+      const maxZ = Math.max(current.settings.z, current.profiler.z, 10);
       return {
         ...current,
         [id]: {
@@ -227,14 +256,69 @@ export function App() {
     setMenu(null);
   };
 
-  const focusDialog = (id: string): void => {
-    setDialogs((current) => {
-      const maxZ = Math.max(...Object.values(current).map((dialog) => dialog.z), 10);
+  const focusSystemDialog = (id: 'settings' | 'profiler'): void => {
+    setSystemDialogs((current) => {
+      const maxZ = Math.max(current.settings.z, current.profiler.z, ...windows.map((item) => item.z), 10);
       if (current[id].z === maxZ) {
         return current;
       }
       return { ...current, [id]: { ...current[id], z: maxZ + 1 } };
     });
+  };
+
+  const nextZ = (): number =>
+    Math.max(systemDialogs.settings.z, systemDialogs.profiler.z, ...windows.map((item) => item.z), 40) + 1;
+
+  const openObjectWindow = (kind: ObjectDialogKind, bodyId: number, attached: boolean, x: number, y: number): string => {
+    const windowId = `win-${(windowSerial.current += 1)}`;
+    setWindows((current) => {
+      const kept = attached ? current.filter((item) => !item.attached) : current;
+      const offset = kept.length % 5 * 18;
+      return [
+        ...kept,
+        {
+          windowId,
+          kind,
+          bodyId,
+          attached,
+          collapsed: false,
+          x: x + (attached ? 0 : offset),
+          y: y + (attached ? 0 : offset),
+          z: 50 + kept.length,
+        },
+      ];
+    });
+    return windowId;
+  };
+
+  const attachCategory = (kind: ObjectDialogKind, item: HTMLElement): void => {
+    if (contextId === null || !menu) {
+      return;
+    }
+    const existing = windows.find((itemWindow) => itemWindow.attached && itemWindow.kind === kind && itemWindow.bodyId === contextId);
+    if (existing) {
+      return;
+    }
+    const pos = placeBesideMenu(menu.x, item.getBoundingClientRect().top, 278, 280);
+    openObjectWindow(kind, contextId, true, pos.x, pos.y);
+  };
+
+  const bodyOf = (id: number): StaticBody | undefined => runtimeRef.current?.staticBody(id);
+
+  const applyAppearance = (
+    bodyId: number,
+    patch: { color?: { r: number; g: number; b: number }; showBorder?: boolean; text?: string },
+  ): void => {
+    const latest = bodyOf(bodyId);
+    if (!latest) {
+      return;
+    }
+    void runtimeRef.current?.commands.setBodyAppearance(
+      bodyId,
+      patch.color ?? hexColor(latest),
+      patch.showBorder ?? latest.showBorder,
+      patch.text ?? latest.text,
+    );
   };
 
   return (
@@ -272,61 +356,60 @@ export function App() {
           Вид
         </button>
         <div className="sep" />
-        <button className="icon" type="button" title="Настройки симуляции" onClick={() => openDialog('settings')}>
+        <IconButton title="Настройки симуляции" onClick={() => openSystemDialog('settings')}>
           {Icons.settings}
-        </button>
-        <button className="icon" type="button" title="Профайлер" onClick={() => openDialog('profiler')}>
+        </IconButton>
+        <IconButton title="Профайлер" onClick={() => openSystemDialog('profiler')}>
           {Icons.info}
-        </button>
+        </IconButton>
       </div>
 
       <div id="files" className="float-panel">
-        <button className="icon" type="button" title="Новая сцена · Ctrl+N" onClick={() => sessionRef.current && void sessionRef.current.newScene(applySession)}>
+        <IconButton title="Новая сцена · Ctrl+N" onClick={() => sessionRef.current && void sessionRef.current.newScene(applySession)}>
           {Icons.file}
-        </button>
-        <button className="icon" type="button" title="Открыть · Ctrl+O" onClick={() => sessionRef.current && void sessionRef.current.openScene(applySession)}>
+        </IconButton>
+        <IconButton title="Открыть · Ctrl+O" onClick={() => sessionRef.current && void sessionRef.current.openScene(applySession)}>
           {Icons.folder}
-        </button>
-        <button className="icon" type="button" title="Сохранить · Ctrl+S" onClick={() => sessionRef.current && void sessionRef.current.save(applySession, false)}>
+        </IconButton>
+        <IconButton title="Сохранить · Ctrl+S" onClick={() => sessionRef.current && void sessionRef.current.save(applySession, false)}>
           {Icons.save}
-        </button>
+        </IconButton>
       </div>
 
       <div id="tools" className="float-panel">
-        <button className={`icon${tool === 'select' ? ' active' : ''}`} type="button" title="Выделение" onClick={() => chooseTool('select')}>
+        <IconButton title="Выделение" active={tool === 'select'} onClick={() => chooseTool('select')}>
           {Icons.select}
-        </button>
-        <button className={`icon${tool === 'drag' ? ' active' : ''}`} type="button" title="Физическое перетаскивание" onClick={() => chooseTool('drag')}>
+        </IconButton>
+        <IconButton title="Физическое перетаскивание" active={tool === 'drag'} onClick={() => chooseTool('drag')}>
           {Icons.drag}
-        </button>
-        <button className={`icon${tool === 'move' ? ' active' : ''}`} type="button" title="Перемещение" onClick={() => chooseTool('move')}>
+        </IconButton>
+        <IconButton title="Перемещение" active={tool === 'move'} onClick={() => chooseTool('move')}>
           {Icons.move}
-        </button>
-        <button className={`icon${tool === 'rotate' ? ' active' : ''}`} type="button" title="Вращение" onClick={() => chooseTool('rotate')}>
+        </IconButton>
+        <IconButton title="Вращение" active={tool === 'rotate'} onClick={() => chooseTool('rotate')}>
           {Icons.rotate}
-        </button>
+        </IconButton>
         <div className="rule" />
-        <button className={`icon${tool === 'box' ? ' active' : ''}`} type="button" title="Прямоугольник" onClick={() => chooseTool('box')}>
+        <IconButton title="Прямоугольник" active={tool === 'box'} onClick={() => chooseTool('box')}>
           {Icons.box}
-        </button>
-        <button className={`icon${tool === 'circle' ? ' active' : ''}`} type="button" title="Круг" onClick={() => chooseTool('circle')}>
+        </IconButton>
+        <IconButton title="Круг" active={tool === 'circle'} onClick={() => chooseTool('circle')}>
           {Icons.circle}
-        </button>
+        </IconButton>
         <div className="rule" />
-        <button
-          className={`icon${tool === 'delete' ? ' active' : ''}`}
-          type="button"
+        <IconButton
           title="Удалить"
+          active={tool === 'delete'}
           onClick={() => {
             chooseTool('delete');
             void runtimeRef.current?.editor.deleteSelected();
           }}
         >
           {Icons.trash}
-        </button>
-        <button className="icon" type="button" title="Вписать сцену" onClick={() => runtimeRef.current?.fitScene()}>
+        </IconButton>
+        <IconButton title="Вписать сцену" onClick={() => runtimeRef.current?.fitScene()}>
           {Icons.fit}
-        </button>
+        </IconButton>
         <button
           className="kind-toggle"
           type="button"
@@ -342,13 +425,12 @@ export function App() {
       </div>
 
       <div id="transport" className="float-panel float-bar">
-        <button className="icon" type="button" title="Вписать сцену" onClick={() => runtimeRef.current?.fitScene()}>
+        <IconButton title="Вписать сцену" onClick={() => runtimeRef.current?.fitScene()}>
           {Icons.fit}
-        </button>
+        </IconButton>
         <div className="sep" />
-        <button
-          className="icon play"
-          type="button"
+        <IconButton
+          className="play"
           title="Пуск / пауза · Space"
           onClick={() => {
             const next = !paused;
@@ -357,194 +439,176 @@ export function App() {
           }}
         >
           {paused ? Icons.play : Icons.pause}
-        </button>
-        <button className="icon" type="button" title="Один шаг" onClick={() => void runtimeRef.current?.commands.stepOnce()}>
+        </IconButton>
+        <IconButton title="Один шаг" onClick={() => void runtimeRef.current?.commands.stepOnce()}>
           {Icons.step}
-        </button>
+        </IconButton>
       </div>
 
       <div id="status">
-        <span>
-          {Math.round((hud.pixelsPerMeter / 42) * 100)}% · 1 м
-        </span>
+        <span>{Math.round((hud.pixelsPerMeter / 42) * 100)}% · 1 м</span>
         <div id="scale" style={{ width: scaleWidth }} />
       </div>
       <div className="toolhint">{TOOL_HINTS[tool]}</div>
 
       {menu?.id === 'file' ? (
-        <div className="float-panel menu" style={{ left: menu.x, top: menu.y }}>
-          <button type="button" onClick={() => sessionRef.current && void sessionRef.current.newScene(applySession).then(() => setMenu(null))}>
-            Новая сцена <span>Ctrl+N</span>
-          </button>
-          <button type="button" onClick={() => sessionRef.current && void sessionRef.current.openScene(applySession).then(() => setMenu(null))}>
-            Открыть <span>Ctrl+O</span>
-          </button>
-          <button type="button" onClick={() => sessionRef.current && void sessionRef.current.save(applySession, false).then(() => setMenu(null))}>
-            Сохранить <span>Ctrl+S</span>
-          </button>
-          <button type="button" onClick={() => sessionRef.current && void sessionRef.current.save(applySession, true).then(() => setMenu(null))}>
-            Сохранить как…
-          </button>
-          <hr />
-          <button
-            type="button"
-            onClick={() =>
-              sessionRef.current &&
-              void sessionRef.current.openDemo((view) => {
+        <Menu x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
+          <MenuItem onSelect={() => void sessionRef.current?.newScene(applySession)} shortcut="Ctrl+N">
+            Новая сцена
+          </MenuItem>
+          <MenuItem onSelect={() => void sessionRef.current?.openScene(applySession)} shortcut="Ctrl+O">
+            Открыть
+          </MenuItem>
+          <MenuItem onSelect={() => void sessionRef.current?.save(applySession, false)} shortcut="Ctrl+S">
+            Сохранить
+          </MenuItem>
+          <MenuItem onSelect={() => void sessionRef.current?.save(applySession, true)}>Сохранить как…</MenuItem>
+          <MenuSeparator />
+          <MenuItem
+            onSelect={() =>
+              void sessionRef.current?.openDemo((view) => {
                 applySession(view);
                 runtimeRef.current?.requestFit();
-              }).then(() => setMenu(null))
+              })
             }
           >
             Демонстрационная сцена
-          </button>
-          <button type="button" onClick={() => void runtimeRef.current?.commands.resetScene().then(() => setMenu(null))}>
-            Сбросить сцену <span>R</span>
-          </button>
-        </div>
+          </MenuItem>
+          <MenuItem onSelect={() => void runtimeRef.current?.commands.resetScene()} shortcut="R">
+            Сбросить сцену
+          </MenuItem>
+        </Menu>
       ) : null}
 
       {menu?.id === 'edit' ? (
-        <div className="float-panel menu" style={{ left: menu.x, top: menu.y }}>
-          <button
-            type="button"
-            onClick={() => {
+        <Menu x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
+          <MenuItem
+            onSelect={() => {
               void runtimeRef.current?.editor.deleteSelected();
-              setMenu(null);
             }}
+            shortcut="Del"
           >
-            Удалить <span>Del</span>
-          </button>
-        </div>
+            Удалить
+          </MenuItem>
+        </Menu>
       ) : null}
 
       {menu?.id === 'view' ? (
-        <div className="float-panel menu" style={{ left: menu.x, top: menu.y }}>
-          <button
-            type="button"
-            onClick={() => {
-              runtimeRef.current?.fitScene();
-              setMenu(null);
-            }}
-          >
-            Вписать сцену
-          </button>
-          <button type="button" onClick={() => openDialog('settings')}>
-            Симуляция
-          </button>
-          <button type="button" onClick={() => openDialog('profiler')}>
-            Профайлер
-          </button>
-        </div>
+        <Menu x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
+          <MenuItem onSelect={() => runtimeRef.current?.fitScene()}>Вписать сцену</MenuItem>
+          <MenuItem onSelect={() => openSystemDialog('settings')}>Симуляция</MenuItem>
+          <MenuItem onSelect={() => openSystemDialog('profiler')}>Профайлер</MenuItem>
+        </Menu>
       ) : null}
 
-      {menu?.id === 'context' && contextId !== null ? (
-        <div className="float-panel menu" style={{ left: menu.x, top: menu.y }}>
-          <button
-            type="button"
-            onClick={() => {
-              runtimeRef.current?.editor.select(contextId);
-              chooseTool('select');
-            }}
-          >
-            Выделить
-          </button>
-          <button
-            type="button"
-            onClick={() => {
+      {menu?.id === 'context' && contextId !== null && contextBody ? (
+        <Menu
+          x={menu.x}
+          y={menu.y}
+          onClose={closeContext}
+          onHoverAttach={(attachId, item) => {
+            if (attachId === 'appearance' || attachId === 'text' || attachId === 'material') {
+              attachCategory(attachId, item);
+            }
+          }}
+        >
+          <MenuItem
+            icon="×"
+            onSelect={() => {
               void runtimeRef.current?.commands.destroyBody(contextId).then(() => {
                 if (runtimeRef.current?.editor.selectedId === contextId) {
                   runtimeRef.current.editor.select(null);
                 }
               });
-              setMenu(null);
             }}
+            shortcut="Del"
           >
-            Удалить <span>Del</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const body = runtimeRef.current?.staticBody(contextId);
-              if (body) {
-                void runtimeRef.current?.commands.setBodyKind(contextId, body.kind === 1 ? 0 : 1);
-              }
-              setMenu(null);
-            }}
-          >
-            Сделать {runtimeRef.current?.staticBody(contextId)?.kind === 1 ? 'Dynamic' : 'Static'}
-          </button>
-          <hr />
-          <button
-            type="button"
-            onClick={() => {
-              runtimeRef.current?.editor.select(contextId);
-              openDialog('properties');
-            }}
-          >
-            Свойства
-          </button>
-        </div>
+            Удалить
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem icon="◈" attachId="appearance">
+            Внешний вид
+          </MenuItem>
+          {contextBody.shape === 1 ? (
+            <MenuItem icon="T" attachId="text">
+              Текст
+            </MenuItem>
+          ) : null}
+          <MenuItem icon="▧" attachId="material">
+            Материал
+          </MenuItem>
+          <MenuSeparator />
+          <Submenu icon="◇" label="Действия с геометрией">
+            <MenuItem
+              icon="⌖"
+              onSelect={() => {
+                void runtimeRef.current?.commands.setBodyKind(contextId, contextBody.kind === 1 ? 0 : 1);
+              }}
+            >
+              {contextBody.kind === 1 ? 'Открепить от фона' : 'Прикрепить к фону'}
+            </MenuItem>
+          </Submenu>
+          <Submenu icon="◫" label="Объединение фигур">
+            <MenuItem disabled>Разрезать</MenuItem>
+            <MenuItem disabled>Пересечение</MenuItem>
+            <MenuItem disabled>Вычитание</MenuItem>
+            <MenuItem disabled>Сложение</MenuItem>
+          </Submenu>
+        </Menu>
       ) : null}
 
       <FloatingDialog
-        id="settings"
+        windowId="settings"
         title="Симуляция"
-        open={dialogs.settings.open}
-        collapsed={dialogs.settings.collapsed}
-        x={dialogs.settings.x}
-        y={dialogs.settings.y}
-        zIndex={dialogs.settings.z}
-        onClose={() => updateDialogs((current) => ({ ...current, settings: { ...current.settings, open: false } }))}
+        open={systemDialogs.settings.open}
+        collapsed={systemDialogs.settings.collapsed}
+        x={systemDialogs.settings.x}
+        y={systemDialogs.settings.y}
+        zIndex={systemDialogs.settings.z}
+        onClose={() => updateSystemDialogs((current) => ({ ...current, settings: { ...current.settings, open: false } }))}
         onToggleCollapse={() =>
-          updateDialogs((current) => ({ ...current, settings: { ...current.settings, collapsed: !current.settings.collapsed } }))
+          updateSystemDialogs((current) => ({
+            ...current,
+            settings: { ...current.settings, collapsed: !current.settings.collapsed },
+          }))
         }
-        onFocus={() => focusDialog('settings')}
-        onMove={(x, y) => updateDialogs((current) => ({ ...current, settings: { ...current.settings, x, y } }))}
+        onFocus={() => focusSystemDialog('settings')}
+        onMove={(x, y) => updateSystemDialogs((current) => ({ ...current, settings: { ...current.settings, x, y } }))}
       >
         <div className="field">
           <label>Частота</label>
-          <input
-            type="number"
+          <NumericInput
+            value={params.physicsHz}
             min={30}
             max={1000}
             step={10}
-            value={params.physicsHz}
-            onChange={(event) => setParams({ ...params, physicsHz: Number(event.target.value) })}
+            onChange={(physicsHz) => setParams({ ...params, physicsHz })}
           />
           <span className="unit">Гц</span>
         </div>
         <div className="field">
           <label>Скорость</label>
-          <input
-            type="number"
+          <NumericInput
+            value={params.timeScale}
             min={0}
             max={4}
             step={0.1}
-            value={params.timeScale}
-            onChange={(event) => setParams({ ...params, timeScale: Number(event.target.value) })}
+            onChange={(timeScale) => setParams({ ...params, timeScale })}
           />
           <span className="unit">×</span>
         </div>
         <div className="field">
           <label>Подшаги</label>
-          <input
-            type="number"
-            min={1}
-            max={16}
-            value={params.substeps}
-            onChange={(event) => setParams({ ...params, substeps: Number(event.target.value) })}
-          />
+          <NumericInput value={params.substeps} min={1} max={16} step={1} onChange={(substeps) => setParams({ ...params, substeps })} />
         </div>
         <div className="field">
           <label>Гравитация</label>
-          <input
-            type="number"
+          <NumericInput
+            value={params.gravity}
             min={0}
             max={40}
             step={0.01}
-            value={params.gravity}
-            onChange={(event) => setParams({ ...params, gravity: Number(event.target.value) })}
+            onChange={(gravity) => setParams({ ...params, gravity })}
           />
         </div>
         <div className="field">
@@ -567,21 +631,18 @@ export function App() {
             <option value="auto">Auto</option>
           </select>
         </div>
-        <label className="check">
-          <input type="checkbox" checked={params.ccd} onChange={(event) => setParams({ ...params, ccd: event.target.checked })} />
+        <Checkbox checked={params.ccd} onChange={(ccd) => setParams({ ...params, ccd })}>
           CCD
-        </label>
+        </Checkbox>
         <div className="field">
           <label>Автосохранение</label>
-          <input
-            type="number"
+          <NumericInput
+            value={session?.autosaveIntervalSec ?? 30}
             min={5}
             max={600}
             step={5}
-            value={session?.autosaveIntervalSec ?? 30}
-            onChange={(event) => {
-              const value = Number(event.target.value);
-              if (sessionRef.current && Number.isFinite(value)) {
+            onChange={(value) => {
+              if (sessionRef.current) {
                 void sessionRef.current.setAutosaveInterval(value, setSession);
               }
             }}
@@ -596,19 +657,22 @@ export function App() {
       </FloatingDialog>
 
       <FloatingDialog
-        id="profiler"
+        windowId="profiler"
         title="Профайлер"
-        open={dialogs.profiler.open}
-        collapsed={dialogs.profiler.collapsed}
-        x={dialogs.profiler.x}
-        y={dialogs.profiler.y}
-        zIndex={dialogs.profiler.z}
-        onClose={() => updateDialogs((current) => ({ ...current, profiler: { ...current.profiler, open: false } }))}
+        open={systemDialogs.profiler.open}
+        collapsed={systemDialogs.profiler.collapsed}
+        x={systemDialogs.profiler.x}
+        y={systemDialogs.profiler.y}
+        zIndex={systemDialogs.profiler.z}
+        onClose={() => updateSystemDialogs((current) => ({ ...current, profiler: { ...current.profiler, open: false } }))}
         onToggleCollapse={() =>
-          updateDialogs((current) => ({ ...current, profiler: { ...current.profiler, collapsed: !current.profiler.collapsed } }))
+          updateSystemDialogs((current) => ({
+            ...current,
+            profiler: { ...current.profiler, collapsed: !current.profiler.collapsed },
+          }))
         }
-        onFocus={() => focusDialog('profiler')}
-        onMove={(x, y) => updateDialogs((current) => ({ ...current, profiler: { ...current.profiler, x, y } }))}
+        onFocus={() => focusSystemDialog('profiler')}
+        onMove={(x, y) => updateSystemDialogs((current) => ({ ...current, profiler: { ...current.profiler, x, y } }))}
       >
         <dl className="stats">
           <div>
@@ -646,64 +710,85 @@ export function App() {
         </dl>
       </FloatingDialog>
 
-      <FloatingDialog
-        id="properties"
-        title="Свойства"
-        open={dialogs.properties.open}
-        collapsed={dialogs.properties.collapsed}
-        x={dialogs.properties.x}
-        y={dialogs.properties.y}
-        zIndex={dialogs.properties.z}
-        onClose={() => updateDialogs((current) => ({ ...current, properties: { ...current.properties, open: false } }))}
-        onToggleCollapse={() =>
-          updateDialogs((current) => ({
-            ...current,
-            properties: { ...current.properties, collapsed: !current.properties.collapsed },
-          }))
+      {windows.map((item) => {
+        const body = bodyOf(item.bodyId);
+        if (!body) {
+          return null;
         }
-        onFocus={() => focusDialog('properties')}
-        onMove={(x, y) => updateDialogs((current) => ({ ...current, properties: { ...current.properties, x, y } }))}
-      >
-        {hud.selected ? (
-          <dl className="stats">
-            <div>
-              <dt>Форма</dt>
-              <dd>{shapeLabel(hud.selected.shape)}</dd>
-            </div>
-            <div>
-              <dt>Тип</dt>
-              <dd>{hud.selected.kind === 1 ? 'Static' : 'Dynamic'}</dd>
-            </div>
-            <div>
-              <dt>X</dt>
-              <dd>{hud.selected.x.toFixed(2)} м</dd>
-            </div>
-            <div>
-              <dt>Y</dt>
-              <dd>{hud.selected.y.toFixed(2)} м</dd>
-            </div>
-            <div>
-              <dt>Угол</dt>
-              <dd>{((hud.selected.angle * 180) / Math.PI).toFixed(1)}°</dd>
-            </div>
-            {hud.selected.shape === 0 ? (
-              <div>
-                <dt>Радиус</dt>
-                <dd>{hud.selected.radius.toFixed(2)} м</dd>
-              </div>
-            ) : (
-              <div>
-                <dt>Размер</dt>
-                <dd>
-                  {(hud.selected.halfWidth * 2).toFixed(2)} × {(hud.selected.halfHeight * 2).toFixed(2)} м
-                </dd>
-              </div>
-            )}
-          </dl>
-        ) : (
-          <p className="hint">Объект не выделен.</p>
-        )}
-      </FloatingDialog>
+        if (item.kind === 'text' && body.shape !== 1) {
+          return null;
+        }
+        return (
+          <FloatingDialog
+            key={item.windowId}
+            windowId={item.windowId}
+            bodyId={item.bodyId}
+            title={objectDialogTitle(item.kind, body)}
+            open
+            attached={item.attached}
+            collapsed={item.collapsed}
+            x={item.x}
+            y={item.y}
+            zIndex={item.z}
+            onClose={() => setWindows((current) => current.filter((entry) => entry.windowId !== item.windowId))}
+            onToggleCollapse={() =>
+              setWindows((current) =>
+                current.map((entry) => (entry.windowId === item.windowId ? { ...entry, collapsed: !entry.collapsed } : entry)),
+              )
+            }
+            onFocus={() =>
+              setWindows((current) => {
+                const z = nextZ();
+                return current.map((entry) => (entry.windowId === item.windowId ? { ...entry, z } : entry));
+              })
+            }
+            onMove={(x, y) =>
+              setWindows((current) => current.map((entry) => (entry.windowId === item.windowId ? { ...entry, x, y } : entry)))
+            }
+            onTitleDragStart={() => {
+              if (!item.attached) {
+                return;
+              }
+              setWindows((current) =>
+                current.map((entry) => (entry.windowId === item.windowId ? { ...entry, attached: false } : entry)),
+              );
+              setMenu(null);
+            }}
+          >
+            {item.kind === 'appearance' ? (
+              <AppearanceDialogBody
+                body={body}
+                onColor={(color) => applyAppearance(body.id, { color })}
+                onBorder={(showBorder) => applyAppearance(body.id, { showBorder })}
+              />
+            ) : null}
+            {item.kind === 'text' ? (
+              <TextDialogBody
+                body={body}
+                onChange={(text) => applyAppearance(body.id, { text })}
+              />
+            ) : null}
+            {item.kind === 'material' ? (
+              <MaterialDialogBody
+                body={body}
+                onMaterial={(density, friction, restitution) => {
+                  void runtimeRef.current?.commands.setBodyMaterial(body.id, density, friction, restitution);
+                }}
+                onAppearance={(color) => applyAppearance(body.id, { color })}
+              />
+            ) : null}
+          </FloatingDialog>
+        );
+      })}
     </div>
   );
+}
+
+function hexColor(body: StaticBody): { r: number; g: number; b: number } {
+  const match = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(body.color);
+  return {
+    r: Number(match?.[1] ?? 121),
+    g: Number(match?.[2] ?? 169),
+    b: Number(match?.[3] ?? 189),
+  };
 }

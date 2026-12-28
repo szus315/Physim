@@ -22,6 +22,8 @@ type NativeAddon = {
   destroyBody: (id: number) => boolean;
   setBodyTransform: (id: number, x: number, y: number, angle: number) => boolean;
   setBodyKind: (id: number, kind: number) => boolean;
+  setBodyMaterial: (id: number, density: number, friction: number, restitution: number) => boolean;
+  setBodyAppearance: (id: number, color: { r: number; g: number; b: number }, showBorder: boolean, text: string) => boolean;
   getSnapshot: () => Buffer;
   getStaticScene: () => Buffer;
   getStaticGeneration: () => number;
@@ -370,6 +372,17 @@ app.whenReady().then(() => {
       (_event, id: number, x: number, y: number, angle: number) => requireNative().setBodyTransform(id, x, y, angle),
     );
     ipcMain.handle('physim:setBodyKind', (_event, id: number, kind: number) => requireNative().setBodyKind(id, kind));
+    ipcMain.handle(
+      'physim:setBodyMaterial',
+      (_event, id: number, density: number, friction: number, restitution: number) =>
+        requireNative().setBodyMaterial(id, density, friction, restitution),
+    );
+    ipcMain.handle(
+      'physim:setBodyAppearance',
+      (_event, id: number, color: { r: number; g: number; b: number }, showBorder: boolean, text: string) =>
+        requireNative().setBodyAppearance(id, color, showBorder, text),
+    );
+    ipcMain.handle('physim:captureScene', () => requireNative().captureScene());
   }
 
   createWindow();

@@ -58,6 +58,11 @@ struct BodyStaticDesc {
   float halfWidth = 0.0f;
   float halfHeight = 0.0f;
   std::vector<Vec2> vertices;
+  bool showBorder = true;
+  std::string text;
+  float density = 1.0f;
+  float friction = 0.4f;
+  float restitution = 0.1f;
 };
 
 struct BodyDynamicState {

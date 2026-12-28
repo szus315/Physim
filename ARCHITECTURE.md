@@ -30,11 +30,12 @@ React UI
 | `NativePhysicsGateway` | чтение snapshot и static scene | команды записи |
 | `SimulationCommands` | pause/reset/params/pointer | хранение координат тел в React |
 | `SceneModel` | последняя согласованная сцена | мутации физики |
-| `PixiWebglRenderer` | отрисовка snapshot через PixiJS 8 WebGL | изменение мира |
+| `PixiWebglRenderer` | SDF/mesh-отрисовка snapshot через PixiJS 8 WebGL | изменение мира |
 | `Camera` | pan/zoom/fit | физика |
 | `ViewportInput` | мышь/клавиатура | прямые вызовы Box2D |
 | `EditorController` | инструменты, выделение, preview | мутации мира в обход команд |
-| `App.tsx` | плавающие панели, диалоги и HUD | кадровое обновление координат |
+| `App.tsx` | плавающие панели, независимые диалоги объектов и HUD | кадровое обновление координат |
+| `ui/*` | общие React-компоненты меню, диалогов и полей | команды физики и хранение тел |
 | `SessionController` | UI-команды сцены и таймер автосохранения | физика, запись файлов |
 | `SceneSession` | autosave, restore, recent, last manual path | renderer, физический решатель |
 | `sceneDocument` | JSON `.physcene`, валидация версии 1 | миграции несуществующих версий |
@@ -52,7 +53,7 @@ React UI
 ## Расширение
 
 - Новый инструмент редактора реализует input/command, не вызывает `PhysicsWorld`.
-- Создание, удаление, перемещение, вращение и смена типа тела выполняются командами simulation thread.
+- Создание, удаление, перемещение, вращение, смена типа, материала и внешнего вида тела выполняются командами simulation thread.
 - Положение плавающих диалогов хранится в настройках приложения, отдельно от `.physcene`.
 - Новое соединение добавляется в native backend и появляется в snapshot/static scene.
 - JavaScript-скрипты должны вызывать тот же command API.

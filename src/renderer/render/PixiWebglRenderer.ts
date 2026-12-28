@@ -1,9 +1,9 @@
-import { Application, Container, Graphics, Particle, ParticleContainer, Rectangle } from 'pixi.js';
+import { Application, Container, Graphics, Rectangle } from 'pixi.js';
 import type { Camera } from '../camera';
-import { physicsAngleToParticleRotation, physicsLocalToWorld, worldContainerScale } from '../coords';
+import { physicsLocalToWorld, worldContainerScale } from '../coords';
 import type { EditorOverlayState } from '../editor/types';
-import { FlagSleeping, type Snapshot, type StaticBody } from '../protocol';
-import { parseRgb, ShapeAtlasSet } from './shapeAtlas';
+import type { Snapshot, StaticBody } from '../protocol';
+import { ShapeBatch } from './shapeBatch';
 
 export interface RendererSize {
   width: number;
@@ -15,23 +15,13 @@ export interface RendererFrameStats {
   transformMs: number;
 }
 
-interface BodyVisual {
-  particle: Particle;
-  lastX: number;
-  lastY: number;
-  lastAngle: number;
-  lastFlags: number;
-}
-
 export class PixiWebglRenderer {
   canvas: HTMLCanvasElement;
   private app: Application | null = null;
   private readonly world = new Container();
   private readonly grid = new Graphics();
   private readonly overlay = new Graphics();
-  private readonly particleLayers: ParticleContainer[] = [];
-  private atlas: ShapeAtlasSet | null = null;
-  private readonly visuals = new Map<number, BodyVisual>();
+  private readonly shapes = new ShapeBatch();
   private cssWidth = 1;
   private cssHeight = 1;
   private dpr = 1;
@@ -71,6 +61,7 @@ export class PixiWebglRenderer {
     host.replaceChildren(this.canvas);
     app.stage.addChild(this.grid);
     app.stage.addChild(this.world);
+    this.world.addChild(this.shapes.root);
     app.stage.addChild(this.overlay);
     this.hookDrawCalls();
     this.resize();
@@ -95,6 +86,7 @@ export class PixiWebglRenderer {
     const started = performance.now();
     this.drawCallCount = 0;
     this.syncCamera(camera);
+    this.shapes.setPixelsPerMeter(camera.pixelsPerMeter);
     this.syncGrid(camera);
     if (snapshot && snapshot.header.staticGeneration !== this.staticGeneration) {
       this.rebuildBodies(staticBodies, snapshot.header.staticGeneration);
@@ -112,14 +104,12 @@ export class PixiWebglRenderer {
 
   destroy(): void {
     this.unhookDrawCalls();
-    this.clearBodies();
+    this.shapes.destroy();
     this.app?.destroy(
       { removeView: true },
       { children: true, texture: true, textureSource: true, context: true },
     );
     this.app = null;
-    this.atlas?.destroy();
-    this.atlas = null;
   }
 
   frameStats(): RendererFrameStats {
@@ -227,73 +217,12 @@ export class PixiWebglRenderer {
   }
 
   private rebuildBodies(staticBodies: StaticBody[], generation: number): void {
-    this.clearBodies();
-    this.atlas?.destroy();
-    this.atlas = ShapeAtlasSet.fromBodies(staticBodies);
-    const layers = this.atlas.pages.map(
-      (page) =>
-        new ParticleContainer({
-          texture: page.source,
-          dynamicProperties: {
-            position: true,
-            rotation: true,
-            color: true,
-            vertex: false,
-            uvs: false,
-          },
-        }),
-    );
-    for (const desc of staticBodies) {
-      const sprite = this.atlas.spriteFor(desc);
-      const particle = new Particle({
-        texture: sprite.texture,
-        anchorX: 0.5,
-        anchorY: 0.5,
-        scaleX: sprite.width / sprite.texture.frame.width,
-        scaleY: sprite.height / sprite.texture.frame.height,
-        tint: parseRgb(desc.color),
-      });
-      layers[sprite.page].addParticle(particle);
-      this.visuals.set(desc.id, {
-        particle,
-        lastX: Number.NaN,
-        lastY: Number.NaN,
-        lastAngle: Number.NaN,
-        lastFlags: -1,
-      });
-    }
-    for (const layer of layers) {
-      layer.update();
-      this.world.addChild(layer);
-      this.particleLayers.push(layer);
-    }
+    this.shapes.rebuild(staticBodies);
     this.staticGeneration = generation;
   }
 
   private syncTransforms(snapshot: Snapshot): void {
-    for (const body of snapshot.bodies) {
-      const visual = this.visuals.get(body.id);
-      if (!visual) {
-        continue;
-      }
-      if (visual.lastX !== body.x) {
-        visual.particle.x = body.x;
-        visual.lastX = body.x;
-      }
-      if (visual.lastY !== body.y) {
-        visual.particle.y = body.y;
-        visual.lastY = body.y;
-      }
-      const rotation = physicsAngleToParticleRotation(body.angle);
-      if (visual.lastAngle !== rotation) {
-        visual.particle.rotation = rotation;
-        visual.lastAngle = rotation;
-      }
-      if (visual.lastFlags !== body.flags) {
-        visual.particle.alpha = (body.flags & FlagSleeping) !== 0 ? 0.72 : 1;
-        visual.lastFlags = body.flags;
-      }
-    }
+    this.shapes.sync(snapshot);
   }
 
   private syncOverlay(
@@ -344,6 +273,11 @@ export class PixiWebglRenderer {
               { x: editor.preview.halfWidth, y: editor.preview.halfHeight },
               { x: -editor.preview.halfWidth, y: editor.preview.halfHeight },
             ],
+            showBorder: true,
+            text: '',
+            density: 1,
+            friction: 0.4,
+            restitution: 0.1,
           },
           editor.preview.x,
           editor.preview.y,
@@ -409,12 +343,4 @@ export class PixiWebglRenderer {
     this.overlay.stroke();
   }
 
-  private clearBodies(): void {
-    for (const layer of this.particleLayers) {
-      this.world.removeChild(layer);
-      layer.destroy();
-    }
-    this.particleLayers.length = 0;
-    this.visuals.clear();
-  }
 }

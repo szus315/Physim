@@ -1,5 +1,6 @@
 #include "physim/snapshot.hpp"
 
+#include <algorithm>
 #include <cstring>
 
 namespace physim {
@@ -52,6 +53,16 @@ std::vector<std::uint8_t> encodeStaticScene(std::uint32_t generation, const std:
       appendBytes(out, &v.x, sizeof(float));
       appendBytes(out, &v.y, sizeof(float));
     }
+    const std::uint8_t showBorder = body.showBorder ? 1 : 0;
+    appendBytes(out, &showBorder, 1);
+    const std::uint16_t textLen = static_cast<std::uint16_t>(std::min<std::size_t>(body.text.size(), 512));
+    appendBytes(out, &textLen, sizeof(textLen));
+    if (textLen > 0) {
+      appendBytes(out, body.text.data(), textLen);
+    }
+    appendBytes(out, &body.density, sizeof(float));
+    appendBytes(out, &body.friction, sizeof(float));
+    appendBytes(out, &body.restitution, sizeof(float));
   }
   return out;
 }

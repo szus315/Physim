@@ -19,17 +19,7 @@ export function worldContainerScale(pixelsPerMeter: number): Vec2 {
   };
 }
 
-/**
- * Atlas bitmaps become Pixi particle textures. Particle local +Y points to the
- * bottom of the texture, which matches world +Y inside the Y-up world container.
- * The bake therefore keeps canvas Y aligned with physics Y. The parent container
- * performs the only Y inversion, from world space to the screen.
- */
-export function atlasBakeScale(scale: number): Vec2 {
-  return { x: scale, y: scale };
-}
-
-/** Particle rotation is counter-clockwise in the Y-up world container, matching Box2D. */
+/** Body rotation is counter-clockwise in the Y-up world container, matching Box2D. */
 export function physicsAngleToParticleRotation(angle: number): number {
   return angle;
 }
@@ -103,10 +93,5 @@ export function visualLocalToWorld(
   localX: number,
   localY: number,
 ): Vec2 {
-  const bake = atlasBakeScale(1);
-  const particleLocal = rotatePoint(localX * bake.x, localY * bake.y, physicsAngleToParticleRotation(angle));
-  return {
-    x: bodyX + particleLocal.x,
-    y: bodyY + particleLocal.y,
-  };
+  return physicsLocalToWorld(bodyX, bodyY, angle, localX, localY);
 }

@@ -55,6 +55,12 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     if (saved.document.camera.pixelsPerMeter !== 36 || saved.document.simulation.physicsHz !== before.simulation.physicsHz) {
       throw new Error('camera or simulation settings mismatch');
     }
+    if (savedBody.showBorder !== true && savedBody.showBorder !== false) {
+      throw new Error('saved body is missing border flag');
+    }
+    if (typeof savedBody.text !== 'string' || typeof savedBody.density !== 'number') {
+      throw new Error('saved body is missing appearance or material');
+    }
 
     const badPath = path.join(userData, 'broken.physcene');
     fs.writeFileSync(badPath, '{');

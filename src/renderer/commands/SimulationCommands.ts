@@ -70,4 +70,17 @@ export class SimulationCommands {
   setBodyKind(id: number, kind: number): Promise<boolean> {
     return window.physim.setBodyKind(id, kind);
   }
+
+  setBodyMaterial(id: number, density: number, friction: number, restitution: number): Promise<boolean> {
+    return window.physim.setBodyMaterial(id, density, friction, restitution);
+  }
+
+  setBodyAppearance(
+    id: number,
+    color: { r: number; g: number; b: number },
+    showBorder: boolean,
+    text: string,
+  ): Promise<boolean> {
+    return window.physim.setBodyAppearance(id, color, showBorder, text);
+  }
 }

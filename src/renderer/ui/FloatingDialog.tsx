@@ -1,17 +1,22 @@
 import { useEffect, useRef, type PointerEvent, type ReactNode } from 'react';
 
 export interface FloatingDialogProps {
-  id: string;
+  windowId: string;
   title: string;
   open: boolean;
   collapsed: boolean;
   x: number;
   y: number;
   zIndex: number;
+  attached?: boolean;
+  bodyId?: number;
   onClose: () => void;
   onToggleCollapse: () => void;
   onFocus: () => void;
   onMove: (x: number, y: number) => void;
+  onTitleDragStart?: () => void;
+  onPointerEnter?: () => void;
+  onPointerLeave?: () => void;
   children: ReactNode;
 }
 
@@ -20,19 +25,27 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 export function FloatingDialog({
+  windowId,
   title,
   open,
   collapsed,
   x,
   y,
   zIndex,
+  attached = false,
+  bodyId,
   onClose,
   onToggleCollapse,
   onFocus,
   onMove,
+  onTitleDragStart,
+  onPointerEnter,
+  onPointerLeave,
   children,
 }: FloatingDialogProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const posRef = useRef({ x, y });
+  posRef.current = { x, y };
 
   useEffect(() => {
     if (!open) {
@@ -45,11 +58,11 @@ export function FloatingDialog({
       }
       const maxX = Math.max(3, window.innerWidth - el.offsetWidth - 3);
       const maxY = Math.max(3, window.innerHeight - el.offsetHeight - 3);
-      onMove(clamp(x, 3, maxX), clamp(y, 3, maxY));
+      onMove(clamp(posRef.current.x, 3, maxX), clamp(posRef.current.y, 3, maxY));
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, [open, onMove, x, y]);
+  }, [open, onMove]);
 
   if (!open) {
     return null;
@@ -70,27 +83,41 @@ export function FloatingDialog({
     const dx = event.clientX - rect.left;
     const dy = event.clientY - rect.top;
     const handle = event.currentTarget;
-    handle.setPointerCapture(event.pointerId);
+    try {
+      handle.setPointerCapture(event.pointerId);
+    } catch {
+      // Synthetic test events may not own an active pointer.
+    }
+    let detached = false;
     const move = (next: globalThis.PointerEvent): void => {
+      if (!detached && (Math.abs(next.clientX - event.clientX) > 2 || Math.abs(next.clientY - event.clientY) > 2)) {
+        detached = true;
+        onTitleDragStart?.();
+      }
       const maxX = Math.max(3, window.innerWidth - el.offsetWidth - 3);
       const maxY = Math.max(3, window.innerHeight - el.offsetHeight - 3);
       onMove(clamp(next.clientX - dx, 3, maxX), clamp(next.clientY - dy, 3, maxY));
     };
     const stop = (): void => {
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', stop);
-      handle.removeEventListener('pointercancel', stop);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
     };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', stop);
-    handle.addEventListener('pointercancel', stop);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
   };
 
   return (
     <div
       ref={rootRef}
-      className={`float-dialog${collapsed ? ' collapsed' : ''}`}
+      className={`float-dialog${collapsed ? ' collapsed' : ''}${attached ? ' attached' : ''}`}
+      data-window-id={windowId}
+      data-body-id={bodyId ?? ''}
+      data-attached={attached ? '1' : '0'}
       style={{ left: x, top: y, zIndex }}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
       onPointerDown={(event) => {
         event.stopPropagation();
         onFocus();

@@ -91,6 +91,30 @@ function rectBody(id: number, kind: number, halfWidth: number, halfHeight: numbe
       { x: halfWidth, y: halfHeight },
       { x: -halfWidth, y: halfHeight },
     ],
+    showBorder: true,
+    text: '',
+    density: 1,
+    friction: 0.4,
+    restitution: 0.1,
+  };
+}
+
+function circleBody(id: number, kind: number, radius: number): StaticBody {
+  return {
+    id,
+    shape: 0,
+    kind,
+    heavy: false,
+    color: `rgb(${BODY_COLOR.r}, ${BODY_COLOR.g}, ${BODY_COLOR.b})`,
+    radius,
+    halfWidth: 0,
+    halfHeight: 0,
+    vertices: [],
+    showBorder: true,
+    text: '',
+    density: 1,
+    friction: 0.4,
+    restitution: 0.1,
   };
 }
 
@@ -105,6 +129,11 @@ function polygonBody(id: number, kind: number): StaticBody {
     halfWidth: 1.05,
     halfHeight: 0.92,
     vertices: ASYMMETRIC_POLYGON.map((vertex) => ({ ...vertex })),
+    showBorder: true,
+    text: '',
+    density: 1,
+    friction: 0.4,
+    restitution: 0.1,
   };
 }
 
@@ -285,6 +314,99 @@ function compareRenderedShape(
   }
 }
 
+function compareRenderedCircle(
+  renderer: PixiWebglRenderer,
+  camera: Camera,
+  body: StaticBody,
+  pose: DynamicBody,
+  label: string,
+): void {
+  const extracted = renderer.extractPixels();
+  const width = renderer.size.width;
+  const height = renderer.size.height;
+  const scaleX = extracted.width / width;
+  const scaleY = extracted.height / height;
+  const margin = 6 / camera.pixelsPerMeter;
+  let checkedInside = 0;
+  let mismatches = 0;
+  for (let sy = 0; sy < height; sy += 2) {
+    for (let sx = 0; sx < width; sx += 2) {
+      const world = camera.screenToWorld(sx + 0.5, sy + 0.5, width, height);
+      const dist = Math.hypot(world.x - pose.x, world.y - pose.y);
+      if (Math.abs(dist - body.radius) < margin) {
+        continue;
+      }
+      const px = Math.min(extracted.width - 1, Math.round(sx * scaleX));
+      const py = Math.min(extracted.height - 1, Math.round(sy * scaleY));
+      const index = (py * extracted.width + px) * 4;
+      const inside = dist <= body.radius;
+      const bodyPixel = isBodyPixel(extracted.pixels[index], extracted.pixels[index + 1], extracted.pixels[index + 2]);
+      if (inside) {
+        checkedInside += 1;
+        if (!bodyPixel) {
+          mismatches += 1;
+        }
+      } else if (bodyPixel) {
+        mismatches += 1;
+      }
+    }
+  }
+  if (checkedInside < 40) {
+    fail(`${label}: too few interior samples (${checkedInside})`);
+  }
+  if (mismatches > 0) {
+    fail(`${label}: ${mismatches} pixels disagree with physics geometry`);
+  }
+}
+
+function measureEdgeSharpness(renderer: PixiWebglRenderer, camera: Camera, pose: DynamicBody, radius: number, label: string): void {
+  const extracted = renderer.extractPixels();
+  const width = renderer.size.width;
+  const height = renderer.size.height;
+  const scaleX = extracted.width / width;
+  const scaleY = extracted.height / height;
+  const center = camera.worldToScreen(pose.x, pose.y, width, height);
+  const y = Math.round(center.y * scaleY);
+  let transitions = 0;
+  let prev: boolean | null = null;
+  for (let sx = Math.round((center.x - radius * camera.pixelsPerMeter - 8) * scaleX); sx <= Math.round((center.x + 4) * scaleX); sx += 1) {
+    if (sx < 0 || sx >= extracted.width || y < 0 || y >= extracted.height) {
+      continue;
+    }
+    const index = (y * extracted.width + sx) * 4;
+    const bodyPixel = isBodyPixel(extracted.pixels[index], extracted.pixels[index + 1], extracted.pixels[index + 2]);
+    if (prev !== null && bodyPixel !== prev) {
+      transitions += 1;
+    }
+    prev = bodyPixel;
+  }
+  if (transitions < 1) {
+    fail(`${label}: circle edge was not found`);
+  }
+  const edge = camera.worldToScreen(pose.x - radius, pose.y, width, height);
+  let soft = 0;
+  const ey = Math.round(edge.y * scaleY);
+  const start = Math.round((edge.x - 10) * scaleX);
+  const end = Math.round((edge.x + 10) * scaleX);
+  for (let sx = start; sx <= end; sx += 1) {
+    if (sx < 0 || sx >= extracted.width || ey < 0 || ey >= extracted.height) {
+      continue;
+    }
+    const index = (ey * extracted.width + sx) * 4;
+    const r = extracted.pixels[index];
+    const g = extracted.pixels[index + 1];
+    const b = extracted.pixels[index + 2];
+    const bodyPixel = isBodyPixel(r, g, b);
+    const background = r < 40 && g < 50 && b < 60;
+    if (!bodyPixel && !background) {
+      soft += 1;
+    }
+  }
+  if (soft > 6) {
+    fail(`${label}: circle edge is blurry (${soft} intermediate pixels)`);
+  }
+}
+
 async function renderCase(
   renderer: PixiWebglRenderer,
   camera: Camera,
@@ -348,6 +470,17 @@ async function main(): Promise<void> {
     camera.pixelsPerMeter = ppm;
     await renderCase(renderer, camera, scaleBody, scalePose, generation);
     compareRenderedShape(renderer, camera, scaleBody, scalePose, `dynamic rectangle 30deg at ${ppm} px/m`);
+  }
+  camera.pixelsPerMeter = 72;
+
+  const circle = circleBody(70, 0, 0.72);
+  const circlePose: DynamicBody = { id: 70, x: 0.1, y: 1.0, angle: 25 * DEG, flags: 0 };
+  for (const ppm of [36, 72, 180]) {
+    generation += 1;
+    camera.pixelsPerMeter = ppm;
+    await renderCase(renderer, camera, circle, circlePose, generation);
+    compareRenderedCircle(renderer, camera, circle, circlePose, `dynamic circle at ${ppm} px/m`);
+    measureEdgeSharpness(renderer, camera, circlePose, circle.radius, `circle sharpness at ${ppm} px/m`);
   }
   camera.pixelsPerMeter = 72;
 

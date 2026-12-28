@@ -245,7 +245,9 @@ canvas {
 }
 
 .field input:not([type="checkbox"]),
-.field select {
+.field select,
+.property-field input[type="number"],
+.body-text {
   width: 85px;
   min-width: 0;
   background: #1d222b;
@@ -274,12 +276,12 @@ input[type="checkbox"] {
 }
 
 .menu {
-  width: 174px;
+  min-width: 220px;
   padding: 4px;
-  z-index: 30;
+  z-index: 40;
 }
 
-.menu button {
+.menu-item {
   width: 100%;
   display: flex;
   align-items: center;
@@ -289,15 +291,120 @@ input[type="checkbox"] {
   padding: 6px 8px;
 }
 
-.menu button span:last-child {
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: #3c526d;
+}
+
+.menu-item:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.menu-item .glyph {
+  width: 16px;
+  text-align: center;
+  color: #91b9e3;
+}
+
+.menu-label {
+  flex: 1;
+}
+
+.menu-item .shortcut,
+.menu-item .arrow {
   margin-left: auto;
   color: var(--muted);
 }
 
-.menu hr {
+.menu-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 4px 3px;
+}
+
+.menu-branch {
+  position: relative;
+}
+
+.submenu {
+  position: absolute;
+  left: calc(100% - 3px);
+  top: 0;
+  z-index: 41;
+}
+
+.submenu.flip {
+  left: auto;
+  right: calc(100% - 3px);
+}
+
+.float-dialog.material,
+.float-dialog {
+  width: 278px;
+}
+
+.property-field {
+  margin: 8px 0 12px;
+}
+
+.property-field .line,
+.line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.property-field input[type="range"],
+.field input[type="range"] {
+  width: 100%;
+  margin-top: 7px;
+  accent-color: #83a8cf;
+}
+
+.presets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+  margin-bottom: 12px;
+}
+
+.preset {
   border: 0;
-  border-top: 1px solid var(--line);
-  margin: 4px 0;
+  background: none;
+  color: #cbd4df;
+  font-size: 11px;
+  padding: 0;
+}
+
+.swatch {
+  display: block;
+  height: 28px;
+  border: 1px solid #ffffff35;
+  border-radius: 4px;
+  margin-bottom: 3px;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.body-text {
+  width: 100%;
+  min-height: 84px;
+  resize: vertical;
+  text-align: left;
+}
+
+.color-picker input[type="color"] {
+  width: 64px;
+  height: 28px;
+  padding: 2px;
+  background: #1d222b;
+  border: 1px solid #46505e;
 }
 
 .hint,

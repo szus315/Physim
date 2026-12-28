@@ -91,6 +91,7 @@ physim::SceneBodyRecord spawnRecordFromJs(const Napi::Object& item) {
   body.desc.radius = item.Has("radius") ? item.Get("radius").As<Napi::Number>().FloatValue() : 0.0f;
   body.desc.halfWidth = item.Has("halfWidth") ? item.Get("halfWidth").As<Napi::Number>().FloatValue() : 0.0f;
   body.desc.halfHeight = item.Has("halfHeight") ? item.Get("halfHeight").As<Napi::Number>().FloatValue() : 0.0f;
+  body.desc.showBorder = true;
   if (item.Has("color") && item.Get("color").IsObject()) {
     const Napi::Object color = item.Get("color").As<Napi::Object>();
     body.desc.color.r = static_cast<std::uint8_t>(color.Get("r").As<Napi::Number>().Uint32Value());
@@ -127,6 +128,26 @@ Napi::Value SetBodyTransform(const Napi::CallbackInfo& info) {
 Napi::Value SetBodyKind(const Napi::CallbackInfo& info) {
   const auto kind = static_cast<physim::BodyKind>(info[1].As<Napi::Number>().Uint32Value());
   return Napi::Boolean::New(info.Env(), sim().setBodyKind(info[0].As<Napi::Number>().Uint32Value(), kind));
+}
+
+Napi::Value SetBodyMaterial(const Napi::CallbackInfo& info) {
+  return Napi::Boolean::New(info.Env(), sim().setBodyMaterial(info[0].As<Napi::Number>().Uint32Value(),
+                                                             info[1].As<Napi::Number>().FloatValue(),
+                                                             info[2].As<Napi::Number>().FloatValue(),
+                                                             info[3].As<Napi::Number>().FloatValue()));
+}
+
+Napi::Value SetBodyAppearance(const Napi::CallbackInfo& info) {
+  const Napi::Object colorObj = info[1].As<Napi::Object>();
+  physim::ColorRgb color{
+      static_cast<std::uint8_t>(colorObj.Get("r").As<Napi::Number>().Uint32Value()),
+      static_cast<std::uint8_t>(colorObj.Get("g").As<Napi::Number>().Uint32Value()),
+      static_cast<std::uint8_t>(colorObj.Get("b").As<Napi::Number>().Uint32Value()),
+  };
+  const bool showBorder = info[2].As<Napi::Boolean>().Value();
+  const std::string text = info[3].As<Napi::String>().Utf8Value();
+  return Napi::Boolean::New(info.Env(),
+                            sim().setBodyAppearance(info[0].As<Napi::Number>().Uint32Value(), color, showBorder, text));
 }
 
 Napi::Buffer<std::uint8_t> bytesToBuffer(Napi::Env env, const std::vector<std::uint8_t>& bytes) {
@@ -198,6 +219,8 @@ Napi::Object captureToJs(Napi::Env env, const physim::SceneCapture& capture) {
     color.Set("g", body.desc.color.g);
     color.Set("b", body.desc.color.b);
     item.Set("color", color);
+    item.Set("showBorder", body.desc.showBorder);
+    item.Set("text", body.desc.text);
     item.Set("radius", body.desc.radius);
     item.Set("halfWidth", body.desc.halfWidth);
     item.Set("halfHeight", body.desc.halfHeight);
@@ -277,6 +300,10 @@ physim::SceneCapture captureFromJs(const Napi::Object& root) {
       body.desc.color.g = static_cast<std::uint8_t>(intField(color, "g", 200));
       body.desc.color.b = static_cast<std::uint8_t>(intField(color, "b", 200));
     }
+    body.desc.showBorder = boolField(item, "showBorder", true);
+    if (item.Has("text") && item.Get("text").IsString()) {
+      body.desc.text = item.Get("text").As<Napi::String>().Utf8Value();
+    }
     body.desc.radius = numberField(item, "radius", 0.0f);
     body.desc.halfWidth = numberField(item, "halfWidth", 0.0f);
     body.desc.halfHeight = numberField(item, "halfHeight", 0.0f);
@@ -340,6 +367,8 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("destroyBody", Napi::Function::New(env, DestroyBody));
   exports.Set("setBodyTransform", Napi::Function::New(env, SetBodyTransform));
   exports.Set("setBodyKind", Napi::Function::New(env, SetBodyKind));
+  exports.Set("setBodyMaterial", Napi::Function::New(env, SetBodyMaterial));
+  exports.Set("setBodyAppearance", Napi::Function::New(env, SetBodyAppearance));
   exports.Set("getSnapshot", Napi::Function::New(env, GetSnapshot));
   exports.Set("getStaticScene", Napi::Function::New(env, GetStaticScene));
   exports.Set("getStaticGeneration", Napi::Function::New(env, GetStaticGeneration));
