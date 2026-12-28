@@ -24,6 +24,15 @@ const api = {
     ipcRenderer.invoke('physim:startVisualSuite', suite, outputRoot),
   getVisualStatus: (): Promise<string> => ipcRenderer.invoke('physim:getVisualStatus'),
   getLaunchMode: (): Promise<{ visual: boolean; suite: string }> => ipcRenderer.invoke('physim:getLaunchMode'),
+  getSession: (): Promise<unknown> => ipcRenderer.invoke('physim:getSession'),
+  newScene: (): Promise<unknown> => ipcRenderer.invoke('physim:newScene'),
+  openDemoScene: (): Promise<unknown> => ipcRenderer.invoke('physim:openDemoScene'),
+  openScene: (filePath?: string): Promise<unknown> => ipcRenderer.invoke('physim:openScene', filePath),
+  saveScene: (camera: { x: number; y: number; pixelsPerMeter: number }, saveAs: boolean, currentPath: string | null): Promise<unknown> =>
+    ipcRenderer.invoke('physim:saveScene', camera, saveAs, currentPath),
+  autosave: (camera: { x: number; y: number; pixelsPerMeter: number }, force?: boolean): Promise<unknown> =>
+    ipcRenderer.invoke('physim:autosave', camera, force),
+  setAutosaveInterval: (seconds: number): Promise<number> => ipcRenderer.invoke('physim:setAutosaveInterval', seconds),
 };
 
 contextBridge.exposeInMainWorld('physim', api);

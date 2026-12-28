@@ -1,5 +1,5 @@
 import { Camera } from '../camera';
-import { SimulationCommands, type SimulationUiParams } from '../commands/SimulationCommands';
+import { SimulationCommands } from '../commands/SimulationCommands';
 import { NativePhysicsGateway } from '../gateway/PhysicsGateway';
 import { ViewportInput } from '../input/ViewportInput';
 import { PerformanceProfiler } from '../profiler';
@@ -13,6 +13,12 @@ export interface SandboxHudState {
   header: SnapshotHeader | null;
   error: string;
   paused: boolean;
+}
+
+export interface CameraState {
+  x: number;
+  y: number;
+  pixelsPerMeter: number;
 }
 
 export class SandboxRuntime {
@@ -31,7 +37,16 @@ export class SandboxRuntime {
   private paused = false;
   private onHud: ((state: SandboxHudState) => void) | null = null;
 
-  async start(host: HTMLElement, params: SimulationUiParams, onHud: (state: SandboxHudState) => void): Promise<void> {
+  async start(
+    host: HTMLElement,
+    onHud: (state: SandboxHudState) => void,
+    sessionHandlers: {
+      onNewScene: () => void;
+      onOpenScene: () => void;
+      onSaveScene: () => void;
+      onSaveSceneAs: () => void;
+    },
+  ): Promise<void> {
     this.onHud = onHud;
     await this.renderer.mount(host);
     this.input = new ViewportInput(this.renderer.canvas, this.camera, this.renderer, this.commands, {
@@ -47,10 +62,10 @@ export class SandboxRuntime {
         void this.commands.stepOnce();
       },
       onFit: () => this.applyFit(),
+      ...sessionHandlers,
     });
     this.input.attach();
     this.running = true;
-    await this.commands.applyParams(params);
     requestAnimationFrame(() => {
       void this.tick();
     });
@@ -67,6 +82,21 @@ export class SandboxRuntime {
   setPaused(paused: boolean): void {
     this.paused = paused;
     void this.commands.setPaused(paused);
+  }
+
+  cameraState(): CameraState {
+    return { x: this.camera.x, y: this.camera.y, pixelsPerMeter: this.camera.pixelsPerMeter };
+  }
+
+  applyCamera(camera: CameraState): void {
+    this.camera.x = camera.x;
+    this.camera.y = camera.y;
+    this.camera.pixelsPerMeter = camera.pixelsPerMeter;
+    this.fitted = true;
+  }
+
+  requestFit(): void {
+    this.fitted = false;
   }
 
   private applyFit(): void {

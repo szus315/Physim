@@ -1,0 +1,353 @@
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import {
+  DEFAULT_CAMERA,
+  captureFromDocument,
+  documentFromCapture,
+  loadSceneText,
+  serializeScene,
+  type NativeSceneCapture,
+  type SceneCamera,
+  type SceneDocument,
+  type SceneSimulation,
+} from './sceneDocument';
+import { atomicWriteFile, ensureDir, fileExists, readTextFile } from './sceneFiles';
+
+export type SceneOrigin = 'demo' | 'empty' | 'file' | 'untitled';
+
+export interface SessionState {
+  autosaveIntervalSec: number;
+  recentScenes: string[];
+  lastManualSavePath: string | null;
+  lastOpenedPath: string | null;
+  sceneId: string;
+  sceneName: string;
+  origin: SceneOrigin;
+  camera: SceneCamera;
+}
+
+export interface SessionBootstrap {
+  firstLaunch: boolean;
+  restored: boolean;
+  paused: boolean;
+  error: string;
+  origin: SceneOrigin;
+  sceneId: string;
+  sceneName: string;
+  filePath: string | null;
+  camera: SceneCamera;
+  simulation: SceneSimulation | null;
+  recentScenes: string[];
+  autosaveIntervalSec: number;
+  lastManualSavePath: string | null;
+}
+
+export interface NativeSceneApi {
+  captureScene: () => NativeSceneCapture;
+  loadScene: (capture: NativeSceneCapture) => boolean;
+  newEmptyScene: () => void;
+  loadDemoScene: () => void;
+  setPaused: (paused: boolean) => void;
+}
+
+const MAX_RECENT = 8;
+
+function defaultSimulation(): SceneSimulation {
+  return {
+    physicsHz: 320,
+    timeScale: 1,
+    substeps: 4,
+    gravity: 9.81,
+    ccd: true,
+    sleeping: true,
+    workerAuto: true,
+    workerCount: 8,
+    seed: 0xa160d00,
+  };
+}
+
+export class SceneSession {
+  private writeChain: Promise<void> = Promise.resolve();
+  private lastAutosaveKey = '';
+  private sessionPaused = false;
+  private state: SessionState;
+
+  constructor(
+    private readonly rootDir: string,
+    private readonly native: NativeSceneApi,
+  ) {
+    this.state = this.readState() ?? {
+      autosaveIntervalSec: 30,
+      recentScenes: [],
+      lastManualSavePath: null,
+      lastOpenedPath: null,
+      sceneId: randomUUID(),
+      sceneName: 'Демонстрационная сцена',
+      origin: 'demo',
+      camera: { ...DEFAULT_CAMERA },
+    };
+  }
+
+  sessionDir(): string {
+    return path.join(this.rootDir, 'session');
+  }
+
+  autosavePath(): string {
+    return path.join(this.sessionDir(), 'autosave.physcene');
+  }
+
+  autosavePrevPath(): string {
+    return path.join(this.sessionDir(), 'autosave.prev.physcene');
+  }
+
+  statePath(): string {
+    return path.join(this.sessionDir(), 'state.json');
+  }
+
+  bootstrap(): SessionBootstrap {
+    ensureDir(this.sessionDir());
+    if (!fileExists(this.statePath()) && !fileExists(this.autosavePath()) && !fileExists(this.autosavePrevPath())) {
+      this.native.loadDemoScene();
+      this.state.origin = 'demo';
+      this.state.sceneName = 'Демонстрационная сцена';
+      this.state.lastOpenedPath = null;
+      this.sessionPaused = false;
+      this.persistState();
+      return this.snapshotBootstrap(true, false, false, '');
+    }
+
+    const restored = this.tryRestoreAutosave(this.autosavePath()) || this.tryRestoreAutosave(this.autosavePrevPath());
+    if (!restored) {
+      this.native.newEmptyScene();
+      this.native.setPaused(true);
+      this.state.origin = 'empty';
+      this.state.sceneName = 'Пустая сцена';
+      this.state.lastOpenedPath = null;
+      this.sessionPaused = true;
+      this.persistState();
+      return this.snapshotBootstrap(false, false, true, 'Не удалось восстановить рабочий сеанс. Создана пустая сцена.');
+    }
+
+    this.native.setPaused(true);
+    this.sessionPaused = true;
+    return this.snapshotBootstrap(false, true, true, restored === 'prev' ? 'Восстановлена предыдущая корректная копия автосохранения.' : '');
+  }
+
+  captureDocument(camera: SceneCamera): SceneDocument {
+    const capture = this.native.captureScene();
+    return documentFromCapture(capture, {
+      id: this.state.sceneId,
+      name: this.state.sceneName,
+      camera,
+    });
+  }
+
+  async saveManual(filePath: string, camera: SceneCamera): Promise<SceneDocument> {
+    return this.enqueueWrite(async () => {
+      const document = this.captureDocument(camera);
+      atomicWriteFile(filePath, serializeScene(document));
+      this.state.lastManualSavePath = filePath;
+      this.state.lastOpenedPath = filePath;
+      this.state.origin = 'file';
+      this.state.camera = { ...camera };
+      this.rememberRecent(filePath);
+      this.persistState();
+      this.lastAutosaveKey = this.autosaveKey(document);
+      return document;
+    });
+  }
+
+  async autosave(camera: SceneCamera, force = false): Promise<{ wrote: boolean }> {
+    return this.enqueueWrite(async () => {
+      const document = this.captureDocument(camera);
+      const key = this.autosaveKey(document);
+      if (!force && key === this.lastAutosaveKey) {
+        return { wrote: false };
+      }
+      this.rotateAutosave();
+      atomicWriteFile(this.autosavePath(), serializeScene(document));
+      this.state.camera = { ...camera };
+      this.persistState();
+      this.lastAutosaveKey = key;
+      return { wrote: true };
+    });
+  }
+
+  openFile(filePath: string): { ok: true; document: SceneDocument } | { ok: false; error: string } {
+    let text: string;
+    try {
+      text = readTextFile(filePath);
+    } catch {
+      return { ok: false, error: 'Не удалось прочитать файл сцены.' };
+    }
+    const parsed = loadSceneText(text);
+    if (!parsed.ok) {
+      return parsed;
+    }
+    const loaded = this.native.loadScene(captureFromDocument(parsed.document));
+    if (!loaded) {
+      return { ok: false, error: 'Не удалось загрузить сцену в физический мир.' };
+    }
+    this.native.setPaused(true);
+    this.sessionPaused = true;
+    this.state.sceneId = parsed.document.id;
+    this.state.sceneName = parsed.document.name;
+    this.state.origin = 'file';
+    this.state.lastOpenedPath = filePath;
+    this.state.camera = { ...parsed.document.camera };
+    this.rememberRecent(filePath);
+    this.persistState();
+    this.lastAutosaveKey = '';
+    return parsed;
+  }
+
+  newScene(): SessionBootstrap {
+    this.native.newEmptyScene();
+    this.native.setPaused(true);
+    this.sessionPaused = true;
+    this.state.sceneId = randomUUID();
+    this.state.sceneName = 'Новая сцена';
+    this.state.origin = 'untitled';
+    this.state.lastOpenedPath = null;
+    this.state.camera = { ...DEFAULT_CAMERA };
+    this.persistState();
+    this.lastAutosaveKey = '';
+    return this.snapshotBootstrap(false, false, true, '');
+  }
+
+  openDemo(): SessionBootstrap {
+    this.native.loadDemoScene();
+    this.sessionPaused = false;
+    this.state.sceneId = randomUUID();
+    this.state.sceneName = 'Демонстрационная сцена';
+    this.state.origin = 'demo';
+    this.state.lastOpenedPath = null;
+    this.state.camera = { ...DEFAULT_CAMERA };
+    this.persistState();
+    this.lastAutosaveKey = '';
+    return this.snapshotBootstrap(false, false, false, '');
+  }
+
+  setAutosaveInterval(seconds: number): number {
+    const next = Math.min(600, Math.max(5, Math.round(seconds)));
+    this.state.autosaveIntervalSec = next;
+    this.persistState();
+    return next;
+  }
+
+  currentState(): SessionBootstrap {
+    return this.snapshotBootstrap(false, false, this.sessionPaused, '');
+  }
+
+  private tryRestoreAutosave(filePath: string): false | 'current' | 'prev' {
+    if (!fileExists(filePath)) {
+      return false;
+    }
+    try {
+      const parsed = loadSceneText(readTextFile(filePath));
+      if (!parsed.ok) {
+        return false;
+      }
+      const loaded = this.native.loadScene(captureFromDocument(parsed.document));
+      if (!loaded) {
+        return false;
+      }
+      this.state.sceneId = parsed.document.id;
+      this.state.sceneName = parsed.document.name;
+      this.state.camera = { ...parsed.document.camera };
+      this.state.origin = this.state.lastOpenedPath ? 'file' : this.state.origin === 'demo' ? 'demo' : 'untitled';
+      this.persistState();
+      return filePath === this.autosavePrevPath() ? 'prev' : 'current';
+    } catch {
+      return false;
+    }
+  }
+
+  private rotateAutosave(): void {
+    if (!fileExists(this.autosavePath())) {
+      return;
+    }
+    try {
+      const parsed = loadSceneText(readTextFile(this.autosavePath()));
+      if (parsed.ok) {
+        atomicWriteFile(this.autosavePrevPath(), serializeScene(parsed.document));
+      }
+    } catch {
+      // Keep the previous recovery snapshot if the current autosave cannot be read.
+    }
+  }
+
+  private rememberRecent(filePath: string): void {
+    this.state.recentScenes = [filePath, ...this.state.recentScenes.filter((item) => item !== filePath)].slice(0, MAX_RECENT);
+  }
+
+  private persistState(): void {
+    ensureDir(this.sessionDir());
+    atomicWriteFile(this.statePath(), `${JSON.stringify(this.state, null, 2)}\n`);
+  }
+
+  private readState(): SessionState | null {
+    if (!fileExists(this.statePath())) {
+      return null;
+    }
+    try {
+      const raw = JSON.parse(readTextFile(this.statePath())) as SessionState;
+      if (!raw || typeof raw !== 'object') {
+        return null;
+      }
+      return {
+        autosaveIntervalSec: Number.isFinite(raw.autosaveIntervalSec) ? raw.autosaveIntervalSec : 30,
+        recentScenes: Array.isArray(raw.recentScenes) ? raw.recentScenes.filter((item) => typeof item === 'string') : [],
+        lastManualSavePath: typeof raw.lastManualSavePath === 'string' ? raw.lastManualSavePath : null,
+        lastOpenedPath: typeof raw.lastOpenedPath === 'string' ? raw.lastOpenedPath : null,
+        sceneId: typeof raw.sceneId === 'string' ? raw.sceneId : randomUUID(),
+        sceneName: typeof raw.sceneName === 'string' ? raw.sceneName : 'Сцена',
+        origin: raw.origin === 'empty' || raw.origin === 'file' || raw.origin === 'untitled' ? raw.origin : 'demo',
+        camera: raw.camera && Number.isFinite(raw.camera.x) ? raw.camera : { ...DEFAULT_CAMERA },
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private snapshotBootstrap(firstLaunch: boolean, restored: boolean, paused: boolean, error: string): SessionBootstrap {
+    let simulation: SceneSimulation | null = defaultSimulation();
+    try {
+      simulation = this.native.captureScene().simulation;
+    } catch {
+      simulation = defaultSimulation();
+    }
+    return {
+      firstLaunch,
+      restored,
+      paused,
+      error,
+      origin: this.state.origin,
+      sceneId: this.state.sceneId,
+      sceneName: this.state.sceneName,
+      filePath: this.state.lastOpenedPath,
+      camera: { ...this.state.camera },
+      simulation,
+      recentScenes: [...this.state.recentScenes],
+      autosaveIntervalSec: this.state.autosaveIntervalSec,
+      lastManualSavePath: this.state.lastManualSavePath,
+    };
+  }
+
+  private autosaveKey(document: SceneDocument): string {
+    return JSON.stringify({
+      camera: document.camera,
+      simulation: document.simulation,
+      bodies: document.bodies.map((body) => [body.id, body.x, body.y, body.angle, body.vx, body.vy, body.omega, body.awake]),
+    });
+  }
+
+  private enqueueWrite<T>(task: () => Promise<T> | T): Promise<T> {
+    const run = this.writeChain.then(task, task);
+    this.writeChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+}

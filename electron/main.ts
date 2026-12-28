@@ -1,6 +1,10 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
+import { registerSceneIpc } from './sceneIpc';
+import { SceneSession } from './sceneSession';
+import { runSceneTest } from './sceneTest';
+import type { NativeSceneCapture } from './sceneDocument';
 
 type NativeAddon = {
   start: () => void;
@@ -18,6 +22,10 @@ type NativeAddon = {
   getStaticGeneration: () => number;
   startVisualSuite: (suite: string, outputRoot: string) => void;
   getVisualStatus: () => string;
+  captureScene: () => NativeSceneCapture;
+  loadScene: (capture: NativeSceneCapture) => boolean;
+  newEmptyScene: () => void;
+  loadDemoScene: () => void;
 };
 
 function loadNative(): NativeAddon {
@@ -41,6 +49,8 @@ function loadNative(): NativeAddon {
 const renderBench = process.env.PHYSIM_RENDER_BENCH === '1';
 const native = renderBench ? null : loadNative();
 let mainWindow: BrowserWindow | null = null;
+let sceneSession: SceneSession | null = null;
+let allowQuit = false;
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -263,11 +273,30 @@ function requireNative(): NativeAddon {
   return native;
 }
 
+if (process.env.PHYSIM_USER_DATA) {
+  app.setPath('userData', process.env.PHYSIM_USER_DATA);
+}
+
 app.whenReady().then(() => {
   if (native) {
     native.start();
     if (process.env.PHYSIM_VISUAL === '1') {
       native.startVisualSuite(process.env.PHYSIM_VISUAL_SUITE || 'quick', 'benchmark-results');
+    }
+    const skipSession =
+      process.env.PHYSIM_AUTOTEST === '1' ||
+      process.env.PHYSIM_VISUAL === '1' ||
+      process.env.PHYSIM_SCENE_TEST === '1';
+    sceneSession = new SceneSession(app.getPath('userData'), native);
+    if (!skipSession) {
+      sceneSession.bootstrap();
+    }
+    registerSceneIpc(sceneSession, () => mainWindow);
+    if (process.env.PHYSIM_SCENE_TEST === '1') {
+      void runSceneTest(sceneSession, native, app.getPath('userData'))
+        .then(() => app.exit(0))
+        .catch(() => app.exit(1));
+      return;
     }
 
     ipcMain.handle('physim:getSnapshot', () => requireNative().getSnapshot());
@@ -303,6 +332,19 @@ app.on('window-all-closed', () => {
   }
 });
 
-app.on('before-quit', () => {
-  native?.stop();
+app.on('before-quit', (event) => {
+  if (allowQuit || !sceneSession || process.env.PHYSIM_AUTOTEST === '1' || process.env.PHYSIM_SCENE_TEST === '1') {
+    native?.stop();
+    return;
+  }
+  event.preventDefault();
+  const camera = sceneSession.currentState().camera;
+  void sceneSession
+    .autosave(camera, true)
+    .catch(() => undefined)
+    .finally(() => {
+      allowQuit = true;
+      native?.stop();
+      app.quit();
+    });
 });

@@ -7,6 +7,10 @@ export interface ViewportInputHandlers {
   onReset: () => void;
   onStep: () => void;
   onFit: () => void;
+  onNewScene: () => void;
+  onOpenScene: () => void;
+  onSaveScene: () => void;
+  onSaveSceneAs: () => void;
 }
 
 export class ViewportInput {
@@ -126,6 +130,29 @@ export class ViewportInput {
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (event.repeat) {
       return;
+    }
+    const target = event.target as HTMLElement | null;
+    const typing = target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA');
+    if (!typing && (event.ctrlKey || event.metaKey)) {
+      if (event.code === 'KeyN') {
+        event.preventDefault();
+        this.handlers.onNewScene();
+        return;
+      }
+      if (event.code === 'KeyO') {
+        event.preventDefault();
+        this.handlers.onOpenScene();
+        return;
+      }
+      if (event.code === 'KeyS') {
+        event.preventDefault();
+        if (event.shiftKey) {
+          this.handlers.onSaveSceneAs();
+        } else {
+          this.handlers.onSaveScene();
+        }
+        return;
+      }
     }
     if (event.code === 'Space') {
       event.preventDefault();

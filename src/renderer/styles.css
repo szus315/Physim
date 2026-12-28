@@ -59,6 +59,10 @@ body,
   gap: 8px;
 }
 
+.row.wrap {
+  flex-wrap: wrap;
+}
+
 button,
 select,
 input {
