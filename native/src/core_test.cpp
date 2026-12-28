@@ -1,0 +1,201 @@
+#include "physim/physics_world.hpp"
+#include "physim/simulation.hpp"
+#include "physim/snapshot.hpp"
+#include "physim/types.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <iostream>
+#include <thread>
+#include <vector>
+
+namespace {
+
+int fail(const char* message) {
+  std::cerr << "FAIL: " << message << "\n";
+  return 1;
+}
+
+}  // namespace
+
+int main() {
+  using namespace physim;
+
+  PhysicsWorld world;
+  SimulationParams params;
+  params.workerAuto = false;
+  params.workerCount = 1;
+  params.physicsHz = 320.0f;
+  params.substeps = 4;
+  params.gravity = 9.81f;
+  params.ccd = true;
+  world.create(params);
+
+  const auto& bodies = world.staticBodies();
+  int circles = 0;
+  int boxes = 0;
+  int polygons = 0;
+  int dynamicCount = 0;
+  int heavy = 0;
+  for (const BodyStaticDesc& body : bodies) {
+    if (body.kind != BodyKind::Dynamic) {
+      continue;
+    }
+    dynamicCount += 1;
+    if (body.heavy) {
+      heavy += 1;
+    }
+    if (body.shape == ShapeKind::Circle) {
+      circles += 1;
+    } else if (body.shape == ShapeKind::Box) {
+      boxes += 1;
+    } else {
+      polygons += 1;
+    }
+  }
+
+  if (dynamicCount != kDemoDynamicCount) {
+    return fail("dynamic body count");
+  }
+  if (circles != kDemoCircleCount || boxes != kDemoBoxCount || polygons != kDemoPolygonCount) {
+    return fail("shape mix");
+  }
+  if (heavy < 4) {
+    return fail("heavy bodies missing");
+  }
+
+  std::vector<BodyDynamicState> before;
+  world.captureDynamicState(before);
+  float startY = 0.0f;
+  int dynamicSeen = 0;
+  for (std::size_t i = 0; i < bodies.size(); ++i) {
+    if (bodies[i].kind == BodyKind::Dynamic) {
+      startY += before[i].y;
+      dynamicSeen += 1;
+    }
+  }
+  startY /= static_cast<float>(dynamicSeen);
+
+  const float dt = 1.0f / 320.0f;
+  for (int i = 0; i < 320; ++i) {
+    world.step(dt, 4);
+  }
+
+  std::vector<BodyDynamicState> after;
+  world.captureDynamicState(after);
+  float endY = 0.0f;
+  dynamicSeen = 0;
+  for (std::size_t i = 0; i < bodies.size(); ++i) {
+    if (bodies[i].kind == BodyKind::Dynamic) {
+      endY += after[i].y;
+      dynamicSeen += 1;
+      if (!std::isfinite(after[i].x) || !std::isfinite(after[i].y) || !std::isfinite(after[i].angle)) {
+        return fail("non-finite transform");
+      }
+    }
+  }
+  endY /= static_cast<float>(dynamicSeen);
+  if (!(endY < startY - 0.2f)) {
+    return fail("bodies did not fall under gravity");
+  }
+
+  // Grab a heavy body near the top of the spawn region.
+  BodyDynamicState heavyState{};
+  bool foundHeavy = false;
+  for (std::size_t i = 0; i < bodies.size(); ++i) {
+    if (bodies[i].heavy) {
+      heavyState = after[i];
+      foundHeavy = true;
+      break;
+    }
+  }
+  if (!foundHeavy) {
+    return fail("heavy state");
+  }
+  if (!world.pointerDown(heavyState.x, heavyState.y)) {
+    // After falling the body may have moved; query a few nearby samples from current state.
+    bool grabbed = false;
+    world.captureDynamicState(after);
+    for (std::size_t i = 0; i < bodies.size(); ++i) {
+      if (bodies[i].kind == BodyKind::Dynamic && world.pointerDown(after[i].x, after[i].y)) {
+        grabbed = true;
+        heavyState = after[i];
+        break;
+      }
+    }
+    if (!grabbed) {
+      return fail("pointerDown missed all bodies");
+    }
+  }
+
+  const float targetX = heavyState.x + 1.5f;
+  const float targetY = heavyState.y + 1.0f;
+  for (int i = 0; i < 80; ++i) {
+    world.pointerMove(targetX, targetY);
+    world.step(dt, 4);
+  }
+  const DragState drag = world.dragState();
+  if (!drag.active) {
+    return fail("drag inactive");
+  }
+  world.captureDynamicState(after);
+  float grabbedX = 0.0f;
+  float grabbedY = 0.0f;
+  for (const BodyDynamicState& state : after) {
+    if (state.id == drag.bodyId) {
+      grabbedX = state.x;
+      grabbedY = state.y;
+    }
+  }
+  const float dist = std::hypot(grabbedX - heavyState.x, grabbedY - heavyState.y);
+  if (!(dist > 0.05f)) {
+    return fail("dragged body did not move");
+  }
+  world.pointerUp();
+  if (world.dragState().active) {
+    return fail("drag still active after pointerUp");
+  }
+
+  world.destroy();
+
+  Simulation sim;
+  sim.start();
+  std::this_thread::sleep_for(std::chrono::milliseconds(250));
+  const auto bytes = sim.copySnapshotBytes();
+  if (bytes.size() < sizeof(SnapshotHeader)) {
+    sim.stop();
+    return fail("snapshot too small");
+  }
+  const auto* header = reinterpret_cast<const SnapshotHeader*>(bytes.data());
+  if (header->magic != kSnapshotMagic || header->version != kSnapshotVersion || header->bodyCount == 0) {
+    sim.stop();
+    return fail("snapshot header");
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(400));
+  const Snapshot beforeReset = sim.copySnapshot();
+  sim.resetScene();
+  std::this_thread::sleep_for(std::chrono::milliseconds(350));
+  const Snapshot afterReset = sim.copySnapshot();
+  if (!(afterReset.header.simTime + 0.05 < beforeReset.header.simTime) && afterReset.header.simTime > 0.8) {
+    sim.stop();
+    return fail("simTime was not reset with the scene");
+  }
+  if (afterReset.header.droppedSteps > 0) {
+    sim.stop();
+    return fail("droppedSteps accumulated immediately after scene reset");
+  }
+  const auto staticBytes = sim.copyStaticBytes();
+  if (staticBytes.size() < sizeof(StaticHeader)) {
+    sim.stop();
+    return fail("static scene missing");
+  }
+  sim.setPaused(true);
+  std::this_thread::sleep_for(std::chrono::milliseconds(40));
+  sim.requestSingleStep();
+  std::this_thread::sleep_for(std::chrono::milliseconds(40));
+  sim.stop();
+
+  std::cout << "physim_core_test ok: " << dynamicCount << " dynamic bodies, contacts=" << header->contactCount
+            << ", workers_auto=" << hardwareWorkerHint() << "\n";
+  return 0;
+}

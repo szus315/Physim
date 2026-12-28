@@ -1,0 +1,66 @@
+#pragma once
+
+#include "physim/demo_scene.hpp"
+#include "physim/types.hpp"
+
+#include <cstdint>
+#include <vector>
+
+namespace physim {
+
+// Thin Box2D 3.2 wrapper. The world is owned by a single simulation thread.
+class PhysicsWorld {
+ public:
+  PhysicsWorld();
+  ~PhysicsWorld();
+
+  PhysicsWorld(const PhysicsWorld&) = delete;
+  PhysicsWorld& operator=(const PhysicsWorld&) = delete;
+
+  void create(const SimulationParams& params);
+  void createEmpty(const SimulationParams& params);
+  void destroy();
+  void rebuildDemoScene();
+  void clearBodies();
+  void adoptScene(const DemoSceneResult& scene);
+
+  void setGravity(float gravityY);
+  void setCcd(bool enabled);
+  void setSleeping(bool enabled);
+  void step(float dt, int substeps);
+
+  bool pointerDown(float worldX, float worldY);
+  void pointerMove(float worldX, float worldY);
+  void pointerUp();
+  bool findDynamicBody(float worldX, float worldY, std::uint32_t& bodyId, float& bodyX, float& bodyY) const;
+
+  void applyForceToCenter(std::uint32_t bodyId, float fx, float fy);
+  void setLinearVelocity(std::uint32_t bodyId, float vx, float vy);
+
+  void captureDynamicState(std::vector<BodyDynamicState>& out) const;
+  void captureKinematics(std::vector<BodyKinematics>& out) const;
+  const std::vector<BodyStaticDesc>& staticBodies() const { return staticBodies_; }
+  DragState dragState() const { return drag_; }
+  SceneBounds bounds() const { return bounds_; }
+  std::uint32_t contactCount() const;
+  std::uint32_t awakeCount() const;
+  std::uint32_t dynamicBodyCount() const;
+  int workerCount() const { return workerCount_; }
+  std::uint32_t seed() const { return seed_; }
+  WorldProfile profile() const;
+  std::uint64_t box2dBytes() const;
+  void* nativeWorldHandle() const;
+
+ private:
+  struct Impl;
+  Impl* impl_ = nullptr;
+  std::vector<BodyStaticDesc> staticBodies_;
+  DragState drag_{};
+  SceneBounds bounds_{};
+  int workerCount_ = 1;
+  std::uint32_t seed_ = kDemoSeed;
+  float pendingCursorX_ = 0.0f;
+  float pendingCursorY_ = 0.0f;
+};
+
+}  // namespace physim

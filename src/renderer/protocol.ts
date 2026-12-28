@@ -1,0 +1,177 @@
+export const SNAPSHOT_MAGIC = 0x4d595350;
+export const STATIC_MAGIC = 0x54415453;
+export const SNAPSHOT_HEADER_SIZE = 132;
+export const SNAPSHOT_BODY_SIZE = 20;
+
+export const FlagSleeping = 1 << 0;
+export const FlagHeavy = 1 << 1;
+export const FlagStatic = 1 << 2;
+export const FlagGrabbed = 1 << 3;
+
+export type ShapeKind = 0 | 1 | 2;
+
+export interface StaticBody {
+  id: number;
+  shape: ShapeKind;
+  kind: number;
+  heavy: boolean;
+  color: string;
+  radius: number;
+  halfWidth: number;
+  halfHeight: number;
+  vertices: Array<{ x: number; y: number }>;
+}
+
+export interface SnapshotHeader {
+  sequence: number;
+  bodyCount: number;
+  staticGeneration: number;
+  paused: boolean;
+  simTime: number;
+  achievedSpeed: number;
+  achievedHz: number;
+  stepMs: number;
+  lagMs: number;
+  droppedSteps: number;
+  contactCount: number;
+  awakeCount: number;
+  physicsHz: number;
+  timeScale: number;
+  substeps: number;
+  workerCount: number;
+  dragActive: boolean;
+  dragBodyId: number;
+  grabX: number;
+  grabY: number;
+  cursorX: number;
+  cursorY: number;
+  boundsMinX: number;
+  boundsMinY: number;
+  boundsMaxX: number;
+  boundsMaxY: number;
+  droppedStepsInterval: number;
+  backlogSteps: number;
+}
+
+export interface DynamicBody {
+  id: number;
+  x: number;
+  y: number;
+  angle: number;
+  flags: number;
+}
+
+export interface Snapshot {
+  header: SnapshotHeader;
+  bodies: DynamicBody[];
+}
+
+function asBytes(data: ArrayBuffer | Uint8Array): Uint8Array {
+  return data instanceof Uint8Array ? data : new Uint8Array(data);
+}
+
+export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: number; bodies: StaticBody[] } {
+  const bytes = asBytes(data);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.byteLength < 16) {
+    throw new Error('static scene buffer is too small');
+  }
+  const magic = view.getUint32(0, true);
+  if (magic !== STATIC_MAGIC) {
+    throw new Error('invalid static scene magic');
+  }
+  const generation = view.getUint32(8, true);
+  const bodyCount = view.getUint32(12, true);
+  const bodies: StaticBody[] = [];
+  let offset = 16;
+  for (let i = 0; i < bodyCount; i += 1) {
+    const id = view.getUint32(offset, true);
+    const shape = view.getUint8(offset + 4) as ShapeKind;
+    const kind = view.getUint8(offset + 5);
+    const heavy = view.getUint8(offset + 6) !== 0;
+    const vertexCount = view.getUint8(offset + 7);
+    const r = view.getUint8(offset + 8);
+    const g = view.getUint8(offset + 9);
+    const b = view.getUint8(offset + 10);
+    const radius = view.getFloat32(offset + 12, true);
+    const halfWidth = view.getFloat32(offset + 16, true);
+    const halfHeight = view.getFloat32(offset + 20, true);
+    offset += 24;
+    const vertices: Array<{ x: number; y: number }> = [];
+    for (let v = 0; v < vertexCount; v += 1) {
+      vertices.push({
+        x: view.getFloat32(offset, true),
+        y: view.getFloat32(offset + 4, true),
+      });
+      offset += 8;
+    }
+    bodies.push({
+      id,
+      shape,
+      kind,
+      heavy,
+      color: `rgb(${r}, ${g}, ${b})`,
+      radius,
+      halfWidth,
+      halfHeight,
+      vertices,
+    });
+  }
+  return { generation, bodies };
+}
+
+export function parseSnapshot(data: ArrayBuffer | Uint8Array): Snapshot {
+  const bytes = asBytes(data);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.byteLength < SNAPSHOT_HEADER_SIZE) {
+    throw new Error('snapshot buffer is too small');
+  }
+  const magic = view.getUint32(0, true);
+  if (magic !== SNAPSHOT_MAGIC) {
+    throw new Error('invalid snapshot magic');
+  }
+  const header: SnapshotHeader = {
+    sequence: Number(view.getBigUint64(8, true)),
+    bodyCount: view.getUint32(16, true),
+    staticGeneration: view.getUint32(20, true),
+    paused: view.getUint32(24, true) !== 0,
+    simTime: view.getFloat64(32, true),
+    achievedSpeed: view.getFloat32(40, true),
+    achievedHz: view.getFloat32(44, true),
+    stepMs: view.getFloat32(48, true),
+    lagMs: view.getFloat32(52, true),
+    droppedSteps: view.getUint32(56, true),
+    contactCount: view.getUint32(60, true),
+    awakeCount: view.getUint32(64, true),
+    physicsHz: view.getFloat32(68, true),
+    timeScale: view.getFloat32(72, true),
+    substeps: view.getInt32(76, true),
+    workerCount: view.getInt32(80, true),
+    dragActive: view.getUint32(84, true) !== 0,
+    dragBodyId: view.getUint32(88, true),
+    grabX: view.getFloat32(92, true),
+    grabY: view.getFloat32(96, true),
+    cursorX: view.getFloat32(100, true),
+    cursorY: view.getFloat32(104, true),
+    boundsMinX: view.getFloat32(108, true),
+    boundsMinY: view.getFloat32(112, true),
+    boundsMaxX: view.getFloat32(116, true),
+    boundsMaxY: view.getFloat32(120, true),
+    droppedStepsInterval: view.getUint32(124, true),
+    backlogSteps: view.getUint32(128, true),
+  };
+
+  const bodies: DynamicBody[] = [];
+  let offset = SNAPSHOT_HEADER_SIZE;
+  for (let i = 0; i < header.bodyCount; i += 1) {
+    bodies.push({
+      id: view.getUint32(offset, true),
+      x: view.getFloat32(offset + 4, true),
+      y: view.getFloat32(offset + 8, true),
+      angle: view.getFloat32(offset + 12, true),
+      flags: view.getUint32(offset + 16, true),
+    });
+    offset += SNAPSHOT_BODY_SIZE;
+  }
+  return { header, bodies };
+}

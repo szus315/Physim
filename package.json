@@ -1,0 +1,56 @@
+{
+  "name": "physim",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Physics Sandbox — прототип двумерной физической песочницы",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "postinstall": "node scripts/build-native.mjs",
+    "build:native": "node scripts/build-native.mjs",
+    "build:native:test": "node scripts/build-native.mjs --core-test",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "build:renderer": "vite build",
+    "build": "npm run build:native && npm run build:electron && npm run build:renderer",
+    "dev:renderer": "vite",
+    "dev:electron": "tsc -p tsconfig.electron.json && electron .",
+    "dev": "node scripts/dev.mjs",
+    "start": "npm run build && electron .",
+    "test:core": "node scripts/run-core-test.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "sandbox": "npm run dev",
+    "benchmark:build": "node scripts/build-native.mjs --benchmark",
+    "benchmark:quick": "node scripts/run-benchmark.mjs --quick",
+    "benchmark:full": "node scripts/run-benchmark.mjs --full",
+    "benchmark:visual": "node scripts/run-visual-benchmark.mjs",
+    "benchmark:compare": "node scripts/run-benchmark.mjs --compare",
+    "benchmark:research": "node scripts/run-benchmark.mjs --research",
+    "benchmark:research-quick": "node scripts/run-benchmark.mjs --research-quick"
+  },
+  "dependencies": {
+    "node-addon-api": "8.9.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.3",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "cmake-js": "8.0.1",
+    "concurrently": "10.1.0",
+    "electron": "45.8.2",
+    "typescript": "6.0.3",
+    "vite": "8.4.6",
+    "wait-on": "9.5.1"
+  },
+  "cmake-js": {
+    "runtime": "electron",
+    "runtimeVersion": "45.8.2",
+    "arch": "x64"
+  },
+  "binary": {
+    "napi_versions": [
+      8
+    ]
+  }
+}

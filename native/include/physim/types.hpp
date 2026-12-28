@@ -1,0 +1,142 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace physim {
+
+inline constexpr int kDemoCircleCount = 400;
+inline constexpr int kDemoBoxCount = 150;
+inline constexpr int kDemoPolygonCount = 50;
+inline constexpr int kDemoDynamicCount = kDemoCircleCount + kDemoBoxCount + kDemoPolygonCount;
+inline constexpr std::uint32_t kDemoSeed = 0xA160D00u;
+
+inline constexpr float kDefaultPhysicsHz = 320.0f;
+inline constexpr float kDefaultTimeScale = 1.0f;
+inline constexpr int kDefaultSubsteps = 4;
+inline constexpr float kDefaultGravity = 9.81f;
+inline constexpr int kMaxCatchUpSteps = 8;
+
+enum class ShapeKind : std::uint8_t {
+  Circle = 0,
+  Box = 1,
+  Polygon = 2,
+};
+
+enum class BodyKind : std::uint8_t {
+  Dynamic = 0,
+  Static = 1,
+};
+
+enum BodyFlags : std::uint32_t {
+  FlagNone = 0,
+  FlagSleeping = 1u << 0,
+  FlagHeavy = 1u << 1,
+  FlagStatic = 1u << 2,
+  FlagGrabbed = 1u << 3,
+};
+
+struct ColorRgb {
+  std::uint8_t r = 200;
+  std::uint8_t g = 200;
+  std::uint8_t b = 200;
+};
+
+struct Vec2 {
+  float x = 0.0f;
+  float y = 0.0f;
+};
+
+struct BodyStaticDesc {
+  std::uint32_t id = 0;
+  ShapeKind shape = ShapeKind::Circle;
+  BodyKind kind = BodyKind::Dynamic;
+  bool heavy = false;
+  ColorRgb color{};
+  float radius = 0.0f;
+  float halfWidth = 0.0f;
+  float halfHeight = 0.0f;
+  std::vector<Vec2> vertices;
+};
+
+struct BodyDynamicState {
+  std::uint32_t id = 0;
+  float x = 0.0f;
+  float y = 0.0f;
+  float angle = 0.0f;
+  std::uint32_t flags = 0;
+};
+
+struct DragState {
+  bool active = false;
+  std::uint32_t bodyId = 0;
+  float grabX = 0.0f;
+  float grabY = 0.0f;
+  float cursorX = 0.0f;
+  float cursorY = 0.0f;
+};
+
+struct SceneBounds {
+  float minX = -16.0f;
+  float minY = -2.0f;
+  float maxX = 16.0f;
+  float maxY = 16.0f;
+};
+
+struct SimulationParams {
+  float physicsHz = kDefaultPhysicsHz;
+  float timeScale = kDefaultTimeScale;
+  int substeps = kDefaultSubsteps;
+  float gravity = kDefaultGravity;
+  bool ccd = true;
+  bool sleeping = true;
+  int workerCount = 1;
+  bool workerAuto = true;
+  std::uint32_t seed = kDemoSeed;
+};
+
+struct BodyKinematics {
+  std::uint32_t id = 0;
+  BodyKind kind = BodyKind::Dynamic;
+  float x = 0.0f;
+  float y = 0.0f;
+  float angle = 0.0f;
+  float vx = 0.0f;
+  float vy = 0.0f;
+  float omega = 0.0f;
+  float mass = 0.0f;
+  float inertia = 0.0f;
+  bool awake = false;
+};
+
+struct WorldProfile {
+  float stepMs = 0.0f;
+  float pairsMs = 0.0f;
+  float collideMs = 0.0f;
+  float solveMs = 0.0f;
+  float transformsMs = 0.0f;
+};
+
+struct SimulationStats {
+  float stepMs = 0.0f;
+  float achievedHz = 0.0f;
+  float achievedSpeed = 0.0f;
+  float lagMs = 0.0f;
+  std::uint32_t droppedSteps = 0;
+  std::uint32_t contactCount = 0;
+  std::uint32_t awakeCount = 0;
+  std::uint32_t bodyCount = 0;
+  std::uint64_t stepIndex = 0;
+  double simTime = 0.0;
+  bool paused = false;
+  int workerCount = 1;
+  float physicsHz = kDefaultPhysicsHz;
+  float timeScale = kDefaultTimeScale;
+  int substeps = kDefaultSubsteps;
+};
+
+int resolveWorkerCount(bool workerAuto, int requested);
+int hardwareWorkerHint();
+
+}  // namespace physim

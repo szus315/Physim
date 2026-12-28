@@ -1,0 +1,19 @@
+{
+  "date": "2026-12-28T10:17:42Z",
+  "gitCommit": "unknown",
+  "box2dVersion": "3.2.0",
+  "buildConfig": "Release",
+  "cpuModel": "AMD Ryzen 7 PRO 3700 8-Core Processor          ",
+  "logicalProcessors": 16,
+  "suite": "quick",
+  "tests": [
+    {"scenario":"dense-contacts","bodies":600,"hz":320,"substeps":4,"workers":0,"workerAuto":true,"seed":169217280,"ccd":true,"sleeping":true,"warmupSteps":80,"measureSteps":320,"repeats":2,"realtime":false},
+    {"scenario":"stack-stability","bodies":120,"hz":320,"substeps":4,"workers":0,"workerAuto":true,"seed":169217280,"ccd":true,"sleeping":true,"warmupSteps":400,"measureSteps":320,"repeats":2,"realtime":false},
+    {"scenario":"continuous-motion","bodies":600,"hz":320,"substeps":4,"workers":0,"workerAuto":true,"seed":169217280,"ccd":true,"sleeping":false,"warmupSteps":80,"measureSteps":320,"repeats":2,"realtime":false},
+    {"scenario":"scripted-drag","bodies":600,"hz":320,"substeps":4,"workers":0,"workerAuto":true,"seed":169217280,"ccd":true,"sleeping":true,"warmupSteps":0,"measureSteps":480,"repeats":2,"realtime":false},
+    {"scenario":"conservation-momentum","bodies":2,"hz":320,"substeps":4,"workers":0,"workerAuto":true,"seed":169217280,"ccd":true,"sleeping":false,"warmupSteps":0,"measureSteps":480,"repeats":2,"realtime":false},
+    {"scenario":"conservation-energy","bodies":2,"hz":320,"substeps":4,"workers":0,"workerAuto":true,"seed":169217280,"ccd":true,"sleeping":false,"warmupSteps":0,"measureSteps":480,"repeats":2,"realtime":false},
+    {"scenario":"scalability","bodies":600,"hz":320,"substeps":4,"workers":0,"workerAuto":true,"seed":169217280,"ccd":true,"sleeping":true,"warmupSteps":80,"measureSteps":320,"repeats":2,"realtime":false},
+    {"scenario":"realtime-loop","bodies":600,"hz":320,"substeps":4,"workers":0,"workerAuto":true,"seed":169217280,"ccd":true,"sleeping":true,"warmupSteps":80,"measureSteps":320,"repeats":1,"realtime":true}
+  ]
+}

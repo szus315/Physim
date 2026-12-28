@@ -1,0 +1,598 @@
+#include "physim/simulation.hpp"
+
+#include "physim/physics_world.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <sstream>
+#include <thread>
+
+namespace physim {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+double secondsSince(Clock::time_point start, Clock::time_point end) {
+  return std::chrono::duration<double>(end - start).count();
+}
+
+SimulationParams sanitized(SimulationParams params) {
+  params.physicsHz = std::clamp(params.physicsHz, 30.0f, 1000.0f);
+  params.timeScale = std::clamp(params.timeScale, 0.0f, 4.0f);
+  params.substeps = std::clamp(params.substeps, 1, 16);
+  params.gravity = std::clamp(params.gravity, 0.0f, 40.0f);
+  params.workerCount = resolveWorkerCount(params.workerAuto, params.workerCount);
+  return params;
+}
+
+std::string jsonEscape(const std::string& in) {
+  std::string out;
+  for (char c : in) {
+    if (c == '"' || c == '\\') {
+      out.push_back('\\');
+    } else if (c == '\n') {
+      out += "\\n";
+    } else {
+      out.push_back(c);
+    }
+  }
+  return out;
+}
+
+std::vector<ScenarioConfig> visualConfigsFor(const std::string& suiteName) {
+  const bool quick = suiteName != "full";
+  std::vector<ScenarioConfig> configs;
+  for (const std::string& name : scenarioNames()) {
+    if (name == "scalability") {
+      continue;
+    }
+    configs.push_back(defaultConfigFor(name, true));
+    configs.back().repeats = 1;
+  }
+  ScenarioConfig scalability = defaultConfigFor("scalability", true);
+  scalability.bodyCount = 600;
+  scalability.repeats = 1;
+  configs.push_back(scalability);
+  if (!quick) {
+    const std::vector<int> counts{10, 100, 500, 1000, 2500};
+    for (int count : counts) {
+      ScenarioConfig config = defaultConfigFor("scalability", true);
+      config.bodyCount = count;
+      config.repeats = 1;
+      configs.push_back(config);
+    }
+  }
+  return configs;
+}
+
+}  // namespace
+
+Simulation::Simulation() {
+  params_.workerAuto = true;
+  params_.workerCount = hardwareWorkerHint();
+  world_ = new PhysicsWorld();
+}
+
+Simulation::~Simulation() {
+  stop();
+  delete world_;
+}
+
+void Simulation::start() {
+  if (running_.exchange(true)) {
+    return;
+  }
+  paused_.store(false);
+  thread_ = std::thread([this]() { threadMain(); });
+}
+
+void Simulation::stop() {
+  if (!running_.exchange(false)) {
+    return;
+  }
+  if (thread_.joinable()) {
+    thread_.join();
+  }
+}
+
+void Simulation::enqueue(Command command) {
+  std::lock_guard<std::mutex> lock(commandMutex_);
+  commands_.push_back(std::move(command));
+}
+
+void Simulation::setPaused(bool paused) {
+  Command command;
+  command.type = paused ? CommandType::Pause : CommandType::Resume;
+  enqueue(std::move(command));
+}
+
+void Simulation::requestSingleStep() {
+  Command command;
+  command.type = CommandType::SingleStep;
+  enqueue(std::move(command));
+}
+
+void Simulation::resetScene() {
+  Command command;
+  command.type = CommandType::Reset;
+  enqueue(std::move(command));
+}
+
+void Simulation::setParams(const SimulationParams& params) {
+  Command command;
+  command.type = CommandType::SetParams;
+  command.params = params;
+  enqueue(std::move(command));
+}
+
+void Simulation::pointerDown(float x, float y) {
+  {
+    std::lock_guard<std::mutex> lock(pointerMutex_);
+    pointerX_ = x;
+    pointerY_ = y;
+    pointerDirty_ = true;
+  }
+  Command command;
+  command.type = CommandType::PointerDown;
+  command.x = x;
+  command.y = y;
+  enqueue(std::move(command));
+}
+
+void Simulation::pointerMove(float x, float y) {
+  std::lock_guard<std::mutex> lock(pointerMutex_);
+  pointerX_ = x;
+  pointerY_ = y;
+  pointerDirty_ = true;
+}
+
+void Simulation::pointerUp() {
+  Command command;
+  command.type = CommandType::PointerUp;
+  enqueue(std::move(command));
+}
+
+void Simulation::cancelDrag() {
+  Command command;
+  command.type = CommandType::CancelDrag;
+  enqueue(std::move(command));
+}
+
+void Simulation::startVisualSuite(const std::string& suiteName, const std::string& outputRoot) {
+  Command command;
+  command.type = CommandType::StartVisual;
+  command.text = suiteName;
+  command.extra = outputRoot;
+  enqueue(std::move(command));
+}
+
+Snapshot Simulation::copySnapshot() const {
+  std::lock_guard<std::mutex> lock(snapshotMutex_);
+  return latestSnapshot_;
+}
+
+std::vector<std::uint8_t> Simulation::copySnapshotBytes() const {
+  std::lock_guard<std::mutex> lock(snapshotMutex_);
+  return latestSnapshotBytes_;
+}
+
+std::vector<std::uint8_t> Simulation::copyStaticBytes() const {
+  std::lock_guard<std::mutex> lock(snapshotMutex_);
+  return latestStaticBytes_;
+}
+
+std::uint32_t Simulation::staticGeneration() const {
+  std::lock_guard<std::mutex> lock(snapshotMutex_);
+  return staticGeneration_;
+}
+
+std::string Simulation::visualStatusJson() const {
+  std::lock_guard<std::mutex> lock(visualMutex_);
+  return visualStatusJson_;
+}
+
+void Simulation::setVisualStatus(const std::string& json) {
+  std::lock_guard<std::mutex> lock(visualMutex_);
+  visualStatusJson_ = json;
+}
+
+void Simulation::resetProfiler() {
+  simTime_ = 0.0;
+  stepIndex_ = 0;
+  droppedSteps_ = 0;
+  droppedStepsInterval_ = 0;
+  droppedInWindow_ = 0;
+  backlogSteps_ = 0;
+  achievedHz_ = 0.0f;
+  achievedSpeed_ = 0.0f;
+  lagMs_ = 0.0f;
+  clockPrime_ = true;
+}
+
+void Simulation::publishStaticScene() {
+  staticGeneration_ += 1;
+  std::lock_guard<std::mutex> lock(snapshotMutex_);
+  latestStaticBytes_ = encodeStaticScene(staticGeneration_, world_->staticBodies());
+}
+
+void Simulation::recreateWorld() {
+  world_->destroy();
+  world_->create(params_);
+  publishStaticScene();
+  resetProfiler();
+}
+
+void Simulation::applyParams(const SimulationParams& params, bool rebuildWorld) {
+  const SimulationParams next = sanitized(params);
+  const bool workersChanged =
+      resolveWorkerCount(params_.workerAuto, params_.workerCount) != resolveWorkerCount(next.workerAuto, next.workerCount);
+  params_ = next;
+  if (rebuildWorld || workersChanged) {
+    recreateWorld();
+    return;
+  }
+  world_->setGravity(params_.gravity);
+  world_->setCcd(params_.ccd);
+  world_->setSleeping(params_.sleeping);
+}
+
+void Simulation::beginVisualSuite(const std::string& suiteName, const std::string& outputRoot) {
+  visualSuiteName_ = suiteName.empty() ? "quick" : suiteName;
+  visualOutputRoot_ = outputRoot.empty() ? "benchmark-results" : outputRoot;
+  visualConfigs_ = visualConfigsFor(visualSuiteName_);
+  visualIndex_ = 0;
+  visualTests_.clear();
+  visualActive_ = true;
+  visualScenario_.reset();
+  paused_.store(false);
+  if (visualConfigs_.empty()) {
+    finishVisualSuite();
+    return;
+  }
+
+  const ScenarioConfig& config = visualConfigs_.front();
+  SimulationParams params = params_;
+  params.physicsHz = config.physicsHz;
+  params.substeps = config.substeps;
+  params.workerAuto = config.workerAuto;
+  params.workerCount = config.workerCount;
+  params.ccd = config.ccd;
+  params.sleeping = config.sleeping;
+  params.seed = config.seed;
+  params.gravity = (config.name.rfind("conservation", 0) == 0) ? 0.0f : kDefaultGravity;
+  params_ = sanitized(params);
+  world_->destroy();
+  world_->createEmpty(params_);
+  visualScenario_ = createScenario(config.name);
+  if (visualScenario_) {
+    visualScenario_->setup(*world_, config);
+  }
+  publishStaticScene();
+  resetProfiler();
+  visualStep_ = 0;
+  visualTotalSteps_ = std::max(1, config.warmupSteps + std::max(1, config.measureSteps));
+  std::ostringstream status;
+  status << "{\"active\":true,\"finished\":false,\"suite\":\"" << jsonEscape(visualSuiteName_) << "\",\"scenario\":\""
+         << jsonEscape(config.name) << "\",\"index\":1,\"count\":" << visualConfigs_.size() << ",\"step\":0,\"totalSteps\":"
+         << visualTotalSteps_ << "}";
+  setVisualStatus(status.str());
+}
+
+void Simulation::advanceVisual(float dt) {
+  if (!visualActive_ || visualIndex_ >= visualConfigs_.size()) {
+    return;
+  }
+  const ScenarioConfig& config = visualConfigs_[visualIndex_];
+  if (visualScenario_) {
+    visualScenario_->beforeStep(*world_, visualStep_, dt);
+  }
+  world_->step(dt, config.substeps);
+  simTime_ += dt;
+  stepIndex_ += 1;
+  visualStep_ += 1;
+
+  if (visualStep_ < visualTotalSteps_) {
+    return;
+  }
+
+  TestResult test;
+  test.config = config;
+  test.scenario = config.name;
+  RepeatMetrics metrics;
+  metrics.dynamicBodies = world_->dynamicBodyCount();
+  metrics.awakeBodies = world_->awakeCount();
+  metrics.contacts = world_->contactCount();
+  metrics.workerCount = world_->workerCount();
+  metrics.box2dBytes = world_->box2dBytes();
+  if (visualScenario_) {
+    metrics.correctness = visualScenario_->evaluate(*world_, config);
+  }
+  test.repeats.push_back(metrics);
+  test.aggregated = metrics;
+  test.correctnessPassed = metrics.correctness.passed;
+  visualTests_.push_back(test);
+
+  visualIndex_ += 1;
+  visualScenario_.reset();
+  if (visualIndex_ >= visualConfigs_.size()) {
+    finishVisualSuite();
+    return;
+  }
+
+  const ScenarioConfig& next = visualConfigs_[visualIndex_];
+  SimulationParams params = params_;
+  params.physicsHz = next.physicsHz;
+  params.substeps = next.substeps;
+  params.workerAuto = next.workerAuto;
+  params.workerCount = next.workerCount;
+  params.ccd = next.ccd;
+  params.sleeping = next.sleeping;
+  params.seed = next.seed;
+  params.gravity = (next.name.rfind("conservation", 0) == 0) ? 0.0f : kDefaultGravity;
+  params_ = sanitized(params);
+  world_->destroy();
+  world_->createEmpty(params_);
+  visualScenario_ = createScenario(next.name);
+  if (visualScenario_) {
+    visualScenario_->setup(*world_, next);
+  }
+  publishStaticScene();
+  resetProfiler();
+  visualStep_ = 0;
+  visualTotalSteps_ = std::max(1, next.warmupSteps + std::max(1, next.measureSteps));
+  std::ostringstream status;
+  status << "{\"active\":true,\"finished\":false,\"suite\":\"" << jsonEscape(visualSuiteName_) << "\",\"scenario\":\""
+         << jsonEscape(next.name) << "\",\"index\":" << (visualIndex_ + 1) << ",\"count\":" << visualConfigs_.size()
+         << ",\"step\":0,\"totalSteps\":" << visualTotalSteps_ << "}";
+  setVisualStatus(status.str());
+}
+
+void Simulation::finishVisualSuite() {
+  SuiteResult suite;
+  suite.suiteName = visualSuiteName_ + "-visual";
+  suite.tests = visualTests_;
+  suite.correctnessPassed = true;
+  for (const TestResult& test : suite.tests) {
+    if (!test.correctnessPassed) {
+      suite.correctnessPassed = false;
+    }
+  }
+  visualOutputDir_ = makeRunDir(visualOutputRoot_, suite.suiteName);
+  writeSuiteArtifacts(suite, visualOutputDir_);
+  visualActive_ = false;
+  visualScenario_.reset();
+  recreateWorld();
+  std::ostringstream status;
+  status << "{\"active\":false,\"finished\":true,\"correctness\":" << (suite.correctnessPassed ? "true" : "false")
+         << ",\"outputDir\":\"" << jsonEscape(visualOutputDir_) << "\",\"tests\":" << suite.tests.size() << "}";
+  setVisualStatus(status.str());
+}
+
+void Simulation::processCommands() {
+  std::vector<Command> local;
+  {
+    std::lock_guard<std::mutex> lock(commandMutex_);
+    local.swap(commands_);
+  }
+
+  for (const Command& command : local) {
+    switch (command.type) {
+      case CommandType::Pause:
+        paused_.store(true);
+        break;
+      case CommandType::Resume:
+        paused_.store(false);
+        clockPrime_ = true;
+        break;
+      case CommandType::SingleStep:
+        singleStep_.store(true);
+        break;
+      case CommandType::Reset:
+        if (visualActive_) {
+          break;
+        }
+        world_->rebuildDemoScene();
+        publishStaticScene();
+        resetProfiler();
+        break;
+      case CommandType::SetParams:
+        if (!visualActive_) {
+          applyParams(command.params, false);
+        }
+        break;
+      case CommandType::PointerDown:
+        if (!visualActive_) {
+          world_->pointerDown(command.x, command.y);
+        }
+        break;
+      case CommandType::PointerUp:
+      case CommandType::CancelDrag:
+        world_->pointerUp();
+        break;
+      case CommandType::StartVisual:
+        beginVisualSuite(command.text, command.extra);
+        break;
+    }
+  }
+
+  float x = 0.0f;
+  float y = 0.0f;
+  bool dirty = false;
+  {
+    std::lock_guard<std::mutex> lock(pointerMutex_);
+    dirty = pointerDirty_;
+    x = pointerX_;
+    y = pointerY_;
+    pointerDirty_ = false;
+  }
+  if (dirty && !visualActive_) {
+    world_->pointerMove(x, y);
+  }
+}
+
+void Simulation::publishSnapshot(float stepMs) {
+  Snapshot snapshot;
+  std::vector<BodyDynamicState> states;
+  world_->captureDynamicState(states);
+  snapshot.bodies.resize(states.size());
+  for (std::size_t i = 0; i < states.size(); ++i) {
+    snapshot.bodies[i].id = states[i].id;
+    snapshot.bodies[i].x = states[i].x;
+    snapshot.bodies[i].y = states[i].y;
+    snapshot.bodies[i].angle = states[i].angle;
+    snapshot.bodies[i].flags = states[i].flags;
+  }
+
+  const DragState drag = world_->dragState();
+  const SceneBounds bounds = world_->bounds();
+  snapshot.header.sequence += 1;
+  snapshot.header.bodyCount = static_cast<std::uint32_t>(snapshot.bodies.size());
+  snapshot.header.staticGeneration = staticGeneration_;
+  snapshot.header.paused = paused_.load() ? 1u : 0u;
+  snapshot.header.simTime = simTime_;
+  snapshot.header.achievedSpeed = achievedSpeed_;
+  snapshot.header.achievedHz = achievedHz_;
+  snapshot.header.stepMs = stepMs;
+  snapshot.header.lagMs = lagMs_;
+  snapshot.header.droppedSteps = droppedSteps_;
+  snapshot.header.contactCount = world_->contactCount();
+  snapshot.header.awakeCount = world_->awakeCount();
+  snapshot.header.physicsHz = params_.physicsHz;
+  snapshot.header.timeScale = params_.timeScale;
+  snapshot.header.substeps = params_.substeps;
+  snapshot.header.workerCount = world_->workerCount();
+  snapshot.header.dragActive = drag.active ? 1u : 0u;
+  snapshot.header.dragBodyId = drag.bodyId;
+  snapshot.header.grabX = drag.grabX;
+  snapshot.header.grabY = drag.grabY;
+  snapshot.header.cursorX = drag.cursorX;
+  snapshot.header.cursorY = drag.cursorY;
+  snapshot.header.boundsMinX = bounds.minX;
+  snapshot.header.boundsMinY = bounds.minY;
+  snapshot.header.boundsMaxX = bounds.maxX;
+  snapshot.header.boundsMaxY = bounds.maxY;
+  snapshot.header.droppedStepsInterval = droppedStepsInterval_;
+  snapshot.header.backlogSteps = backlogSteps_;
+
+  std::lock_guard<std::mutex> lock(snapshotMutex_);
+  snapshot.header.sequence = latestSnapshot_.header.sequence + 1;
+  latestSnapshot_ = std::move(snapshot);
+  latestSnapshotBytes_ = encodeSnapshot(latestSnapshot_);
+}
+
+void Simulation::threadMain() {
+  params_ = sanitized(params_);
+  recreateWorld();
+  publishSnapshot(0.0f);
+
+  auto lastWall = Clock::now();
+  auto windowStart = lastWall;
+  double windowSim = 0.0;
+  int windowSteps = 0;
+  double accumulator = 0.0;
+  float lastStepMs = 0.0f;
+
+  while (running_.load()) {
+    processCommands();
+
+    const bool paused = paused_.load();
+    const bool doSingle = singleStep_.exchange(false);
+    const float dt = 1.0f / params_.physicsHz;
+
+    if (clockPrime_) {
+      lastWall = Clock::now();
+      windowStart = lastWall;
+      windowSim = 0.0;
+      windowSteps = 0;
+      accumulator = 0.0;
+      droppedInWindow_ = 0;
+      droppedStepsInterval_ = 0;
+      clockPrime_ = false;
+    }
+
+    if (paused && !doSingle && !visualActive_) {
+      achievedHz_ *= 0.9f;
+      achievedSpeed_ = 0.0f;
+      lagMs_ = 0.0f;
+      backlogSteps_ = 0;
+      publishSnapshot(lastStepMs);
+      std::this_thread::sleep_for(std::chrono::milliseconds(4));
+      lastWall = Clock::now();
+      accumulator = 0.0;
+      continue;
+    }
+
+    const auto now = Clock::now();
+    const double wallDt = std::min(0.25, secondsSince(lastWall, now));
+    lastWall = now;
+
+    int steps = 0;
+    if (visualActive_) {
+      const auto stepBegin = Clock::now();
+      advanceVisual(dt);
+      lastStepMs = static_cast<float>(secondsSince(stepBegin, Clock::now()) * 1000.0);
+      steps = 1;
+      const double elapsed = secondsSince(stepBegin, Clock::now());
+      const double remain = static_cast<double>(dt) - elapsed;
+      if (remain > 0.0002) {
+        std::this_thread::sleep_for(std::chrono::duration<double>(remain));
+      }
+    } else if (doSingle && paused) {
+      const auto stepBegin = Clock::now();
+      processCommands();
+      world_->step(dt, params_.substeps);
+      simTime_ += dt;
+      stepIndex_ += 1;
+      lastStepMs = static_cast<float>(secondsSince(stepBegin, Clock::now()) * 1000.0);
+      steps = 1;
+    } else {
+      accumulator += wallDt * static_cast<double>(params_.timeScale);
+      const auto stepBegin = Clock::now();
+      while (accumulator >= dt && steps < kMaxCatchUpSteps) {
+        processCommands();
+        world_->step(dt, params_.substeps);
+        simTime_ += dt;
+        stepIndex_ += 1;
+        accumulator -= dt;
+        steps += 1;
+      }
+      if (steps > 0) {
+        lastStepMs = static_cast<float>(secondsSince(stepBegin, Clock::now()) * 1000.0 / static_cast<double>(steps));
+      }
+      if (accumulator > static_cast<double>(kMaxCatchUpSteps) * dt) {
+        const double extra = accumulator - static_cast<double>(kMaxCatchUpSteps) * dt;
+        const auto dropped = static_cast<std::uint32_t>(extra / dt);
+        droppedSteps_ += dropped;
+        droppedInWindow_ += dropped;
+        accumulator = static_cast<double>(kMaxCatchUpSteps) * dt;
+      }
+      lagMs_ = static_cast<float>(accumulator * 1000.0);
+      backlogSteps_ = static_cast<std::uint32_t>(std::max(0.0, accumulator / dt));
+    }
+
+    windowSim += static_cast<double>(steps) * dt;
+    windowSteps += steps;
+    const double windowWall = secondsSince(windowStart, Clock::now());
+    if (windowWall >= 0.25) {
+      // Interval metrics: physics steps and simulated time over the last wall window.
+      achievedHz_ = static_cast<float>(windowSteps / windowWall);
+      achievedSpeed_ = windowWall > 0.0 ? static_cast<float>(windowSim / windowWall) : 0.0f;
+      droppedStepsInterval_ = droppedInWindow_;
+      droppedInWindow_ = 0;
+      windowStart = Clock::now();
+      windowSim = 0.0;
+      windowSteps = 0;
+    }
+
+    publishSnapshot(lastStepMs);
+
+    if (steps == 0) {
+      std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
+  }
+
+  world_->destroy();
+}
+
+}  // namespace physim
