@@ -47,7 +47,9 @@ function loadNative(): NativeAddon {
 }
 
 const renderBench = process.env.PHYSIM_RENDER_BENCH === '1';
-const native = renderBench ? null : loadNative();
+const renderCoordsTest = process.env.PHYSIM_RENDER_COORDS_TEST === '1';
+const rendererHarness = renderBench || renderCoordsTest;
+const native = rendererHarness ? null : loadNative();
 let mainWindow: BrowserWindow | null = null;
 let sceneSession: SceneSession | null = null;
 let allowQuit = false;
@@ -71,7 +73,16 @@ function createWindow(): void {
   });
 
   const dev = process.env.PHYSIM_DEV === '1';
-  if (renderBench) {
+  if (renderCoordsTest) {
+    mainWindow.webContents.on('did-finish-load', () => {
+      void pollRenderCoordsTest();
+    });
+    if (dev) {
+      void mainWindow.loadURL('http://127.0.0.1:5173/render-coords-test.html');
+    } else {
+      void mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'render-coords-test.html'));
+    }
+  } else if (renderBench) {
     const query = process.env.PHYSIM_RENDER_BENCH_ARGS || '';
     let polling = false;
     const startPoll = (): void => {
@@ -136,6 +147,29 @@ function createWindow(): void {
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+}
+
+async function pollRenderCoordsTest(): Promise<void> {
+  const started = Date.now();
+  const resultPath = path.join(__dirname, '..', 'render-coords-test-result.json');
+  while (Date.now() - started < 45000) {
+    let state: { done?: boolean; ok?: boolean; error?: string; details?: unknown } | null = null;
+    try {
+      state = (await mainWindow?.webContents.executeJavaScript(
+        'window.__PHYSIM_RENDER_COORDS_TEST__ || null',
+      )) as { done?: boolean; ok?: boolean; error?: string; details?: unknown } | null;
+    } catch {
+      state = null;
+    }
+    if (state?.done) {
+      fs.writeFileSync(resultPath, JSON.stringify(state, null, 2));
+      app.exit(state.ok ? 0 : 1);
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  fs.writeFileSync(resultPath, JSON.stringify({ ok: false, error: 'timeout' }, null, 2));
+  app.exit(1);
 }
 
 async function pollRenderBench(): Promise<void> {
@@ -333,7 +367,13 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', (event) => {
-  if (allowQuit || !sceneSession || process.env.PHYSIM_AUTOTEST === '1' || process.env.PHYSIM_SCENE_TEST === '1') {
+  if (
+    allowQuit ||
+    !sceneSession ||
+    process.env.PHYSIM_AUTOTEST === '1' ||
+    process.env.PHYSIM_SCENE_TEST === '1' ||
+    process.env.PHYSIM_RENDER_COORDS_TEST === '1'
+  ) {
     native?.stop();
     return;
   }

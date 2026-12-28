@@ -1,5 +1,6 @@
-import { Application, Container, Graphics, Particle, ParticleContainer } from 'pixi.js';
+import { Application, Container, Graphics, Particle, ParticleContainer, Rectangle } from 'pixi.js';
 import type { Camera } from '../camera';
+import { physicsAngleToParticleRotation, worldContainerScale } from '../coords';
 import { FlagSleeping, type Snapshot, type StaticBody } from '../protocol';
 import { parseRgb, ShapeAtlasSet } from './shapeAtlas';
 
@@ -124,6 +125,17 @@ export class PixiWebglRenderer {
     return { drawCalls: this.lastDrawCalls, transformMs: this.lastTransformMs };
   }
 
+  extractPixels(): { pixels: Uint8ClampedArray; width: number; height: number } {
+    if (!this.app) {
+      throw new Error('renderer is not mounted');
+    }
+    return this.app.renderer.extract.pixels({
+      target: this.app.stage,
+      frame: new Rectangle(0, 0, this.cssWidth, this.cssHeight),
+      resolution: 1,
+    });
+  }
+
   private hookDrawCalls(): void {
     const gl = (this.app?.renderer as { gl?: WebGL2RenderingContext } | undefined)?.gl;
     if (!gl) {
@@ -156,12 +168,12 @@ export class PixiWebglRenderer {
   }
 
   private syncCamera(camera: Camera): void {
-    const ppm = camera.pixelsPerMeter;
+    const scale = worldContainerScale(camera.pixelsPerMeter);
     if (this.world.position.x !== this.cssWidth * 0.5 || this.world.position.y !== this.cssHeight * 0.5) {
       this.world.position.set(this.cssWidth * 0.5, this.cssHeight * 0.5);
     }
-    if (this.world.scale.x !== ppm || this.world.scale.y !== -ppm) {
-      this.world.scale.set(ppm, -ppm);
+    if (this.world.scale.x !== scale.x || this.world.scale.y !== scale.y) {
+      this.world.scale.set(scale.x, scale.y);
     }
     if (this.world.pivot.x !== camera.x || this.world.pivot.y !== camera.y) {
       this.world.pivot.set(camera.x, camera.y);
@@ -271,7 +283,7 @@ export class PixiWebglRenderer {
         visual.particle.y = body.y;
         visual.lastY = body.y;
       }
-      const rotation = -body.angle;
+      const rotation = physicsAngleToParticleRotation(body.angle);
       if (visual.lastAngle !== rotation) {
         visual.particle.rotation = rotation;
         visual.lastAngle = rotation;

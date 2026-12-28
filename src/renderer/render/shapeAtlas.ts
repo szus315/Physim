@@ -1,4 +1,5 @@
 import { Rectangle, Texture } from 'pixi.js';
+import { atlasBakeScale } from '../coords';
 import type { StaticBody } from '../protocol';
 
 export interface AtlasSprite {
@@ -47,8 +48,10 @@ function shapeBounds(body: StaticBody): { minX: number; minY: number; maxX: numb
 
 function bakeShape(body: StaticBody): PackedShape {
   const bounds = shapeBounds(body);
-  const worldW = Math.max(0.04, bounds.maxX - bounds.minX);
-  const worldH = Math.max(0.04, bounds.maxY - bounds.minY);
+  const extentX = Math.max(0.02, Math.abs(bounds.minX), Math.abs(bounds.maxX));
+  const extentY = Math.max(0.02, Math.abs(bounds.minY), Math.abs(bounds.maxY));
+  const worldW = extentX * 2;
+  const worldH = extentY * 2;
   const pixels = 96;
   const scale = pixels / Math.max(worldW, worldH);
   const pad = 6;
@@ -59,9 +62,9 @@ function bakeShape(body: StaticBody): PackedShape {
   if (!ctx) {
     throw new Error('Не удалось создать canvas для атласа фигур');
   }
+  const bakeScale = atlasBakeScale(scale);
   ctx.translate(canvas.width * 0.5, canvas.height * 0.5);
-  ctx.scale(scale, -scale);
-  ctx.translate(-(bounds.minX + bounds.maxX) * 0.5, -(bounds.minY + bounds.maxY) * 0.5);
+  ctx.scale(bakeScale.x, bakeScale.y);
   ctx.fillStyle = '#ffffff';
   ctx.strokeStyle = body.heavy ? '#ffe08a' : body.kind === 1 ? 'rgba(255,255,255,0.7)' : 'rgba(0,0,0,0.55)';
   ctx.lineWidth = (body.heavy ? 2.4 : 1.2) / scale;
@@ -89,8 +92,8 @@ function bakeShape(body: StaticBody): PackedShape {
   return {
     key: shapeKey(body),
     canvas,
-    width: worldW + (pad * 2) / scale,
-    height: worldH + (pad * 2) / scale,
+    width: canvas.width / scale,
+    height: canvas.height / scale,
   };
 }
 

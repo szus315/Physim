@@ -16,6 +16,7 @@ export default defineConfig({
       input: {
         main: path.resolve(rootDir, 'src/renderer/index.html'),
         rendererBench: path.resolve(rootDir, 'src/renderer/renderer-bench.html'),
+        renderCoordsTest: path.resolve(rootDir, 'src/renderer/render-coords-test.html'),
       },
     },
   },

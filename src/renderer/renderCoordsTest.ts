@@ -1,0 +1,418 @@
+import { Camera } from './camera';
+import {
+  physicsLocalToWorld,
+  screenToWorld,
+  visualLocalToWorld,
+  worldPointToScreenViaContainer,
+  worldToBodyLocal,
+  worldToScreen,
+} from './coords';
+import type { DynamicBody, Snapshot, SnapshotHeader, StaticBody } from './protocol';
+import { PixiWebglRenderer } from './render/PixiWebglRenderer';
+
+interface TestState {
+  done: boolean;
+  ok?: boolean;
+  error?: string;
+  details?: unknown;
+}
+
+declare global {
+  interface Window {
+    __PHYSIM_RENDER_COORDS_TEST__?: TestState;
+  }
+}
+
+const BODY_COLOR = { r: 64, g: 196, b: 96 };
+const DEG = Math.PI / 180;
+const RECT_ANGLES = [0, 30 * DEG, -30 * DEG, 90 * DEG];
+const ASYMMETRIC_POLYGON = [
+  { x: -0.95, y: -0.42 },
+  { x: 1.05, y: -0.28 },
+  { x: 0.18, y: 0.92 },
+];
+
+function fail(message: string): never {
+  throw new Error(message);
+}
+
+function almostEqual(a: number, b: number, eps = 1e-6): boolean {
+  return Math.abs(a - b) <= eps;
+}
+
+function makeHeader(partial: Partial<SnapshotHeader> = {}): SnapshotHeader {
+  return {
+    sequence: 1,
+    bodyCount: 1,
+    staticGeneration: 1,
+    paused: true,
+    simTime: 0,
+    achievedSpeed: 1,
+    achievedHz: 320,
+    stepMs: 0,
+    lagMs: 0,
+    droppedSteps: 0,
+    contactCount: 0,
+    awakeCount: 1,
+    physicsHz: 320,
+    timeScale: 1,
+    substeps: 4,
+    workerCount: 1,
+    dragActive: false,
+    dragBodyId: 0,
+    grabX: 0,
+    grabY: 0,
+    cursorX: 0,
+    cursorY: 0,
+    boundsMinX: -8,
+    boundsMinY: -4,
+    boundsMaxX: 8,
+    boundsMaxY: 8,
+    droppedStepsInterval: 0,
+    backlogSteps: 0,
+    ...partial,
+  };
+}
+
+function rectBody(id: number, kind: number, halfWidth: number, halfHeight: number): StaticBody {
+  return {
+    id,
+    shape: 1,
+    kind,
+    heavy: false,
+    color: `rgb(${BODY_COLOR.r}, ${BODY_COLOR.g}, ${BODY_COLOR.b})`,
+    radius: 0,
+    halfWidth,
+    halfHeight,
+    vertices: [
+      { x: -halfWidth, y: -halfHeight },
+      { x: halfWidth, y: -halfHeight },
+      { x: halfWidth, y: halfHeight },
+      { x: -halfWidth, y: halfHeight },
+    ],
+  };
+}
+
+function polygonBody(id: number, kind: number): StaticBody {
+  return {
+    id,
+    shape: 2,
+    kind,
+    heavy: false,
+    color: `rgb(${BODY_COLOR.r}, ${BODY_COLOR.g}, ${BODY_COLOR.b})`,
+    radius: 0,
+    halfWidth: 1.05,
+    halfHeight: 0.92,
+    vertices: ASYMMETRIC_POLYGON.map((vertex) => ({ ...vertex })),
+  };
+}
+
+function snapshotFor(body: DynamicBody, header: Partial<SnapshotHeader> = {}): Snapshot {
+  return {
+    header: makeHeader({ bodyCount: 1, ...header }),
+    bodies: [body],
+  };
+}
+
+function pointInPolygon(x: number, y: number, vertices: Array<{ x: number; y: number }>): boolean {
+  let inside = false;
+  for (let i = 0, j = vertices.length - 1; i < vertices.length; j = i, i += 1) {
+    const xi = vertices[i].x;
+    const yi = vertices[i].y;
+    const xj = vertices[j].x;
+    const yj = vertices[j].y;
+    const intersects = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi + 0) + xi;
+    if (intersects) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lengthSq = dx * dx + dy * dy;
+  const t = lengthSq > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSq)) : 0;
+  return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
+}
+
+function distanceToPolygon(x: number, y: number, vertices: Array<{ x: number; y: number }>): number {
+  let min = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < vertices.length; i += 1) {
+    const a = vertices[i];
+    const b = vertices[(i + 1) % vertices.length];
+    min = Math.min(min, distanceToSegment(x, y, a.x, a.y, b.x, b.y));
+  }
+  return min;
+}
+
+function isBodyPixel(r: number, g: number, b: number): boolean {
+  return g > 120 && g > r + 40 && g > b + 20;
+}
+
+function isGrabPixel(r: number, g: number, b: number): boolean {
+  return r > 200 && g > 170 && b < 180;
+}
+
+function checkMathTransforms(camera: Camera, width: number, height: number): void {
+  const samples = [
+    { x: 0, y: 0 },
+    { x: 1.4, y: 2.2 },
+    { x: -2.1, y: 0.7 },
+  ];
+  for (const point of samples) {
+    const cameraScreen = worldToScreen(point.x, point.y, camera, width, height);
+    const containerScreen = worldPointToScreenViaContainer(point.x, point.y, camera, width, height);
+    if (!almostEqual(cameraScreen.x, containerScreen.x) || !almostEqual(cameraScreen.y, containerScreen.y)) {
+      fail(`camera/container mismatch at (${point.x}, ${point.y})`);
+    }
+    const back = screenToWorld(cameraScreen.x, cameraScreen.y, camera, width, height);
+    if (!almostEqual(back.x, point.x) || !almostEqual(back.y, point.y)) {
+      fail(`screen inverse mismatch at (${point.x}, ${point.y})`);
+    }
+  }
+
+  for (const angle of RECT_ANGLES) {
+    const local = { x: 1.1, y: 0.25 };
+    const physics = physicsLocalToWorld(0.4, 1.3, angle, local.x, local.y);
+    const visual = visualLocalToWorld(0.4, 1.3, angle, local.x, local.y);
+    if (!almostEqual(physics.x, visual.x) || !almostEqual(physics.y, visual.y)) {
+      fail(`visual transform diverged from physics at angle ${angle}`);
+    }
+  }
+}
+
+function compareRenderedShape(
+  renderer: PixiWebglRenderer,
+  camera: Camera,
+  body: StaticBody,
+  pose: DynamicBody,
+  label: string,
+  overlay?: { grabX: number; grabY: number; cursorX: number; cursorY: number },
+): void {
+  const extracted = renderer.extractPixels();
+  const width = renderer.size.width;
+  const height = renderer.size.height;
+  if (extracted.width < 1 || extracted.height < 1) {
+    fail(`${label}: extracted frame is empty`);
+  }
+  const scaleX = extracted.width / width;
+  const scaleY = extracted.height / height;
+
+  const margin = 6 / camera.pixelsPerMeter;
+  let checkedInside = 0;
+  let mismatches = 0;
+  const step = 2;
+
+  for (let sy = 0; sy < height; sy += step) {
+    for (let sx = 0; sx < width; sx += step) {
+      const world = camera.screenToWorld(sx + 0.5, sy + 0.5, width, height);
+      const local = worldToBodyLocal(pose.x, pose.y, pose.angle, world.x, world.y);
+      const distance = distanceToPolygon(local.x, local.y, body.vertices);
+      if (distance < margin) {
+        continue;
+      }
+      if (overlay) {
+        const overlayDistance = distanceToSegment(
+          world.x,
+          world.y,
+          overlay.grabX,
+          overlay.grabY,
+          overlay.cursorX,
+          overlay.cursorY,
+        );
+        const grabDistance = Math.hypot(world.x - overlay.grabX, world.y - overlay.grabY);
+        if (overlayDistance < margin || grabDistance < margin) {
+          continue;
+        }
+      }
+      const inside = pointInPolygon(local.x, local.y, body.vertices);
+      const px = Math.min(extracted.width - 1, Math.round(sx * scaleX));
+      const py = Math.min(extracted.height - 1, Math.round(sy * scaleY));
+      const index = (py * extracted.width + px) * 4;
+      const r = extracted.pixels[index];
+      const g = extracted.pixels[index + 1];
+      const b = extracted.pixels[index + 2];
+      if (inside) {
+        checkedInside += 1;
+        if (!isBodyPixel(r, g, b)) {
+          mismatches += 1;
+        }
+      } else if (isBodyPixel(r, g, b)) {
+        mismatches += 1;
+      }
+    }
+  }
+
+  if (checkedInside < 40) {
+    fail(`${label}: too few interior samples (${checkedInside})`);
+  }
+  if (mismatches > 0) {
+    fail(`${label}: ${mismatches} pixels disagree with physics geometry`);
+  }
+
+  for (const vertex of body.vertices) {
+    const world = physicsLocalToWorld(pose.x, pose.y, pose.angle, vertex.x, vertex.y);
+    const visual = visualLocalToWorld(pose.x, pose.y, pose.angle, vertex.x, vertex.y);
+    if (!almostEqual(world.x, visual.x) || !almostEqual(world.y, visual.y)) {
+      fail(`${label}: vertex visual/physics mismatch`);
+    }
+    const screen = camera.worldToScreen(world.x, world.y, width, height);
+    const container = worldPointToScreenViaContainer(world.x, world.y, camera, width, height);
+    if (!almostEqual(screen.x, container.x, 1e-4) || !almostEqual(screen.y, container.y, 1e-4)) {
+      fail(`${label}: vertex screen mapping mismatch`);
+    }
+  }
+
+  const mirrored = { ...pose, angle: -pose.angle };
+  if (Math.abs(pose.angle) > 1e-6) {
+    const probeLocal = body.vertices[1];
+    const correct = physicsLocalToWorld(pose.x, pose.y, pose.angle, probeLocal.x * 0.72, probeLocal.y * 0.72);
+    const wrong = physicsLocalToWorld(mirrored.x, mirrored.y, mirrored.angle, probeLocal.x * 0.72, probeLocal.y * 0.72);
+    if (Math.hypot(correct.x - wrong.x, correct.y - wrong.y) > 0.15) {
+      const screen = camera.worldToScreen(correct.x, correct.y, width, height);
+      const sx = Math.round(screen.x * scaleX);
+      const sy = Math.round(screen.y * scaleY);
+      if (sx >= 0 && sy >= 0 && sx < extracted.width && sy < extracted.height) {
+        const index = (sy * extracted.width + sx) * 4;
+        if (!isBodyPixel(extracted.pixels[index], extracted.pixels[index + 1], extracted.pixels[index + 2])) {
+          fail(`${label}: physics interior point is empty, visual angle is likely mirrored`);
+        }
+      }
+    }
+  }
+}
+
+async function renderCase(
+  renderer: PixiWebglRenderer,
+  camera: Camera,
+  body: StaticBody,
+  pose: DynamicBody,
+  generation: number,
+  header: Partial<SnapshotHeader> = {},
+): Promise<void> {
+  camera.x = pose.x;
+  camera.y = pose.y;
+  camera.pixelsPerMeter = 72;
+  renderer.draw(camera, [body], snapshotFor(pose, { staticGeneration: generation, ...header }));
+}
+
+async function main(): Promise<void> {
+  window.__PHYSIM_RENDER_COORDS_TEST__ = { done: false };
+  const host = document.getElementById('host');
+  if (!host) {
+    fail('host is missing');
+  }
+  const renderer = new PixiWebglRenderer();
+  await renderer.mount(host);
+  renderer.resize();
+  const camera = new Camera();
+  camera.pixelsPerMeter = 72;
+  checkMathTransforms(camera, renderer.size.width, renderer.size.height);
+
+  let generation = 1;
+  const cases: Array<{ label: string; body: StaticBody; pose: DynamicBody }> = [];
+
+  for (const kind of [0, 1]) {
+    const kindName = kind === 1 ? 'static' : 'dynamic';
+    for (const angle of RECT_ANGLES) {
+      const id = 10 + cases.length;
+      cases.push({
+        label: `${kindName} rectangle ${Math.round(angle / DEG)}deg`,
+        body: rectBody(id, kind, 1.35, 0.32),
+        pose: { id, x: 0.4, y: 1.1, angle, flags: kind === 1 ? 4 : 0 },
+      });
+    }
+    const polygonId = 40 + kind;
+    cases.push({
+      label: `${kindName} asymmetric polygon`,
+      body: polygonBody(polygonId, kind),
+      pose: { id: polygonId, x: -0.2, y: 0.8, angle: 18 * DEG, flags: kind === 1 ? 4 : 0 },
+    });
+  }
+
+  for (const testCase of cases) {
+    generation += 1;
+    await renderCase(renderer, camera, testCase.body, testCase.pose, generation);
+    compareRenderedShape(renderer, camera, testCase.body, testCase.pose, testCase.label);
+  }
+
+  const dragBody = rectBody(90, 0, 1.2, 0.35);
+  const dragPose: DynamicBody = { id: 90, x: 0.15, y: 1.05, angle: 30 * DEG, flags: 8 };
+  const grabLocal = { x: 0.7, y: 0.18 };
+  const grabWorld = physicsLocalToWorld(dragPose.x, dragPose.y, dragPose.angle, grabLocal.x, grabLocal.y);
+  const cursorWorld = { x: grabWorld.x + 0.55, y: grabWorld.y + 0.4 };
+  generation += 1;
+  await renderCase(renderer, camera, dragBody, dragPose, generation, {
+    dragActive: true,
+    dragBodyId: dragBody.id,
+    grabX: grabWorld.x,
+    grabY: grabWorld.y,
+    cursorX: cursorWorld.x,
+    cursorY: cursorWorld.y,
+  });
+  compareRenderedShape(renderer, camera, dragBody, dragPose, 'dragged dynamic rectangle 30deg', {
+    grabX: grabWorld.x,
+    grabY: grabWorld.y,
+    cursorX: cursorWorld.x,
+    cursorY: cursorWorld.y,
+  });
+
+  const extracted = renderer.extractPixels();
+  const grabScaleX = extracted.width / renderer.size.width;
+  const grabScaleY = extracted.height / renderer.size.height;
+  const grabScreen = camera.worldToScreen(grabWorld.x, grabWorld.y, renderer.size.width, renderer.size.height);
+  const containerGrab = worldPointToScreenViaContainer(
+    grabWorld.x,
+    grabWorld.y,
+    camera,
+    renderer.size.width,
+    renderer.size.height,
+  );
+  if (!almostEqual(grabScreen.x, containerGrab.x, 1e-4) || !almostEqual(grabScreen.y, containerGrab.y, 1e-4)) {
+    fail('drag grab screen mapping mismatch');
+  }
+  const grabLocalCheck = worldToBodyLocal(dragPose.x, dragPose.y, dragPose.angle, grabWorld.x, grabWorld.y);
+  if (!almostEqual(grabLocalCheck.x, grabLocal.x) || !almostEqual(grabLocalCheck.y, grabLocal.y)) {
+    fail('drag grab local reconstruction mismatch');
+  }
+  if (!pointInPolygon(grabLocalCheck.x, grabLocalCheck.y, dragBody.vertices)) {
+    fail('drag grab point left the physics body');
+  }
+
+  let grabHits = 0;
+  const gx = Math.round(grabScreen.x * grabScaleX);
+  const gy = Math.round(grabScreen.y * grabScaleY);
+  for (let oy = -3; oy <= 3; oy += 1) {
+    for (let ox = -3; ox <= 3; ox += 1) {
+      const sx = gx + ox;
+      const sy = gy + oy;
+      if (sx < 0 || sy < 0 || sx >= extracted.width || sy >= extracted.height) {
+        continue;
+      }
+      const index = (sy * extracted.width + sx) * 4;
+      if (isGrabPixel(extracted.pixels[index], extracted.pixels[index + 1], extracted.pixels[index + 2])) {
+        grabHits += 1;
+      }
+    }
+  }
+  if (grabHits < 3) {
+    fail('drag grab overlay is not at the physics grab point');
+  }
+
+  renderer.destroy();
+  window.__PHYSIM_RENDER_COORDS_TEST__ = {
+    done: true,
+    ok: true,
+    details: { cases: cases.length + 1, grabHits },
+  };
+}
+
+void main().catch((error: unknown) => {
+  window.__PHYSIM_RENDER_COORDS_TEST__ = {
+    done: true,
+    ok: false,
+    error: error instanceof Error ? error.message : String(error),
+  };
+});

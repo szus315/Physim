@@ -28,6 +28,7 @@ npm run sandbox
 ```powershell
 npm run test:core
 npm run test:scene
+npm run test:render
 ```
 
 Автоматические тесты физического ядра:

@@ -1,20 +1,16 @@
-export class Camera {
+import { screenToWorld, worldToScreen, type CameraPose } from './coords';
+
+export class Camera implements CameraPose {
   x = 0;
   y = 6.4;
   pixelsPerMeter = 42;
 
   worldToScreen(wx: number, wy: number, width: number, height: number): { x: number; y: number } {
-    return {
-      x: (wx - this.x) * this.pixelsPerMeter + width * 0.5,
-      y: height * 0.5 - (wy - this.y) * this.pixelsPerMeter,
-    };
+    return worldToScreen(wx, wy, this, width, height);
   }
 
   screenToWorld(sx: number, sy: number, width: number, height: number): { x: number; y: number } {
-    return {
-      x: (sx - width * 0.5) / this.pixelsPerMeter + this.x,
-      y: (height * 0.5 - sy) / this.pixelsPerMeter + this.y,
-    };
+    return screenToWorld(sx, sy, this, width, height);
   }
 
   panPixels(dx: number, dy: number): void {
