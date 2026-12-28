@@ -60,6 +60,7 @@ export interface NativeSceneApi {
   newEmptyScene: () => void;
   loadDemoScene: () => void;
   setPaused: (paused: boolean) => void;
+  isPaused: () => boolean;
 }
 
 const MAX_RECENT = 8;
@@ -103,7 +104,6 @@ function defaultSimulation(): SceneSimulation {
 export class SceneSession {
   private writeChain: Promise<void> = Promise.resolve();
   private lastAutosaveKey = '';
-  private sessionPaused = false;
   private state: SessionState;
 
   constructor(
@@ -146,9 +146,8 @@ export class SceneSession {
       this.state.origin = 'demo';
       this.state.sceneName = 'Демонстрационная сцена';
       this.state.lastOpenedPath = null;
-      this.sessionPaused = false;
       await this.persistState();
-      return this.snapshotBootstrap(true, false, false, '');
+      return this.snapshotBootstrap(true, false, '');
     }
 
     const restored = (await this.tryRestoreAutosave(this.autosavePath())) || (await this.tryRestoreAutosave(this.autosavePrevPath()));
@@ -158,14 +157,12 @@ export class SceneSession {
       this.state.origin = 'empty';
       this.state.sceneName = 'Пустая сцена';
       this.state.lastOpenedPath = null;
-      this.sessionPaused = true;
       await this.persistState();
-      return this.snapshotBootstrap(false, false, true, 'Не удалось восстановить рабочий сеанс. Создана пустая сцена.');
+      return this.snapshotBootstrap(false, false, 'Не удалось восстановить рабочий сеанс. Создана пустая сцена.');
     }
 
     this.native.setPaused(true);
-    this.sessionPaused = true;
-    return this.snapshotBootstrap(false, true, true, restored === 'prev' ? 'Восстановлена предыдущая корректная копия автосохранения.' : '');
+    return this.snapshotBootstrap(false, true, restored === 'prev' ? 'Восстановлена предыдущая корректная копия автосохранения.' : '');
   }
 
   captureDocument(camera: SceneCamera): SceneDocument {
@@ -223,7 +220,6 @@ export class SceneSession {
       return { ok: false, error: 'Не удалось загрузить сцену в физический мир.' };
     }
     this.native.setPaused(true);
-    this.sessionPaused = true;
     this.state.sceneId = parsed.document.id;
     this.state.sceneName = parsed.document.name;
     this.state.origin = 'file';
@@ -238,7 +234,6 @@ export class SceneSession {
   async newScene(): Promise<SessionBootstrap> {
     this.native.newEmptyScene();
     this.native.setPaused(true);
-    this.sessionPaused = true;
     this.state.sceneId = randomUUID();
     this.state.sceneName = 'Новая сцена';
     this.state.origin = 'untitled';
@@ -246,12 +241,11 @@ export class SceneSession {
     this.state.camera = { ...DEFAULT_CAMERA };
     await this.persistState();
     this.lastAutosaveKey = '';
-    return this.snapshotBootstrap(false, false, true, '');
+    return this.snapshotBootstrap(false, false, '');
   }
 
   async openDemo(): Promise<SessionBootstrap> {
     this.native.loadDemoScene();
-    this.sessionPaused = false;
     this.state.sceneId = randomUUID();
     this.state.sceneName = 'Демонстрационная сцена';
     this.state.origin = 'demo';
@@ -259,7 +253,7 @@ export class SceneSession {
     this.state.camera = { ...DEFAULT_CAMERA };
     await this.persistState();
     this.lastAutosaveKey = '';
-    return this.snapshotBootstrap(false, false, false, '');
+    return this.snapshotBootstrap(false, false, '');
   }
 
   async setAutosaveInterval(seconds: number): Promise<number> {
@@ -270,7 +264,7 @@ export class SceneSession {
   }
 
   currentState(): SessionBootstrap {
-    return this.snapshotBootstrap(false, false, this.sessionPaused, '');
+    return this.snapshotBootstrap(false, false, '');
   }
 
   private async tryRestoreAutosave(filePath: string): Promise<false | 'current' | 'prev'> {
@@ -353,7 +347,7 @@ export class SceneSession {
     }
   }
 
-  private snapshotBootstrap(firstLaunch: boolean, restored: boolean, paused: boolean, error: string): SessionBootstrap {
+  private snapshotBootstrap(firstLaunch: boolean, restored: boolean, error: string): SessionBootstrap {
     let simulation: SceneSimulation | null = defaultSimulation();
     try {
       simulation = this.native.captureScene().simulation;
@@ -363,7 +357,7 @@ export class SceneSession {
     return {
       firstLaunch,
       restored,
-      paused,
+      paused: this.native.isPaused(),
       error,
       origin: this.state.origin,
       sceneId: this.state.sceneId,

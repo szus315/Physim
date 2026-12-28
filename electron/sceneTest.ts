@@ -22,9 +22,24 @@ interface NativeLike {
     simulation: { gravity: number; physicsHz: number };
   };
   loadScene: (capture: NativeSceneCapture) => boolean;
+  newEmptyScene: () => void;
   setPaused: (paused: boolean) => void;
-  setBodyMaterial: (id: number, density: number, friction: number, restitution: number) => boolean;
-  setBodyAppearance: (id: number, color: { r: number; g: number; b: number }, showBorder: boolean, text: string) => boolean;
+  setBodyMaterial: (
+    id: number,
+    patch: { density?: number; friction?: number; restitution?: number },
+    sceneEpoch?: number,
+  ) => boolean;
+  setBodyAppearance: (
+    id: number,
+    patch: { color?: { r: number; g: number; b: number }; showBorder?: boolean; text?: string },
+    sceneEpoch?: number,
+  ) => boolean;
+  getFrame: (knownGeneration: number) => { snapshot: Buffer; staticScene: Buffer | null; sceneEpoch: number };
+  getSceneEpoch: () => number;
+  getStaticGeneration: () => number;
+  isPaused: () => boolean;
+  spawnBody: (desc: Record<string, unknown>) => number;
+  destroyBody: (id: number) => boolean;
   setBodyKind: (id: number, kind: number) => boolean;
   getSnapshot: () => Buffer;
 }
@@ -103,7 +118,7 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
       throw new Error('paused body missing');
     }
     await session.autosave({ x: 1.25, y: 2.5, pixelsPerMeter: 36 }, true);
-    if (!native.setBodyMaterial(target.id, 3.1, 0.77, 0.22)) {
+    if (!native.setBodyMaterial(target.id, { density: 3.1, friction: 0.77, restitution: 0.22 })) {
       throw new Error('paused material edit failed');
     }
     const densitySave = await session.autosave({ x: 1.25, y: 2.5, pixelsPerMeter: 36 });
@@ -116,10 +131,10 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
       throw new Error('autosave missing paused density');
     }
 
-    if (!native.setBodyMaterial(target.id, 3.1, 0.18, 0.41)) {
+    if (!native.setBodyMaterial(target.id, { density: 3.1, friction: 0.18, restitution: 0.41 })) {
       throw new Error('friction/restitution edit failed');
     }
-    if (!native.setBodyAppearance(target.id, { r: 9, g: 8, b: 7 }, false, 'mark')) {
+    if (!native.setBodyAppearance(target.id, { color: { r: 9, g: 8, b: 7 }, showBorder: false, text: 'mark' })) {
       throw new Error('appearance edit failed');
     }
     if (!native.setBodyKind(target.id, 1)) {
@@ -149,7 +164,7 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
 
     const beforeManual = fs.readFileSync(session.autosavePath(), 'utf8');
     await session.saveManual(path.join(userData, 'manual-after-auto.physcene'), { x: 1.25, y: 2.5, pixelsPerMeter: 36 });
-    if (!native.setBodyMaterial(target.id, 1.7, 0.18, 0.41)) {
+    if (!native.setBodyMaterial(target.id, { density: 1.7 })) {
       throw new Error('post-manual density edit failed');
     }
     const afterManual = await session.autosave({ x: 1.25, y: 2.5, pixelsPerMeter: 36 });
@@ -231,6 +246,121 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     }
     if (native.captureScene().bodies.length !== liveBeforeInvalid.bodies.length) {
       throw new Error('native invalid load changed body count');
+    }
+
+    const frame = native.getFrame(0);
+    if (!frame.staticScene) {
+      throw new Error('frame missing static scene');
+    }
+    if (frame.snapshot.readUInt32LE(20) !== frame.staticScene.readUInt32LE(8)) {
+      throw new Error('frame static/snapshot generation mismatch');
+    }
+    const known = native.getStaticGeneration();
+    const sameFrame = native.getFrame(known);
+    if (sameFrame.staticScene) {
+      throw new Error('unchanged generation resent static scene');
+    }
+
+    native.newEmptyScene();
+    native.setPaused(true);
+    await sleep(40);
+    const firstId = native.spawnBody({ shape: 0, kind: 0, x: 0, y: 2, radius: 0.3 });
+    if (firstId <= 0 || !native.destroyBody(firstId)) {
+      throw new Error('id reuse setup failed');
+    }
+    const secondId = native.spawnBody({ shape: 0, kind: 0, x: 0.4, y: 2, radius: 0.3 });
+    if (secondId <= firstId) {
+      throw new Error('destroyed body id was reused');
+    }
+    const afterSpawn = native.getFrame(known);
+    if (!afterSpawn.staticScene || afterSpawn.snapshot.readUInt32LE(20) !== afterSpawn.staticScene.readUInt32LE(8)) {
+      throw new Error('spawn frame generation mismatch');
+    }
+    for (let i = 0; i < 12; i += 1) {
+      const rapidId = native.spawnBody({ shape: 0, kind: 0, x: 0.2 * i, y: 3, radius: 0.2 });
+      const rapidFrame = native.getFrame(0);
+      if (
+        rapidId <= 0 ||
+        !rapidFrame.staticScene ||
+        rapidFrame.snapshot.readUInt32LE(20) !== rapidFrame.staticScene.readUInt32LE(8)
+      ) {
+        throw new Error('rapid generation frame mismatch');
+      }
+      if (!native.destroyBody(rapidId)) {
+        throw new Error('rapid generation destroy failed');
+      }
+    }
+
+    const loaded = native.captureScene() as unknown as NativeSceneCapture;
+    const maxId = Math.max(...loaded.bodies.map((body) => body.id));
+    if (!native.loadScene(loaded)) {
+      throw new Error('reload for next id failed');
+    }
+    const afterLoadId = native.spawnBody({ shape: 0, kind: 0, x: 1, y: 2, radius: 0.25 });
+    if (afterLoadId !== maxId + 1) {
+      throw new Error('next id after load is wrong');
+    }
+
+    const staleEpoch = native.getSceneEpoch();
+    const replacement = native.captureScene() as unknown as NativeSceneCapture;
+    if (!native.loadScene(replacement)) {
+      throw new Error('replacement load failed');
+    }
+    const targetId = replacement.bodies[0]?.id;
+    if (!targetId) {
+      throw new Error('replacement body missing');
+    }
+    if (native.setBodyMaterial(targetId, { density: 8.5 }, staleEpoch)) {
+      throw new Error('stale epoch command applied');
+    }
+    const afterStale = native.captureScene().bodies.find((body) => body.id === targetId);
+    if (!afterStale || Math.abs(afterStale.density - 8.5) < 1e-4) {
+      throw new Error('stale epoch mutated new scene');
+    }
+
+    if (
+      !native.setBodyMaterial(targetId, { density: 2.2 }) ||
+      !native.setBodyMaterial(targetId, { friction: 0.55 }) ||
+      !native.setBodyMaterial(targetId, { restitution: 0.33 })
+    ) {
+      throw new Error('partial material patch failed');
+    }
+    const patched = native.captureScene().bodies.find((body) => body.id === targetId);
+    if (
+      !patched ||
+      Math.abs(patched.density - 2.2) > 1e-4 ||
+      Math.abs(patched.friction - 0.55) > 1e-4 ||
+      Math.abs(patched.restitution - 0.33) > 1e-4
+    ) {
+      throw new Error('partial material lost neighboring fields');
+    }
+    if (
+      !native.setBodyAppearance(targetId, { color: { r: 1, g: 2, b: 3 } }) ||
+      !native.setBodyAppearance(targetId, { showBorder: false }) ||
+      !native.setBodyAppearance(targetId, { text: 'patch' })
+    ) {
+      throw new Error('partial appearance patch failed');
+    }
+    const appeared = native.captureScene().bodies.find((body) => body.id === targetId);
+    if (!appeared || appeared.color.r !== 1 || appeared.showBorder !== false || appeared.text !== 'patch') {
+      throw new Error('partial appearance lost neighboring fields');
+    }
+    const generationBeforeNoop = native.getStaticGeneration();
+    if (!native.setBodyMaterial(targetId, { density: 2.2 }) || native.getStaticGeneration() !== generationBeforeNoop) {
+      throw new Error('noop material published static scene');
+    }
+
+    native.setPaused(false);
+    await sleep(40);
+    await session.saveManual(path.join(userData, 'running-save.physcene'), { x: 1.5, y: 2.5, pixelsPerMeter: 40 });
+    if (native.isPaused()) {
+      throw new Error('save paused a running simulation');
+    }
+    native.setPaused(true);
+    await sleep(40);
+    await session.saveManual(path.join(userData, 'paused-save.physcene'), { x: 1.5, y: 2.5, pixelsPerMeter: 40 });
+    if (!native.isPaused()) {
+      throw new Error('save resumed a paused simulation');
     }
 
     result.ok = true;

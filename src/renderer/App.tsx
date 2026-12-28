@@ -3,6 +3,7 @@ import { type SimulationUiParams } from './commands/SimulationCommands';
 import { pickBody } from './editor/hitTest';
 import { TOOL_HINTS, type BodyKindUi, type EditorTool } from './editor/types';
 import type { SnapshotHeader, StaticBody } from './protocol';
+
 import { SandboxRuntime, type SandboxHudState } from './runtime/SandboxRuntime';
 import { SessionController, type SessionView } from './session/SessionController';
 import { Checkbox } from './ui/Checkbox';
@@ -85,7 +86,6 @@ export function App() {
   const persistTimer = useRef<number | null>(null);
   const windowSerial = useRef(0);
   const [params, setParams] = useState<SimulationUiParams>(defaultParams);
-  const [paused, setPaused] = useState(false);
   const [session, setSession] = useState<SessionView | null>(null);
   const [tool, setTool] = useState<EditorTool>('select');
   const [createKind, setCreateKind] = useState<BodyKindUi>(0);
@@ -102,6 +102,7 @@ export function App() {
     selected: null,
     pixelsPerMeter: 42,
   });
+  const paused = hud.paused;
 
   const persistDialogs = (next: Record<'settings' | 'profiler', SystemDialogState>): void => {
     if (persistTimer.current !== null) {
@@ -137,10 +138,13 @@ export function App() {
 
   const applySession = (view: SessionView): void => {
     setSession(view);
-    setPaused(view.paused);
     setParams(paramsFromSession(view));
     runtimeRef.current?.applyCamera(view.camera);
     runtimeRef.current?.setPaused(view.paused);
+  };
+
+  const applySaveSession = (view: SessionView): void => {
+    setSession(view);
   };
 
   useEffect(() => {
@@ -164,10 +168,15 @@ export function App() {
           void sessionController.openScene(applySession);
         },
         onSaveScene: () => {
-          void sessionController.save(applySession, false);
+          void sessionController.save(applySaveSession, false);
         },
         onSaveSceneAs: () => {
-          void sessionController.save(applySession, true);
+          void sessionController.save(applySaveSession, true);
+        },
+        onSceneReplace: () => {
+          setMenu(null);
+          setContextId(null);
+          setWindows([]);
         },
         onContextMenu: (clientX, clientY, worldX, worldY) => {
           if (clientX < 0) {
@@ -314,16 +323,7 @@ export function App() {
     bodyId: number,
     patch: { color?: { r: number; g: number; b: number }; showBorder?: boolean; text?: string },
   ): void => {
-    const latest = bodyOf(bodyId);
-    if (!latest) {
-      return;
-    }
-    void runtimeRef.current?.commands.setBodyAppearance(
-      bodyId,
-      patch.color ?? hexColor(latest),
-      patch.showBorder ?? latest.showBorder,
-      patch.text ?? latest.text,
-    );
+    void runtimeRef.current?.commands.setBodyAppearance(bodyId, patch);
   };
 
   return (
@@ -376,7 +376,7 @@ export function App() {
         <IconButton title="Открыть · Ctrl+O" onClick={() => sessionRef.current && void sessionRef.current.openScene(applySession)}>
           {Icons.folder}
         </IconButton>
-        <IconButton title="Сохранить · Ctrl+S" onClick={() => sessionRef.current && void sessionRef.current.save(applySession, false)}>
+        <IconButton title="Сохранить · Ctrl+S" onClick={() => sessionRef.current && void sessionRef.current.save(applySaveSession, false)}>
           {Icons.save}
         </IconButton>
       </div>
@@ -438,9 +438,7 @@ export function App() {
           className="play"
           title="Пуск / пауза · Space"
           onClick={() => {
-            const next = !paused;
-            setPaused(next);
-            runtimeRef.current?.setPaused(next);
+            runtimeRef.current?.setPaused(!paused);
           }}
         >
           {paused ? Icons.play : Icons.pause}
@@ -464,10 +462,10 @@ export function App() {
           <MenuItem onSelect={() => void sessionRef.current?.openScene(applySession)} shortcut="Ctrl+O">
             Открыть
           </MenuItem>
-          <MenuItem onSelect={() => void sessionRef.current?.save(applySession, false)} shortcut="Ctrl+S">
+          <MenuItem onSelect={() => void sessionRef.current?.save(applySaveSession, false)} shortcut="Ctrl+S">
             Сохранить
           </MenuItem>
-          <MenuItem onSelect={() => void sessionRef.current?.save(applySession, true)}>Сохранить как…</MenuItem>
+          <MenuItem onSelect={() => void sessionRef.current?.save(applySaveSession, true)}>Сохранить как…</MenuItem>
           <MenuSeparator />
           <MenuItem
             onSelect={() =>
@@ -779,8 +777,8 @@ export function App() {
             {item.kind === 'material' ? (
               <MaterialDialogBody
                 body={body}
-                onMaterial={(density, friction, restitution) => {
-                  void runtimeRef.current?.commands.setBodyMaterial(body.id, density, friction, restitution);
+                onMaterial={(patch) => {
+                  void runtimeRef.current?.commands.setBodyMaterial(body.id, patch);
                 }}
                 onAppearance={(color) => applyAppearance(body.id, { color })}
               />
@@ -790,13 +788,4 @@ export function App() {
       })}
     </div>
   );
-}
-
-function hexColor(body: StaticBody): { r: number; g: number; b: number } {
-  const match = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(body.color);
-  return {
-    r: Number(match?.[1] ?? 121),
-    g: Number(match?.[2] ?? 169),
-    b: Number(match?.[3] ?? 189),
-  };
 }

@@ -7,8 +7,11 @@ interface NativeLike {
   newEmptyScene: () => void;
   setPaused: (paused: boolean) => void;
   spawnBody: (desc: Record<string, unknown>) => number;
-  setBodyMaterial: (id: number, density: number, friction: number, restitution: number) => boolean;
-  setBodyAppearance: (id: number, color: { r: number; g: number; b: number }, showBorder: boolean, text: string) => boolean;
+  setBodyMaterial: (id: number, patch: { density?: number; friction?: number; restitution?: number }) => boolean;
+  setBodyAppearance: (
+    id: number,
+    patch: { color?: { r: number; g: number; b: number }; showBorder?: boolean; text?: string },
+  ) => boolean;
   setBodyKind: (id: number, kind: number) => boolean;
   captureScene: () => {
     bodies: Array<{
@@ -77,10 +80,10 @@ export async function runSessionIntegrityTest(
   if (circleId <= 0 || boxId <= 0) {
     throw new Error('session integrity spawn failed');
   }
-  if (!native.setBodyMaterial(circleId, 2.4, 0.33, 0.12)) {
+  if (!native.setBodyMaterial(circleId, { density: 2.4, friction: 0.33, restitution: 0.12 })) {
     throw new Error('session integrity material failed');
   }
-  if (!native.setBodyAppearance(boxId, { r: 12, g: 34, b: 56 }, false, 'bin')) {
+  if (!native.setBodyAppearance(boxId, { color: { r: 12, g: 34, b: 56 }, showBorder: false, text: 'bin' })) {
     throw new Error('session integrity appearance failed');
   }
   if (!native.setBodyKind(boxId, 1)) {

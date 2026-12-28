@@ -28,6 +28,28 @@ function fail(message) {
 run(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['tsc', '-p', 'tsconfig.electron.json']);
 run(process.execPath, [path.join(root, 'scripts', 'build-native.mjs')]);
 run(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['vite', 'build']);
+run(process.execPath, [
+  '--experimental-strip-types',
+  '--no-warnings',
+  '--input-type=module',
+  '-e',
+  `import { SceneModel } from './src/renderer/scene/SceneModel.ts';
+const model = new SceneModel();
+const body = { id: 1 };
+const snap = (generation) => ({ header: { staticGeneration: generation }, bodies: [] });
+if (model.applyFrame(snap(1), null, 1)) throw new Error('empty model accepted snapshot without static scene');
+if (!model.applyFrame(snap(1), { generation: 1, bodies: [body] }, 4)) throw new Error('matching frame rejected');
+if (model.applyFrame(snap(2), null, 4) || model.staticGeneration !== 1 || model.snapshot.header.staticGeneration !== 1 || model.sceneEpoch !== 4) {
+  throw new Error('mismatched snapshot replaced consistent scene');
+}
+if (model.applyFrame(snap(2), { generation: 3, bodies: [body] }, 5) || model.staticGeneration !== 1 || model.sceneEpoch !== 4) {
+  throw new Error('mismatched static scene replaced consistent scene');
+}
+if (!model.applyFrame(snap(2), { generation: 2, bodies: [body] }, 5) || model.staticGeneration !== 2 || model.sceneEpoch !== 5) {
+  throw new Error('consistent replacement rejected');
+}
+`,
+]);
 
 const liveData = mkdtempSync(path.join(os.tmpdir(), 'physim-editor-live-'));
 const electronBin =

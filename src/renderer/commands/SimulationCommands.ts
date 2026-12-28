@@ -8,13 +8,24 @@ export interface SimulationUiParams {
   workerCount: number;
 }
 
+export interface MaterialPatch {
+  density?: number;
+  friction?: number;
+  restitution?: number;
+}
+
+export interface AppearancePatch {
+  color?: { r: number; g: number; b: number };
+  showBorder?: boolean;
+  text?: string;
+}
+
 // All physics mutations go through this command facade. The renderer, React state
 // and input handlers must not touch the native world directly.
 export class SimulationCommands {
-  paused = false;
+  sceneEpoch = 0;
 
   async setPaused(paused: boolean): Promise<void> {
-    this.paused = paused;
     await window.physim.setPaused(paused);
   }
 
@@ -31,19 +42,19 @@ export class SimulationCommands {
   }
 
   pointerDown(x: number, y: number): void {
-    void window.physim.pointerDown(x, y);
+    void window.physim.pointerDown(x, y, this.sceneEpoch);
   }
 
   pointerMove(x: number, y: number): void {
-    void window.physim.pointerMove(x, y);
+    void window.physim.pointerMove(x, y, this.sceneEpoch);
   }
 
   pointerUp(): void {
-    void window.physim.pointerUp();
+    void window.physim.pointerUp(this.sceneEpoch);
   }
 
   cancelDrag(): void {
-    void window.physim.cancelDrag();
+    void window.physim.cancelDrag(this.sceneEpoch);
   }
 
   spawnBody(desc: {
@@ -56,31 +67,26 @@ export class SimulationCommands {
     halfWidth?: number;
     halfHeight?: number;
   }): Promise<number> {
-    return window.physim.spawnBody(desc);
+    return window.physim.spawnBody(desc, this.sceneEpoch);
   }
 
   destroyBody(id: number): Promise<boolean> {
-    return window.physim.destroyBody(id);
+    return window.physim.destroyBody(id, this.sceneEpoch);
   }
 
   setBodyTransform(id: number, x: number, y: number, angle: number): Promise<boolean> {
-    return window.physim.setBodyTransform(id, x, y, angle);
+    return window.physim.setBodyTransform(id, x, y, angle, this.sceneEpoch);
   }
 
   setBodyKind(id: number, kind: number): Promise<boolean> {
-    return window.physim.setBodyKind(id, kind);
+    return window.physim.setBodyKind(id, kind, this.sceneEpoch);
   }
 
-  setBodyMaterial(id: number, density: number, friction: number, restitution: number): Promise<boolean> {
-    return window.physim.setBodyMaterial(id, density, friction, restitution);
+  setBodyMaterial(id: number, patch: MaterialPatch): Promise<boolean> {
+    return window.physim.setBodyMaterial(id, patch, this.sceneEpoch);
   }
 
-  setBodyAppearance(
-    id: number,
-    color: { r: number; g: number; b: number },
-    showBorder: boolean,
-    text: string,
-  ): Promise<boolean> {
-    return window.physim.setBodyAppearance(id, color, showBorder, text);
+  setBodyAppearance(id: number, patch: AppearancePatch): Promise<boolean> {
+    return window.physim.setBodyAppearance(id, patch, this.sceneEpoch);
   }
 }

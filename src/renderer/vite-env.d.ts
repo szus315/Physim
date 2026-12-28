@@ -4,6 +4,10 @@ interface PhysimApi {
   getSnapshot: () => Promise<ArrayBuffer | Uint8Array>;
   getStaticScene: () => Promise<ArrayBuffer | Uint8Array>;
   getStaticGeneration: () => Promise<number>;
+  getFrame: (
+    knownGeneration: number,
+  ) => Promise<{ snapshot: ArrayBuffer | Uint8Array; staticScene: ArrayBuffer | Uint8Array | null; sceneEpoch: number }>;
+  getSceneEpoch: () => Promise<number>;
   setPaused: (paused: boolean) => Promise<void>;
   stepOnce: () => Promise<void>;
   resetScene: () => Promise<void>;
@@ -16,29 +20,35 @@ interface PhysimApi {
     workerAuto: boolean;
     workerCount: number;
   }) => Promise<void>;
-  pointerDown: (x: number, y: number) => Promise<void>;
-  pointerMove: (x: number, y: number) => Promise<void>;
-  pointerUp: () => Promise<void>;
-  cancelDrag: () => Promise<void>;
-  spawnBody: (desc: {
-    shape: number;
-    kind: number;
-    x: number;
-    y: number;
-    angle?: number;
-    radius?: number;
-    halfWidth?: number;
-    halfHeight?: number;
-  }) => Promise<number>;
-  destroyBody: (id: number) => Promise<boolean>;
-  setBodyTransform: (id: number, x: number, y: number, angle: number) => Promise<boolean>;
-  setBodyKind: (id: number, kind: number) => Promise<boolean>;
-  setBodyMaterial: (id: number, density: number, friction: number, restitution: number) => Promise<boolean>;
+  pointerDown: (x: number, y: number, sceneEpoch?: number) => Promise<void>;
+  pointerMove: (x: number, y: number, sceneEpoch?: number) => Promise<void>;
+  pointerUp: (sceneEpoch?: number) => Promise<void>;
+  cancelDrag: (sceneEpoch?: number) => Promise<void>;
+  spawnBody: (
+    desc: {
+      shape: number;
+      kind: number;
+      x: number;
+      y: number;
+      angle?: number;
+      radius?: number;
+      halfWidth?: number;
+      halfHeight?: number;
+    },
+    sceneEpoch?: number,
+  ) => Promise<number>;
+  destroyBody: (id: number, sceneEpoch?: number) => Promise<boolean>;
+  setBodyTransform: (id: number, x: number, y: number, angle: number, sceneEpoch?: number) => Promise<boolean>;
+  setBodyKind: (id: number, kind: number, sceneEpoch?: number) => Promise<boolean>;
+  setBodyMaterial: (
+    id: number,
+    patch: { density?: number; friction?: number; restitution?: number },
+    sceneEpoch?: number,
+  ) => Promise<boolean>;
   setBodyAppearance: (
     id: number,
-    color: { r: number; g: number; b: number },
-    showBorder: boolean,
-    text: string,
+    patch: { color?: { r: number; g: number; b: number }; showBorder?: boolean; text?: string },
+    sceneEpoch?: number,
   ) => Promise<boolean>;
   captureScene: () => Promise<unknown>;
   startVisualSuite: (suite: string, outputRoot: string) => Promise<void>;

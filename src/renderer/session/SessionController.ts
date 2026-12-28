@@ -81,7 +81,11 @@ export class SessionController {
 
   async save(onChange: (view: SessionView) => void, saveAs: boolean): Promise<SessionView> {
     const camera = this.cameraProvider?.() ?? this.view.camera;
-    const result = await window.physim.saveScene(camera, saveAs, this.view.filePath);
+    let currentPath = this.view.filePath;
+    if (!saveAs && !currentPath) {
+      currentPath = (await window.physim.getSession()).filePath;
+    }
+    const result = await window.physim.saveScene(camera, saveAs, currentPath);
     if (result.canceled) {
       return this.view;
     }
@@ -91,9 +95,17 @@ export class SessionController {
       return this.view;
     }
     if (result.session) {
-      this.applyBootstrap(result.session);
+      this.view = {
+        ...this.view,
+        sceneName: result.session.sceneName,
+        filePath: result.filePath,
+        recentScenes: result.session.recentScenes,
+        lastManualSavePath: result.session.lastManualSavePath,
+        error: '',
+      };
+    } else {
+      this.view = { ...this.view, filePath: result.filePath, error: '' };
     }
-    this.view = { ...this.view, filePath: result.filePath, error: '' };
     onChange(this.view);
     return this.view;
   }

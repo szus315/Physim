@@ -43,6 +43,24 @@ struct ColorRgb {
   std::uint8_t b = 200;
 };
 
+struct MaterialPatch {
+  bool hasDensity = false;
+  bool hasFriction = false;
+  bool hasRestitution = false;
+  float density = 1.0f;
+  float friction = 0.4f;
+  float restitution = 0.1f;
+};
+
+struct AppearancePatch {
+  bool hasColor = false;
+  bool hasShowBorder = false;
+  bool hasText = false;
+  ColorRgb color{};
+  bool showBorder = true;
+  std::string text;
+};
+
 struct Vec2 {
   float x = 0.0f;
   float y = 0.0f;

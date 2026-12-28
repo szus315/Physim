@@ -20,6 +20,10 @@ physim::Simulation& sim() {
   return *g_sim;
 }
 
+bool readFiniteFloat(const Napi::Value& value, float& out);
+bool readInt(const Napi::Value& value, int& out);
+bool readUint32(const Napi::Value& value, std::uint32_t& out);
+
 Napi::Value Start(const Napi::CallbackInfo& info) {
   sim().start();
   return info.Env().Undefined();
@@ -35,6 +39,10 @@ Napi::Value Stop(const Napi::CallbackInfo& info) {
 Napi::Value SetPaused(const Napi::CallbackInfo& info) {
   sim().setPaused(info[0].As<Napi::Boolean>().Value());
   return info.Env().Undefined();
+}
+
+Napi::Value IsPaused(const Napi::CallbackInfo& info) {
+  return Napi::Boolean::New(info.Env(), sim().isPaused());
 }
 
 Napi::Value StepOnce(const Napi::CallbackInfo& info) {
@@ -63,23 +71,31 @@ Napi::Value SetParams(const Napi::CallbackInfo& info) {
   return info.Env().Undefined();
 }
 
+std::uint32_t epochArg(const Napi::CallbackInfo& info, std::size_t index) {
+  if (info.Length() <= index || !info[index].IsNumber()) {
+    return 0;
+  }
+  std::uint32_t epoch = 0;
+  return readUint32(info[index], epoch) ? epoch : 0;
+}
+
 Napi::Value PointerDown(const Napi::CallbackInfo& info) {
-  sim().pointerDown(info[0].As<Napi::Number>().FloatValue(), info[1].As<Napi::Number>().FloatValue());
+  sim().pointerDown(info[0].As<Napi::Number>().FloatValue(), info[1].As<Napi::Number>().FloatValue(), epochArg(info, 2));
   return info.Env().Undefined();
 }
 
 Napi::Value PointerMove(const Napi::CallbackInfo& info) {
-  sim().pointerMove(info[0].As<Napi::Number>().FloatValue(), info[1].As<Napi::Number>().FloatValue());
+  sim().pointerMove(info[0].As<Napi::Number>().FloatValue(), info[1].As<Napi::Number>().FloatValue(), epochArg(info, 2));
   return info.Env().Undefined();
 }
 
 Napi::Value PointerUp(const Napi::CallbackInfo& info) {
-  sim().pointerUp();
+  sim().pointerUp(epochArg(info, 0));
   return info.Env().Undefined();
 }
 
 Napi::Value CancelDrag(const Napi::CallbackInfo& info) {
-  sim().cancelDrag();
+  sim().cancelDrag(epochArg(info, 0));
   return info.Env().Undefined();
 }
 
@@ -113,43 +129,113 @@ physim::SceneBodyRecord spawnRecordFromJs(const Napi::Object& item) {
 
 Napi::Value SpawnBody(const Napi::CallbackInfo& info) {
   const physim::SceneBodyRecord record = spawnRecordFromJs(info[0].As<Napi::Object>());
-  return Napi::Number::New(info.Env(), sim().spawnBody(record));
+  return Napi::Number::New(info.Env(), sim().spawnBody(record, epochArg(info, 1)));
 }
 
 Napi::Value DestroyBody(const Napi::CallbackInfo& info) {
-  return Napi::Boolean::New(info.Env(), sim().destroyBody(info[0].As<Napi::Number>().Uint32Value()));
+  std::uint32_t id = 0;
+  if (!readUint32(info[0], id)) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  return Napi::Boolean::New(info.Env(), sim().destroyBody(id, epochArg(info, 1)));
 }
 
 Napi::Value SetBodyTransform(const Napi::CallbackInfo& info) {
-  return Napi::Boolean::New(
-      info.Env(),
-      sim().setBodyTransform(info[0].As<Napi::Number>().Uint32Value(), info[1].As<Napi::Number>().FloatValue(),
-                             info[2].As<Napi::Number>().FloatValue(), info[3].As<Napi::Number>().FloatValue()));
+  std::uint32_t id = 0;
+  float x = 0.0f;
+  float y = 0.0f;
+  float angle = 0.0f;
+  if (!readUint32(info[0], id) || !readFiniteFloat(info[1], x) || !readFiniteFloat(info[2], y) || !readFiniteFloat(info[3], angle)) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  return Napi::Boolean::New(info.Env(), sim().setBodyTransform(id, x, y, angle, epochArg(info, 4)));
 }
 
 Napi::Value SetBodyKind(const Napi::CallbackInfo& info) {
-  const auto kind = static_cast<physim::BodyKind>(info[1].As<Napi::Number>().Uint32Value());
-  return Napi::Boolean::New(info.Env(), sim().setBodyKind(info[0].As<Napi::Number>().Uint32Value(), kind));
+  std::uint32_t id = 0;
+  std::uint32_t kind = 0;
+  if (!readUint32(info[0], id) || !readUint32(info[1], kind) || kind > 1) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  return Napi::Boolean::New(info.Env(), sim().setBodyKind(id, static_cast<physim::BodyKind>(kind), epochArg(info, 2)));
+}
+
+bool materialPatchFromJs(const Napi::Value& value, physim::MaterialPatch& patch) {
+  if (!value.IsObject()) {
+    return false;
+  }
+  const Napi::Object obj = value.As<Napi::Object>();
+  if (obj.Has("density")) {
+    if (!readFiniteFloat(obj.Get("density"), patch.density) || !(patch.density > 0.0f)) {
+      return false;
+    }
+    patch.hasDensity = true;
+  }
+  if (obj.Has("friction")) {
+    if (!readFiniteFloat(obj.Get("friction"), patch.friction) || patch.friction < 0.0f) {
+      return false;
+    }
+    patch.hasFriction = true;
+  }
+  if (obj.Has("restitution")) {
+    if (!readFiniteFloat(obj.Get("restitution"), patch.restitution) || patch.restitution < 0.0f) {
+      return false;
+    }
+    patch.hasRestitution = true;
+  }
+  return patch.hasDensity || patch.hasFriction || patch.hasRestitution;
+}
+
+bool appearancePatchFromJs(const Napi::Value& value, physim::AppearancePatch& patch) {
+  if (!value.IsObject()) {
+    return false;
+  }
+  const Napi::Object obj = value.As<Napi::Object>();
+  if (obj.Has("color") && obj.Get("color").IsObject()) {
+    const Napi::Object color = obj.Get("color").As<Napi::Object>();
+    int r = 0;
+    int g = 0;
+    int b = 0;
+    if (!readInt(color.Get("r"), r) || !readInt(color.Get("g"), g) || !readInt(color.Get("b"), b) || r < 0 || r > 255 || g < 0 ||
+        g > 255 || b < 0 || b > 255) {
+      return false;
+    }
+    patch.hasColor = true;
+    patch.color = {static_cast<std::uint8_t>(r), static_cast<std::uint8_t>(g), static_cast<std::uint8_t>(b)};
+  }
+  if (obj.Has("showBorder")) {
+    if (!obj.Get("showBorder").IsBoolean()) {
+      return false;
+    }
+    patch.hasShowBorder = true;
+    patch.showBorder = obj.Get("showBorder").As<Napi::Boolean>().Value();
+  }
+  if (obj.Has("text")) {
+    if (!obj.Get("text").IsString()) {
+      return false;
+    }
+    patch.hasText = true;
+    patch.text = obj.Get("text").As<Napi::String>().Utf8Value();
+  }
+  return patch.hasColor || patch.hasShowBorder || patch.hasText;
 }
 
 Napi::Value SetBodyMaterial(const Napi::CallbackInfo& info) {
-  return Napi::Boolean::New(info.Env(), sim().setBodyMaterial(info[0].As<Napi::Number>().Uint32Value(),
-                                                             info[1].As<Napi::Number>().FloatValue(),
-                                                             info[2].As<Napi::Number>().FloatValue(),
-                                                             info[3].As<Napi::Number>().FloatValue()));
+  std::uint32_t id = 0;
+  physim::MaterialPatch patch;
+  if (!readUint32(info[0], id) || info.Length() < 2 || !materialPatchFromJs(info[1], patch)) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  return Napi::Boolean::New(info.Env(), sim().setBodyMaterial(id, patch, epochArg(info, 2)));
 }
 
 Napi::Value SetBodyAppearance(const Napi::CallbackInfo& info) {
-  const Napi::Object colorObj = info[1].As<Napi::Object>();
-  physim::ColorRgb color{
-      static_cast<std::uint8_t>(colorObj.Get("r").As<Napi::Number>().Uint32Value()),
-      static_cast<std::uint8_t>(colorObj.Get("g").As<Napi::Number>().Uint32Value()),
-      static_cast<std::uint8_t>(colorObj.Get("b").As<Napi::Number>().Uint32Value()),
-  };
-  const bool showBorder = info[2].As<Napi::Boolean>().Value();
-  const std::string text = info[3].As<Napi::String>().Utf8Value();
-  return Napi::Boolean::New(info.Env(),
-                            sim().setBodyAppearance(info[0].As<Napi::Number>().Uint32Value(), color, showBorder, text));
+  std::uint32_t id = 0;
+  physim::AppearancePatch patch;
+  if (!readUint32(info[0], id) || info.Length() < 2 || !appearancePatchFromJs(info[1], patch)) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  return Napi::Boolean::New(info.Env(), sim().setBodyAppearance(id, patch, epochArg(info, 2)));
 }
 
 Napi::Buffer<std::uint8_t> bytesToBuffer(Napi::Env env, const std::vector<std::uint8_t>& bytes) {
@@ -167,6 +253,27 @@ Napi::Value GetStaticScene(const Napi::CallbackInfo& info) {
 
 Napi::Value GetStaticGeneration(const Napi::CallbackInfo& info) {
   return Napi::Number::New(info.Env(), sim().staticGeneration());
+}
+
+Napi::Value GetFrame(const Napi::CallbackInfo& info) {
+  std::uint32_t known = 0;
+  if (info.Length() > 0 && info[0].IsNumber()) {
+    readUint32(info[0], known);
+  }
+  const physim::Simulation::FrameCopy frame = sim().copyFrame(known);
+  Napi::Object out = Napi::Object::New(info.Env());
+  out.Set("snapshot", bytesToBuffer(info.Env(), frame.snapshotBytes));
+  if (frame.hasStatic) {
+    out.Set("staticScene", bytesToBuffer(info.Env(), frame.staticBytes));
+  } else {
+    out.Set("staticScene", info.Env().Null());
+  }
+  out.Set("sceneEpoch", frame.sceneEpoch);
+  return out;
+}
+
+Napi::Value GetSceneEpoch(const Napi::CallbackInfo& info) {
+  return Napi::Number::New(info.Env(), sim().sceneEpoch());
 }
 
 Napi::Value StartVisualSuite(const Napi::CallbackInfo& info) {
@@ -433,6 +540,7 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("start", Napi::Function::New(env, Start));
   exports.Set("stop", Napi::Function::New(env, Stop));
   exports.Set("setPaused", Napi::Function::New(env, SetPaused));
+  exports.Set("isPaused", Napi::Function::New(env, IsPaused));
   exports.Set("stepOnce", Napi::Function::New(env, StepOnce));
   exports.Set("resetScene", Napi::Function::New(env, ResetScene));
   exports.Set("setParams", Napi::Function::New(env, SetParams));
@@ -449,6 +557,8 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("getSnapshot", Napi::Function::New(env, GetSnapshot));
   exports.Set("getStaticScene", Napi::Function::New(env, GetStaticScene));
   exports.Set("getStaticGeneration", Napi::Function::New(env, GetStaticGeneration));
+  exports.Set("getFrame", Napi::Function::New(env, GetFrame));
+  exports.Set("getSceneEpoch", Napi::Function::New(env, GetSceneEpoch));
   exports.Set("startVisualSuite", Napi::Function::New(env, StartVisualSuite));
   exports.Set("getVisualStatus", Napi::Function::New(env, GetVisualStatus));
   exports.Set("captureScene", Napi::Function::New(env, CaptureScene));

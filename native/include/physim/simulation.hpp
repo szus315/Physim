@@ -31,6 +31,7 @@ class Simulation {
   void stop();
 
   void setPaused(bool paused);
+  bool isPaused() const;
   void requestSingleStep();
   void resetScene();
   void setParams(const SimulationParams& params);
@@ -39,21 +40,29 @@ class Simulation {
   void newEmptyScene();
   void loadDemoScene();
 
-  void pointerDown(float x, float y);
-  void pointerMove(float x, float y);
-  void pointerUp();
-  void cancelDrag();
-  std::uint32_t spawnBody(const SceneBodyRecord& record);
-  bool destroyBody(std::uint32_t id);
-  bool setBodyTransform(std::uint32_t id, float x, float y, float angle);
-  bool setBodyKind(std::uint32_t id, BodyKind kind);
-  bool setBodyMaterial(std::uint32_t id, float density, float friction, float restitution);
-  bool setBodyAppearance(std::uint32_t id, ColorRgb color, bool showBorder, const std::string& text);
+  void pointerDown(float x, float y, std::uint32_t sceneEpoch = 0);
+  void pointerMove(float x, float y, std::uint32_t sceneEpoch = 0);
+  void pointerUp(std::uint32_t sceneEpoch = 0);
+  void cancelDrag(std::uint32_t sceneEpoch = 0);
+  std::uint32_t spawnBody(const SceneBodyRecord& record, std::uint32_t sceneEpoch = 0);
+  bool destroyBody(std::uint32_t id, std::uint32_t sceneEpoch = 0);
+  bool setBodyTransform(std::uint32_t id, float x, float y, float angle, std::uint32_t sceneEpoch = 0);
+  bool setBodyKind(std::uint32_t id, BodyKind kind, std::uint32_t sceneEpoch = 0);
+  bool setBodyMaterial(std::uint32_t id, const MaterialPatch& patch, std::uint32_t sceneEpoch = 0);
+  bool setBodyAppearance(std::uint32_t id, const AppearancePatch& patch, std::uint32_t sceneEpoch = 0);
 
   Snapshot copySnapshot() const;
   std::vector<std::uint8_t> copySnapshotBytes() const;
   std::vector<std::uint8_t> copyStaticBytes() const;
   std::uint32_t staticGeneration() const;
+  std::uint32_t sceneEpoch() const;
+  struct FrameCopy {
+    std::vector<std::uint8_t> snapshotBytes;
+    std::vector<std::uint8_t> staticBytes;
+    std::uint32_t sceneEpoch = 0;
+    bool hasStatic = false;
+  };
+  FrameCopy copyFrame(std::uint32_t knownGeneration) const;
 
   void startVisualSuite(const std::string& suiteName, const std::string& outputRoot);
   std::string visualStatusJson() const;
@@ -100,12 +109,9 @@ class Simulation {
     float y = 0.0f;
     float angle = 0.0f;
     BodyKind kind = BodyKind::Dynamic;
-    float density = 1.0f;
-    float friction = 0.4f;
-    float restitution = 0.1f;
-    ColorRgb color{};
-    bool showBorder = true;
-    std::string appearanceText;
+    MaterialPatch material{};
+    AppearancePatch appearance{};
+    std::uint32_t sceneEpoch = 0;
   };
 
   struct Command {
@@ -113,6 +119,7 @@ class Simulation {
     SimulationParams params{};
     float x = 0.0f;
     float y = 0.0f;
+    std::uint32_t sceneEpoch = 0;
     std::string text;
     std::string extra;
     std::shared_ptr<SceneRequest> sceneRequest;
@@ -125,6 +132,7 @@ class Simulation {
   void enqueue(Command command);
   void processCommands();
   void applyParams(const SimulationParams& params, bool rebuildWorld);
+  Snapshot buildSnapshot(float stepMs);
   void publishSnapshot(float stepMs);
   void recreateWorld(bool restoreLive);
   bool applyLoadedScene(const SceneCapture& scene, bool asOpened);
@@ -132,7 +140,8 @@ class Simulation {
   void resetProfiler();
   void finishSceneRequest(const std::shared_ptr<SceneRequest>& request, bool ok);
   void finishBodyRequest(const std::shared_ptr<BodyEditRequest>& request, bool ok, std::uint32_t bodyId = 0);
-  void publishStaticScene();
+  void publishStaticScene(bool replaceScene = false);
+  bool epochMatches(std::uint32_t sceneEpoch) const;
   void beginVisualSuite(const std::string& suiteName, const std::string& outputRoot);
   void advanceVisual(float dt);
   void finishVisualSuite();
@@ -160,6 +169,7 @@ class Simulation {
   std::vector<std::uint8_t> latestSnapshotBytes_;
   std::vector<std::uint8_t> latestStaticBytes_;
   std::uint32_t staticGeneration_ = 0;
+  std::uint32_t sceneEpoch_ = 0;
 
   std::thread thread_;
   std::atomic<bool> running_{false};

@@ -9,8 +9,14 @@ interface NativeLike {
   destroyBody: (id: number) => boolean;
   setBodyTransform: (id: number, x: number, y: number, angle: number) => boolean;
   setBodyKind: (id: number, kind: number) => boolean;
-  setBodyMaterial: (id: number, density: number, friction: number, restitution: number) => boolean;
-  setBodyAppearance: (id: number, color: { r: number; g: number; b: number }, showBorder: boolean, text: string) => boolean;
+  setBodyMaterial: (id: number, patch: { density?: number; friction?: number; restitution?: number }) => boolean;
+  setBodyAppearance: (
+    id: number,
+    patch: { color?: { r: number; g: number; b: number }; showBorder?: boolean; text?: string },
+  ) => boolean;
+  getFrame: (knownGeneration: number) => { snapshot: Buffer; staticScene: Buffer | null; sceneEpoch: number };
+  getSceneEpoch: () => number;
+  isPaused: () => boolean;
   captureScene: () => {
     bodies: Array<{
       id: number;
@@ -261,10 +267,10 @@ export async function runEditorTest(
     if (!native.setBodyKind(boxId, 0)) {
       throw new Error('kind change failed');
     }
-    if (!native.setBodyMaterial(boxId, 2.5, 0.2, 0.15)) {
+    if (!native.setBodyMaterial(boxId, { density: 2.5, friction: 0.2, restitution: 0.15 })) {
       throw new Error('material change failed');
     }
-    if (!native.setBodyAppearance(boxId, { r: 10, g: 20, b: 30 }, false, 'crate')) {
+    if (!native.setBodyAppearance(boxId, { color: { r: 10, g: 20, b: 30 }, showBorder: false, text: 'crate' })) {
       throw new Error('appearance change failed');
     }
     capture = native.captureScene();
@@ -598,6 +604,116 @@ export async function runEditorTest(
     `)) as { ok?: boolean; error?: string };
     if (dialogs.error || !dialogs.ok) {
       throw new Error(dialogs.error || 'dialog tests failed');
+    }
+
+    native.newEmptyScene();
+    native.setPaused(true);
+    await sleep(40);
+    const saveBodyId = native.spawnBody({ shape: 1, kind: 0, x: 0.1, y: 1.2, halfWidth: 0.5, halfHeight: 0.3 });
+    if (saveBodyId <= 0) {
+      throw new Error('save test spawn failed');
+    }
+    const uiSavePath = path.join(userData, 'editor-save.physcene');
+    await session.saveManual(uiSavePath, { x: 0.5, y: 3.5, pixelsPerMeter: 44 });
+    const openedForSave = await session.openFile(uiSavePath);
+    if (!openedForSave.ok) {
+      throw new Error(openedForSave.error);
+    }
+    await sleep(80);
+    if (native.captureScene().bodies.length === 0) {
+      throw new Error('opened save scene is empty');
+    }
+
+    const saveUi = (await execute(`
+      (async () => {
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const canvas = document.querySelector('canvas');
+        if (!(canvas instanceof HTMLCanvasElement)) return { error: 'canvas missing' };
+        const frameBefore = await window.physim.getFrame(0);
+        const cameraBefore = {
+          paused: new DataView(frameBefore.snapshot instanceof ArrayBuffer ? frameBefore.snapshot : frameBefore.snapshot.buffer).getUint32(24, true) !== 0,
+        };
+        const play = document.querySelector('button[title="Пуск / пауза · Space"]');
+        if (!(play instanceof HTMLElement)) return { error: 'play button missing' };
+        if (cameraBefore.paused) {
+          play.click();
+          await sleep(80);
+        }
+        const runningSnap = await window.physim.getSnapshot();
+        const runningView = new DataView(runningSnap instanceof ArrayBuffer ? runningSnap : runningSnap.buffer);
+        if (runningView.getUint32(24, true) !== 0) return { error: 'could not start simulation' };
+        const save = document.querySelector('button[title="Сохранить · Ctrl+S"]');
+        if (!(save instanceof HTMLElement)) return { error: 'save button missing' };
+        save.click();
+        await sleep(250);
+        const afterRunSave = await window.physim.getSnapshot();
+        const afterRunView = new DataView(afterRunSave instanceof ArrayBuffer ? afterRunSave : afterRunSave.buffer);
+        if (afterRunView.getUint32(24, true) !== 0) return { error: 'save paused a running simulation' };
+
+        play.click();
+        await sleep(80);
+        const pausedSnap = await window.physim.getSnapshot();
+        const pausedView = new DataView(pausedSnap instanceof ArrayBuffer ? pausedSnap : pausedSnap.buffer);
+        if (pausedView.getUint32(24, true) === 0) return { error: 'could not pause simulation' };
+
+        const select = document.querySelector('button[title="Выделение"]');
+        if (select instanceof HTMLElement) select.click();
+        const rect = canvas.getBoundingClientRect();
+        canvas.dispatchEvent(new PointerEvent('pointerdown', {
+          bubbles: true, clientX: rect.left + rect.width * 0.5, clientY: rect.top + rect.height * 0.45,
+          button: 2, pointerId: 1, pointerType: 'mouse',
+        }));
+        await sleep(80);
+        const materialItem = [...document.querySelectorAll('.menu-item')].find((button) => (button.textContent || '').includes('Материал'));
+        if (materialItem instanceof HTMLElement) {
+          materialItem.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, pointerType: 'mouse' }));
+          await sleep(80);
+        }
+        const objectDialog = '.float-dialog[data-body-id]:not([data-body-id=""])';
+        const dialogBefore = document.querySelector(objectDialog);
+        const toolBefore = document.querySelector('button[title="Перемещение"]')?.className ?? '';
+        const cameraBeforeSave = document.querySelector('#status span')?.textContent ?? '';
+        save.click();
+        await sleep(250);
+        const afterPauseSave = await window.physim.getSnapshot();
+        const afterPauseView = new DataView(afterPauseSave instanceof ArrayBuffer ? afterPauseSave : afterPauseSave.buffer);
+        if (afterPauseView.getUint32(24, true) === 0) return { error: 'save resumed a paused simulation' };
+        if (dialogBefore && !document.querySelector(objectDialog)) return { error: 'save closed object dialog' };
+        const toolAfter = document.querySelector('button[title="Перемещение"]')?.className ?? '';
+        if (toolBefore !== toolAfter) return { error: 'save changed editor tool' };
+        const cameraAfterSave = document.querySelector('#status span')?.textContent ?? '';
+        if (cameraBeforeSave !== cameraAfterSave) return { error: 'save changed camera scale' };
+
+        const created = await window.physim.captureScene();
+        const body = created.bodies[0];
+        if (!body) return { error: 'save scene body missing: ' + created.bodies.length };
+        if (!await window.physim.setBodyMaterial(body.id, { density: 1.8 })) return { error: 'density patch failed' };
+        if (!await window.physim.setBodyMaterial(body.id, { friction: 0.62 })) return { error: 'friction patch failed' };
+        if (!await window.physim.setBodyMaterial(body.id, { restitution: 0.27 })) return { error: 'restitution patch failed' };
+        const patched = (await window.physim.captureScene()).bodies.find((item) => item.id === body.id);
+        if (!patched || Math.abs(patched.density - 1.8) > 1e-4 || Math.abs(patched.friction - 0.62) > 1e-4 || Math.abs(patched.restitution - 0.27) > 1e-4) {
+          return { error: 'ui material patches lost neighboring fields' };
+        }
+        if (!await window.physim.setBodyAppearance(body.id, { color: { r: 11, g: 22, b: 33 } })) return { error: 'color patch failed' };
+        if (!await window.physim.setBodyAppearance(body.id, { showBorder: false })) return { error: 'border patch failed' };
+        if (!await window.physim.setBodyAppearance(body.id, { text: 'keep' })) return { error: 'text patch failed' };
+        const appeared = (await window.physim.captureScene()).bodies.find((item) => item.id === body.id);
+        if (!appeared || appeared.color.r !== 11 || appeared.showBorder !== false || appeared.text !== 'keep') {
+          return { error: 'ui appearance patches lost neighboring fields' };
+        }
+
+        const newScene = document.querySelector('button[title="Новая сцена · Ctrl+N"]');
+        if (!(newScene instanceof HTMLElement)) return { error: 'new scene button missing' };
+        newScene.click();
+        await sleep(200);
+        if (document.querySelector('.float-dialog[data-body-id]:not([data-body-id=""])') || document.querySelector('.menu')) {
+          return { error: 'scene replace left dialogs or menu open' };
+        }
+        return { ok: true };
+      })()
+    `)) as { ok?: boolean; error?: string };
+    if (saveUi.error || !saveUi.ok) {
+      throw new Error(saveUi.error || 'save/state tests failed');
     }
 
     result.ok = true;

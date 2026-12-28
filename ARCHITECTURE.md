@@ -45,8 +45,8 @@ React UI
 
 1. UI или input вызывает `SimulationCommands`.
 2. Native `Simulation` ставит команду в очередь и выполняет её между шагами на simulation thread.
-3. После шага публикуется бинарный snapshot.
-4. `SandboxRuntime` читает snapshot через gateway и передаёт его renderer.
+3. После шага публикуется бинарный snapshot. Номер поколения статической сцены и её байты записываются вместе под одним mutex.
+4. `SandboxRuntime` читает согласованный кадр через один gateway-вызов `getFrame` и передаёт renderer только совпадающие static/snapshot данные.
 5. React получает только редкий HUD, не массив тел.
 6. Сохранение снимает согласованный `SceneCapture` на simulation thread между шагами. JSON и запись файла выполняются вне физического цикла.
 

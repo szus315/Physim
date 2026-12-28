@@ -124,6 +124,10 @@ void Simulation::setPaused(bool paused) {
   enqueue(std::move(command));
 }
 
+bool Simulation::isPaused() const {
+  return paused_.load();
+}
+
 void Simulation::requestSingleStep() {
   Command command;
   command.type = CommandType::SingleStep;
@@ -213,7 +217,7 @@ void Simulation::newEmptyScene() {
     world_->destroy();
     world_->createEmpty(params_);
     world_->loadEmptyScene();
-    publishStaticScene();
+    publishStaticScene(true);
     resetProfiler();
     paused_.store(true);
     return;
@@ -234,7 +238,7 @@ void Simulation::loadDemoScene() {
     world_->create(params_);
     world_->captureScene(openedScene_);
     openedScene_.params = params_;
-    publishStaticScene();
+    publishStaticScene(true);
     resetProfiler();
     return;
   }
@@ -246,7 +250,18 @@ void Simulation::loadDemoScene() {
   request->cv.wait(lock, [&]() { return request->done; });
 }
 
-void Simulation::pointerDown(float x, float y) {
+bool Simulation::epochMatches(std::uint32_t sceneEpoch) const {
+  if (sceneEpoch == 0) {
+    return true;
+  }
+  std::lock_guard<std::mutex> lock(snapshotMutex_);
+  return sceneEpoch == sceneEpoch_;
+}
+
+void Simulation::pointerDown(float x, float y, std::uint32_t sceneEpoch) {
+  if (!epochMatches(sceneEpoch)) {
+    return;
+  }
   {
     std::lock_guard<std::mutex> lock(pointerMutex_);
     pointerX_ = x;
@@ -257,36 +272,51 @@ void Simulation::pointerDown(float x, float y) {
   command.type = CommandType::PointerDown;
   command.x = x;
   command.y = y;
+  command.sceneEpoch = sceneEpoch;
   enqueue(std::move(command));
 }
 
-void Simulation::pointerMove(float x, float y) {
+void Simulation::pointerMove(float x, float y, std::uint32_t sceneEpoch) {
+  if (!epochMatches(sceneEpoch)) {
+    return;
+  }
   std::lock_guard<std::mutex> lock(pointerMutex_);
   pointerX_ = x;
   pointerY_ = y;
   pointerDirty_ = true;
 }
 
-void Simulation::pointerUp() {
+void Simulation::pointerUp(std::uint32_t sceneEpoch) {
+  if (!epochMatches(sceneEpoch)) {
+    return;
+  }
   Command command;
   command.type = CommandType::PointerUp;
+  command.sceneEpoch = sceneEpoch;
   enqueue(std::move(command));
 }
 
-void Simulation::cancelDrag() {
+void Simulation::cancelDrag(std::uint32_t sceneEpoch) {
+  if (!epochMatches(sceneEpoch)) {
+    return;
+  }
   Command command;
   command.type = CommandType::CancelDrag;
+  command.sceneEpoch = sceneEpoch;
   enqueue(std::move(command));
 }
 
-std::uint32_t Simulation::spawnBody(const SceneBodyRecord& record) {
+std::uint32_t Simulation::spawnBody(const SceneBodyRecord& record, std::uint32_t sceneEpoch) {
   auto request = std::make_shared<BodyEditRequest>();
   request->record = record;
+  request->sceneEpoch = sceneEpoch;
   if (!running_.load()) {
+    if (!epochMatches(sceneEpoch)) {
+      return 0;
+    }
     const std::uint32_t id = world_->spawnBody(record);
     if (id != 0) {
       publishStaticScene();
-      publishSnapshot(0.0f);
     }
     return id;
   }
@@ -299,14 +329,17 @@ std::uint32_t Simulation::spawnBody(const SceneBodyRecord& record) {
   return request->ok ? request->bodyId : 0;
 }
 
-bool Simulation::destroyBody(std::uint32_t id) {
+bool Simulation::destroyBody(std::uint32_t id, std::uint32_t sceneEpoch) {
   auto request = std::make_shared<BodyEditRequest>();
   request->bodyId = id;
+  request->sceneEpoch = sceneEpoch;
   if (!running_.load()) {
+    if (!epochMatches(sceneEpoch)) {
+      return false;
+    }
     const bool ok = world_->destroyBody(id);
     if (ok) {
       publishStaticScene();
-      publishSnapshot(0.0f);
     }
     return ok;
   }
@@ -319,13 +352,17 @@ bool Simulation::destroyBody(std::uint32_t id) {
   return request->ok;
 }
 
-bool Simulation::setBodyTransform(std::uint32_t id, float x, float y, float angle) {
+bool Simulation::setBodyTransform(std::uint32_t id, float x, float y, float angle, std::uint32_t sceneEpoch) {
   auto request = std::make_shared<BodyEditRequest>();
   request->bodyId = id;
   request->x = x;
   request->y = y;
   request->angle = angle;
+  request->sceneEpoch = sceneEpoch;
   if (!running_.load()) {
+    if (!epochMatches(sceneEpoch)) {
+      return false;
+    }
     const bool ok = world_->setBodyTransform(id, x, y, angle);
     if (ok) {
       publishSnapshot(0.0f);
@@ -341,15 +378,18 @@ bool Simulation::setBodyTransform(std::uint32_t id, float x, float y, float angl
   return request->ok;
 }
 
-bool Simulation::setBodyKind(std::uint32_t id, BodyKind kind) {
+bool Simulation::setBodyKind(std::uint32_t id, BodyKind kind, std::uint32_t sceneEpoch) {
   auto request = std::make_shared<BodyEditRequest>();
   request->bodyId = id;
   request->kind = kind;
+  request->sceneEpoch = sceneEpoch;
   if (!running_.load()) {
+    if (!epochMatches(sceneEpoch)) {
+      return false;
+    }
     const bool ok = world_->setBodyKind(id, kind);
     if (ok) {
       publishStaticScene();
-      publishSnapshot(0.0f);
     }
     return ok;
   }
@@ -362,17 +402,19 @@ bool Simulation::setBodyKind(std::uint32_t id, BodyKind kind) {
   return request->ok;
 }
 
-bool Simulation::setBodyMaterial(std::uint32_t id, float density, float friction, float restitution) {
+bool Simulation::setBodyMaterial(std::uint32_t id, const MaterialPatch& patch, std::uint32_t sceneEpoch) {
   auto request = std::make_shared<BodyEditRequest>();
   request->bodyId = id;
-  request->density = density;
-  request->friction = friction;
-  request->restitution = restitution;
+  request->material = patch;
+  request->sceneEpoch = sceneEpoch;
   if (!running_.load()) {
-    const bool ok = world_->setBodyMaterial(id, density, friction, restitution);
-    if (ok) {
+    if (!epochMatches(sceneEpoch)) {
+      return false;
+    }
+    bool changed = false;
+    const bool ok = world_->setBodyMaterial(id, patch, changed);
+    if (ok && changed) {
       publishStaticScene();
-      publishSnapshot(0.0f);
     }
     return ok;
   }
@@ -385,17 +427,19 @@ bool Simulation::setBodyMaterial(std::uint32_t id, float density, float friction
   return request->ok;
 }
 
-bool Simulation::setBodyAppearance(std::uint32_t id, ColorRgb color, bool showBorder, const std::string& text) {
+bool Simulation::setBodyAppearance(std::uint32_t id, const AppearancePatch& patch, std::uint32_t sceneEpoch) {
   auto request = std::make_shared<BodyEditRequest>();
   request->bodyId = id;
-  request->color = color;
-  request->showBorder = showBorder;
-  request->appearanceText = text;
+  request->appearance = patch;
+  request->sceneEpoch = sceneEpoch;
   if (!running_.load()) {
-    const bool ok = world_->setBodyAppearance(id, color, showBorder, text);
-    if (ok) {
+    if (!epochMatches(sceneEpoch)) {
+      return false;
+    }
+    bool changed = false;
+    const bool ok = world_->setBodyAppearance(id, patch, changed);
+    if (ok && changed) {
       publishStaticScene();
-      publishSnapshot(0.0f);
     }
     return ok;
   }
@@ -436,6 +480,30 @@ std::uint32_t Simulation::staticGeneration() const {
   return staticGeneration_;
 }
 
+std::uint32_t Simulation::sceneEpoch() const {
+  std::lock_guard<std::mutex> lock(snapshotMutex_);
+  return sceneEpoch_;
+}
+
+Simulation::FrameCopy Simulation::copyFrame(std::uint32_t knownGeneration) const {
+  std::lock_guard<std::mutex> lock(snapshotMutex_);
+  FrameCopy frame;
+  frame.snapshotBytes = latestSnapshotBytes_;
+  frame.sceneEpoch = sceneEpoch_;
+  const SnapshotHeader* header =
+      latestSnapshotBytes_.size() >= sizeof(SnapshotHeader) ? reinterpret_cast<const SnapshotHeader*>(latestSnapshotBytes_.data())
+                                                            : nullptr;
+  const std::uint32_t snapshotGeneration = header ? header->staticGeneration : staticGeneration_;
+  if (snapshotGeneration != knownGeneration && latestStaticBytes_.size() >= sizeof(StaticHeader)) {
+    const auto* staticHeader = reinterpret_cast<const StaticHeader*>(latestStaticBytes_.data());
+    if (staticHeader->generation == snapshotGeneration) {
+      frame.staticBytes = latestStaticBytes_;
+      frame.hasStatic = true;
+    }
+  }
+  return frame;
+}
+
 std::string Simulation::visualStatusJson() const {
   std::lock_guard<std::mutex> lock(visualMutex_);
   return visualStatusJson_;
@@ -459,11 +527,25 @@ void Simulation::resetProfiler() {
   clockPrime_ = true;
 }
 
-void Simulation::publishStaticScene() {
-  staticGeneration_ += 1;
-  std::lock_guard<std::mutex> lock(snapshotMutex_);
+void Simulation::publishStaticScene(bool replaceScene) {
   world_->refreshStaticMaterials();
-  latestStaticBytes_ = encodeStaticScene(staticGeneration_, world_->staticBodies());
+  const std::vector<BodyStaticDesc> bodies = world_->staticBodies();
+  if (replaceScene) {
+    world_->pointerUp();
+    std::lock_guard<std::mutex> lock(pointerMutex_);
+    pointerDirty_ = false;
+  }
+  Snapshot snapshot = buildSnapshot(0.0f);
+  std::lock_guard<std::mutex> lock(snapshotMutex_);
+  if (replaceScene) {
+    sceneEpoch_ += 1;
+  }
+  staticGeneration_ += 1;
+  latestStaticBytes_ = encodeStaticScene(staticGeneration_, bodies);
+  snapshot.header.sequence = latestSnapshot_.header.sequence + 1;
+  snapshot.header.staticGeneration = staticGeneration_;
+  latestSnapshot_ = std::move(snapshot);
+  latestSnapshotBytes_ = encodeSnapshot(latestSnapshot_);
 }
 
 void Simulation::recreateWorld(bool restoreLive) {
@@ -485,7 +567,7 @@ void Simulation::recreateWorld(bool restoreLive) {
   } else {
     world_->loadScene(openedScene_);
   }
-  publishStaticScene();
+  publishStaticScene(true);
   resetProfiler();
 }
 
@@ -518,7 +600,7 @@ bool Simulation::applyLoadedScene(const SceneCapture& scene, bool asOpened) {
     openedScene_ = scene;
     openedScene_.params = params_;
   }
-  publishStaticScene();
+  publishStaticScene(true);
   resetProfiler();
   paused_.store(true);
   return true;
@@ -573,7 +655,7 @@ void Simulation::beginVisualSuite(const std::string& suiteName, const std::strin
   if (visual_->scenario) {
     visual_->scenario->setup(*world_, config);
   }
-  publishStaticScene();
+  publishStaticScene(true);
   resetProfiler();
   visual_->step = 0;
   visual_->totalSteps = std::max(1, config.warmupSteps + std::max(1, config.measureSteps));
@@ -645,7 +727,7 @@ void Simulation::advanceVisual(float dt) {
   if (visual_->scenario) {
     visual_->scenario->setup(*world_, next);
   }
-  publishStaticScene();
+  publishStaticScene(true);
   resetProfiler();
   visual_->step = 0;
   visual_->totalSteps = std::max(1, next.warmupSteps + std::max(1, next.measureSteps));
@@ -735,7 +817,7 @@ void Simulation::processCommands() {
           world_->destroy();
           world_->createEmpty(params_);
           world_->loadEmptyScene();
-          publishStaticScene();
+          publishStaticScene(true);
           resetProfiler();
           paused_.store(true);
         }
@@ -749,7 +831,7 @@ void Simulation::processCommands() {
           world_->rebuildDemoScene();
           world_->captureScene(openedScene_);
           openedScene_.params = params_;
-          publishStaticScene();
+          publishStaticScene(true);
           resetProfiler();
         }
         finishSceneRequest(command.sceneRequest, !visualActive());
@@ -760,19 +842,21 @@ void Simulation::processCommands() {
         }
         break;
       case CommandType::PointerDown:
-        if (!visualActive()) {
+        if (!visualActive() && epochMatches(command.sceneEpoch)) {
           world_->pointerDown(command.x, command.y);
         }
         break;
       case CommandType::PointerUp:
       case CommandType::CancelDrag:
-        world_->pointerUp();
+        if (epochMatches(command.sceneEpoch)) {
+          world_->pointerUp();
+        }
         break;
       case CommandType::StartVisual:
         beginVisualSuite(command.text, command.extra);
         break;
       case CommandType::SpawnBody:
-        if (visualActive() || !command.bodyRequest) {
+        if (visualActive() || !command.bodyRequest || !epochMatches(command.bodyRequest->sceneEpoch)) {
           finishBodyRequest(command.bodyRequest, false);
           break;
         }
@@ -785,7 +869,7 @@ void Simulation::processCommands() {
         }
         break;
       case CommandType::DestroyBody:
-        if (visualActive() || !command.bodyRequest) {
+        if (visualActive() || !command.bodyRequest || !epochMatches(command.bodyRequest->sceneEpoch)) {
           finishBodyRequest(command.bodyRequest, false);
           break;
         }
@@ -798,7 +882,7 @@ void Simulation::processCommands() {
         }
         break;
       case CommandType::SetBodyTransform:
-        if (visualActive() || !command.bodyRequest) {
+        if (visualActive() || !command.bodyRequest || !epochMatches(command.bodyRequest->sceneEpoch)) {
           finishBodyRequest(command.bodyRequest, false);
           break;
         }
@@ -809,7 +893,7 @@ void Simulation::processCommands() {
             command.bodyRequest->bodyId);
         break;
       case CommandType::SetBodyKind:
-        if (visualActive() || !command.bodyRequest) {
+        if (visualActive() || !command.bodyRequest || !epochMatches(command.bodyRequest->sceneEpoch)) {
           finishBodyRequest(command.bodyRequest, false);
           break;
         }
@@ -822,28 +906,28 @@ void Simulation::processCommands() {
         }
         break;
       case CommandType::SetBodyMaterial:
-        if (visualActive() || !command.bodyRequest) {
+        if (visualActive() || !command.bodyRequest || !epochMatches(command.bodyRequest->sceneEpoch)) {
           finishBodyRequest(command.bodyRequest, false);
           break;
         }
         {
-          const bool ok = world_->setBodyMaterial(command.bodyRequest->bodyId, command.bodyRequest->density,
-                                                  command.bodyRequest->friction, command.bodyRequest->restitution);
-          if (ok) {
+          bool changed = false;
+          const bool ok = world_->setBodyMaterial(command.bodyRequest->bodyId, command.bodyRequest->material, changed);
+          if (ok && changed) {
             publishStaticScene();
           }
           finishBodyRequest(command.bodyRequest, ok, command.bodyRequest->bodyId);
         }
         break;
       case CommandType::SetBodyAppearance:
-        if (visualActive() || !command.bodyRequest) {
+        if (visualActive() || !command.bodyRequest || !epochMatches(command.bodyRequest->sceneEpoch)) {
           finishBodyRequest(command.bodyRequest, false);
           break;
         }
         {
-          const bool ok = world_->setBodyAppearance(command.bodyRequest->bodyId, command.bodyRequest->color,
-                                                    command.bodyRequest->showBorder, command.bodyRequest->appearanceText);
-          if (ok) {
+          bool changed = false;
+          const bool ok = world_->setBodyAppearance(command.bodyRequest->bodyId, command.bodyRequest->appearance, changed);
+          if (ok && changed) {
             publishStaticScene();
           }
           finishBodyRequest(command.bodyRequest, ok, command.bodyRequest->bodyId);
@@ -867,7 +951,7 @@ void Simulation::processCommands() {
   }
 }
 
-void Simulation::publishSnapshot(float stepMs) {
+Snapshot Simulation::buildSnapshot(float stepMs) {
   Snapshot snapshot;
   std::vector<BodyDynamicState> states;
   world_->captureDynamicState(states);
@@ -882,9 +966,7 @@ void Simulation::publishSnapshot(float stepMs) {
 
   const DragState drag = world_->dragState();
   const SceneBounds bounds = world_->bounds();
-  snapshot.header.sequence += 1;
   snapshot.header.bodyCount = static_cast<std::uint32_t>(snapshot.bodies.size());
-  snapshot.header.staticGeneration = staticGeneration_;
   snapshot.header.paused = paused_.load() ? 1u : 0u;
   snapshot.header.simTime = simTime_;
   snapshot.header.achievedSpeed = achievedSpeed_;
@@ -910,9 +992,14 @@ void Simulation::publishSnapshot(float stepMs) {
   snapshot.header.boundsMaxY = bounds.maxY;
   snapshot.header.droppedStepsInterval = droppedStepsInterval_;
   snapshot.header.backlogSteps = backlogSteps_;
+  return snapshot;
+}
 
+void Simulation::publishSnapshot(float stepMs) {
+  Snapshot snapshot = buildSnapshot(stepMs);
   std::lock_guard<std::mutex> lock(snapshotMutex_);
   snapshot.header.sequence = latestSnapshot_.header.sequence + 1;
+  snapshot.header.staticGeneration = staticGeneration_;
   latestSnapshot_ = std::move(snapshot);
   latestSnapshotBytes_ = encodeSnapshot(latestSnapshot_);
 }

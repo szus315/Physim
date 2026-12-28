@@ -85,6 +85,7 @@ void PhysicsWorld::destroy() {
   impl_->bodies.clear();
   impl_->idToIndex.clear();
   staticBodies_.clear();
+  nextBodyId_ = 1;
 }
 
 void PhysicsWorld::clearBodies() {
@@ -118,11 +119,13 @@ void PhysicsWorld::rebuildDemoScene() {
     return;
   }
   adoptScene(buildDemoScene(impl_->worldId, seed_));
+  syncNextBodyId();
 }
 
 void PhysicsWorld::loadEmptyScene() {
   clearBodies();
   bounds_ = {-16.0f, -2.0f, 16.0f, 16.0f};
+  nextBodyId_ = 1;
 }
 
 void PhysicsWorld::refreshStaticMaterials() {
@@ -290,21 +293,40 @@ bool PhysicsWorld::loadScene(const SceneCapture& scene) {
       return false;
     }
   }
+  syncNextBodyId();
   return true;
 }
 
-std::uint32_t PhysicsWorld::nextBodyId() const {
-  std::uint32_t next = 1;
+void PhysicsWorld::syncNextBodyId() {
+  std::uint32_t maxId = 0;
   for (const BodyStaticDesc& body : staticBodies_) {
-    next = std::max(next, body.id + 1);
+    maxId = std::max(maxId, body.id);
   }
-  return next;
+  nextBodyId_ = maxId == 0xffffffffu ? 0 : maxId + 1;
+}
+
+std::uint32_t PhysicsWorld::allocateBodyId() {
+  if (nextBodyId_ == 0) {
+    return 0;
+  }
+  const std::uint32_t id = nextBodyId_;
+  nextBodyId_ = id == 0xffffffffu ? 0 : id + 1;
+  return id;
+}
+
+std::uint32_t PhysicsWorld::nextBodyId() const {
+  return nextBodyId_;
 }
 
 std::uint32_t PhysicsWorld::spawnBody(const SceneBodyRecord& record) {
   SceneBodyRecord spawned = record;
   if (spawned.desc.id == 0) {
-    spawned.desc.id = nextBodyId();
+    spawned.desc.id = allocateBodyId();
+    if (spawned.desc.id == 0) {
+      return 0;
+    }
+  } else if (nextBodyId_ != 0 && spawned.desc.id >= nextBodyId_) {
+    nextBodyId_ = spawned.desc.id == 0xffffffffu ? 0 : spawned.desc.id + 1;
   }
   if (!addBody(spawned)) {
     return 0;
@@ -374,10 +396,22 @@ bool PhysicsWorld::setBodyKind(std::uint32_t id, BodyKind kind) {
   return true;
 }
 
-bool PhysicsWorld::setBodyMaterial(std::uint32_t id, float density, float friction, float restitution) {
+bool PhysicsWorld::setBodyMaterial(std::uint32_t id, const MaterialPatch& patch, bool& changed) {
+  changed = false;
+  if (!patch.hasDensity && !patch.hasFriction && !patch.hasRestitution) {
+    return false;
+  }
+  if (patch.hasDensity && (!(patch.density > 0.0f) || !std::isfinite(patch.density))) {
+    return false;
+  }
+  if (patch.hasFriction && (!std::isfinite(patch.friction) || patch.friction < 0.0f)) {
+    return false;
+  }
+  if (patch.hasRestitution && (!std::isfinite(patch.restitution) || patch.restitution < 0.0f)) {
+    return false;
+  }
   const auto it = impl_->idToIndex.find(id);
-  if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size() || !(density > 0.0f) || !std::isfinite(density) ||
-      !std::isfinite(friction) || !std::isfinite(restitution) || friction < 0.0f || restitution < 0.0f) {
+  if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size()) {
     return false;
   }
   const b2BodyId bodyId = impl_->bodies[it->second];
@@ -388,26 +422,56 @@ bool PhysicsWorld::setBodyMaterial(std::uint32_t id, float density, float fricti
   if (b2Body_GetShapes(bodyId, &shapeId, 1) <= 0) {
     return false;
   }
-  b2Shape_SetDensity(shapeId, density, true);
-  b2Shape_SetFriction(shapeId, friction);
-  b2Shape_SetRestitution(shapeId, std::min(1.0f, restitution));
-  b2Body_SetAwake(bodyId, true);
   BodyStaticDesc& desc = staticBodies_[it->second];
-  desc.density = density;
-  desc.friction = friction;
-  desc.restitution = std::min(1.0f, restitution);
+  if (patch.hasDensity && desc.density != patch.density) {
+    b2Shape_SetDensity(shapeId, patch.density, true);
+    desc.density = patch.density;
+    changed = true;
+  }
+  if (patch.hasFriction && desc.friction != patch.friction) {
+    b2Shape_SetFriction(shapeId, patch.friction);
+    desc.friction = patch.friction;
+    changed = true;
+  }
+  if (patch.hasRestitution) {
+    const float restitution = std::min(1.0f, patch.restitution);
+    if (desc.restitution != restitution) {
+      b2Shape_SetRestitution(shapeId, restitution);
+      desc.restitution = restitution;
+      changed = true;
+    }
+  }
+  if (changed) {
+    b2Body_SetAwake(bodyId, true);
+  }
   return true;
 }
 
-bool PhysicsWorld::setBodyAppearance(std::uint32_t id, ColorRgb color, bool showBorder, const std::string& text) {
+bool PhysicsWorld::setBodyAppearance(std::uint32_t id, const AppearancePatch& patch, bool& changed) {
+  changed = false;
+  if (!patch.hasColor && !patch.hasShowBorder && !patch.hasText) {
+    return false;
+  }
   const auto it = impl_->idToIndex.find(id);
   if (it == impl_->idToIndex.end() || it->second >= staticBodies_.size()) {
     return false;
   }
   BodyStaticDesc& desc = staticBodies_[it->second];
-  desc.color = color;
-  desc.showBorder = showBorder;
-  desc.text = text.size() > 512 ? text.substr(0, 512) : text;
+  if (patch.hasColor && (desc.color.r != patch.color.r || desc.color.g != patch.color.g || desc.color.b != patch.color.b)) {
+    desc.color = patch.color;
+    changed = true;
+  }
+  if (patch.hasShowBorder && desc.showBorder != patch.showBorder) {
+    desc.showBorder = patch.showBorder;
+    changed = true;
+  }
+  if (patch.hasText) {
+    const std::string text = patch.text.size() > 512 ? patch.text.substr(0, 512) : patch.text;
+    if (desc.text != text) {
+      desc.text = text;
+      changed = true;
+    }
+  }
   return true;
 }
 

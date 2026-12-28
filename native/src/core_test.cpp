@@ -4,6 +4,7 @@
 #include "physim/snapshot.hpp"
 #include "physim/types.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -260,10 +261,26 @@ int main() {
   if (!world.destroyBody(circleId) || world.staticBodies().size() != 1) {
     return fail("destroy body");
   }
-  if (!world.setBodyMaterial(boxId, 2.5f, 0.2f, 0.1f)) {
+  MaterialPatch material;
+  material.hasDensity = true;
+  material.density = 2.5f;
+  material.hasFriction = true;
+  material.friction = 0.2f;
+  material.hasRestitution = true;
+  material.restitution = 0.1f;
+  bool materialChanged = false;
+  if (!world.setBodyMaterial(boxId, material, materialChanged) || !materialChanged) {
     return fail("set material");
   }
-  if (!world.setBodyAppearance(boxId, {10, 20, 30}, false, "box")) {
+  AppearancePatch appearance;
+  appearance.hasColor = true;
+  appearance.color = {10, 20, 30};
+  appearance.hasShowBorder = true;
+  appearance.showBorder = false;
+  appearance.hasText = true;
+  appearance.text = "box";
+  bool appearanceChanged = false;
+  if (!world.setBodyAppearance(boxId, appearance, appearanceChanged) || !appearanceChanged) {
     return fail("set appearance");
   }
   SceneCapture materialCapture;
@@ -373,6 +390,175 @@ int main() {
   if (afterStop.bodies.size() != 1 || afterStop.bodies[0].desc.id != keepId) {
     return fail("capture after stop lost the last scene");
   }
+
+  Simulation stage2;
+  stage2.start();
+  std::this_thread::sleep_for(std::chrono::milliseconds(40));
+  stage2.newEmptyScene();
+  stage2.setPaused(true);
+  std::this_thread::sleep_for(std::chrono::milliseconds(40));
+  const std::uint32_t stage2Keep = stage2.spawnBody(liveCircle);
+  if (stage2Keep == 0) {
+    stage2.stop();
+    return fail("stage2 spawn");
+  }
+
+  const auto consistent = stage2.copyFrame(0);
+  if (!consistent.hasStatic || consistent.snapshotBytes.size() < sizeof(SnapshotHeader) ||
+      consistent.staticBytes.size() < sizeof(StaticHeader)) {
+    stage2.stop();
+    return fail("frame copy missing");
+  }
+  const auto* snapHeader = reinterpret_cast<const SnapshotHeader*>(consistent.snapshotBytes.data());
+  const auto* staticHeader = reinterpret_cast<const StaticHeader*>(consistent.staticBytes.data());
+  if (snapHeader->staticGeneration != staticHeader->generation) {
+    stage2.stop();
+    return fail("frame static/snapshot generation mismatch");
+  }
+  const auto unchangedFrame = stage2.copyFrame(snapHeader->staticGeneration);
+  if (unchangedFrame.hasStatic) {
+    stage2.stop();
+    return fail("unchanged generation resent static scene");
+  }
+  for (int i = 0; i < 16; ++i) {
+    const std::uint32_t rapidId = stage2.spawnBody(liveCircle);
+    if (rapidId == 0) {
+      stage2.stop();
+      return fail("rapid generation spawn");
+    }
+    const auto spawnedFrame = stage2.copyFrame(0);
+    if (!spawnedFrame.hasStatic || spawnedFrame.snapshotBytes.size() < sizeof(SnapshotHeader) ||
+        spawnedFrame.staticBytes.size() < sizeof(StaticHeader)) {
+      stage2.stop();
+      return fail("rapid generation frame missing");
+    }
+    const auto* spawnedSnap = reinterpret_cast<const SnapshotHeader*>(spawnedFrame.snapshotBytes.data());
+    const auto* spawnedStatic = reinterpret_cast<const StaticHeader*>(spawnedFrame.staticBytes.data());
+    if (spawnedSnap->staticGeneration != spawnedStatic->generation) {
+      stage2.stop();
+      return fail("rapid generation mismatch");
+    }
+    if (!stage2.destroyBody(rapidId)) {
+      stage2.stop();
+      return fail("rapid generation destroy");
+    }
+    const auto destroyedFrame = stage2.copyFrame(0);
+    const auto* destroyedSnap = reinterpret_cast<const SnapshotHeader*>(destroyedFrame.snapshotBytes.data());
+    const auto* destroyedStatic = reinterpret_cast<const StaticHeader*>(destroyedFrame.staticBytes.data());
+    if (!destroyedFrame.hasStatic || destroyedSnap->staticGeneration != destroyedStatic->generation) {
+      stage2.stop();
+      return fail("rapid destroy generation mismatch");
+    }
+  }
+
+  const std::uint32_t reuseA = stage2.spawnBody(liveCircle);
+  if (reuseA == 0 || !stage2.destroyBody(reuseA)) {
+    stage2.stop();
+    return fail("id reuse setup");
+  }
+  const std::uint32_t reuseB = stage2.spawnBody(liveCircle);
+  if (reuseB <= reuseA) {
+    stage2.stop();
+    return fail("destroyed body id was reused");
+  }
+
+  SceneCapture loadedIds = stage2.captureScene();
+  std::uint32_t maxLoaded = 0;
+  for (const SceneBodyRecord& body : loadedIds.bodies) {
+    maxLoaded = std::max(maxLoaded, body.desc.id);
+  }
+  if (!stage2.loadScene(loadedIds)) {
+    stage2.stop();
+    return fail("reload for next id");
+  }
+  const std::uint32_t afterLoadId = stage2.spawnBody(liveCircle);
+  if (afterLoadId != maxLoaded + 1) {
+    stage2.stop();
+    return fail("next id after load");
+  }
+
+  const std::uint32_t staleEpoch = stage2.sceneEpoch();
+  SceneCapture replacement = stage2.captureScene();
+  if (replacement.bodies.empty()) {
+    stage2.stop();
+    return fail("replacement capture");
+  }
+  replacement.bodies[0].x = 4.0f;
+  if (!stage2.loadScene(replacement)) {
+    stage2.stop();
+    return fail("replacement load");
+  }
+  MaterialPatch stalePatch;
+  stalePatch.hasDensity = true;
+  stalePatch.density = 9.0f;
+  if (stage2.setBodyMaterial(replacement.bodies[0].desc.id, stalePatch, staleEpoch)) {
+    stage2.stop();
+    return fail("stale epoch command applied");
+  }
+  if (std::fabs(stage2.captureScene().bodies[0].density - 9.0f) < 1.0e-4f) {
+    stage2.stop();
+    return fail("stale epoch mutated new scene");
+  }
+
+  const std::uint32_t patchId = replacement.bodies[0].desc.id;
+  MaterialPatch densityOnly;
+  densityOnly.hasDensity = true;
+  densityOnly.density = 2.2f;
+  MaterialPatch frictionOnly;
+  frictionOnly.hasFriction = true;
+  frictionOnly.friction = 0.55f;
+  MaterialPatch restitutionOnly;
+  restitutionOnly.hasRestitution = true;
+  restitutionOnly.restitution = 0.33f;
+  if (!stage2.setBodyMaterial(patchId, densityOnly) || !stage2.setBodyMaterial(patchId, frictionOnly) ||
+      !stage2.setBodyMaterial(patchId, restitutionOnly)) {
+    stage2.stop();
+    return fail("partial material patch");
+  }
+  const SceneCapture patched = stage2.captureScene();
+  const SceneBodyRecord* patchedBody = nullptr;
+  for (const SceneBodyRecord& body : patched.bodies) {
+    if (body.desc.id == patchId) {
+      patchedBody = &body;
+    }
+  }
+  if (!patchedBody || std::fabs(patchedBody->density - 2.2f) > 1.0e-4f || std::fabs(patchedBody->friction - 0.55f) > 1.0e-4f ||
+      std::fabs(patchedBody->restitution - 0.33f) > 1.0e-4f) {
+    stage2.stop();
+    return fail("partial material lost neighboring fields");
+  }
+  AppearancePatch colorOnly;
+  colorOnly.hasColor = true;
+  colorOnly.color = {1, 2, 3};
+  AppearancePatch borderOnly;
+  borderOnly.hasShowBorder = true;
+  borderOnly.showBorder = false;
+  AppearancePatch textOnly;
+  textOnly.hasText = true;
+  textOnly.text = "patch";
+  if (!stage2.setBodyAppearance(patchId, colorOnly) || !stage2.setBodyAppearance(patchId, borderOnly) ||
+      !stage2.setBodyAppearance(patchId, textOnly)) {
+    stage2.stop();
+    return fail("partial appearance patch");
+  }
+  const SceneCapture appeared = stage2.captureScene();
+  const SceneBodyRecord* appearedBody = nullptr;
+  for (const SceneBodyRecord& body : appeared.bodies) {
+    if (body.desc.id == patchId) {
+      appearedBody = &body;
+    }
+  }
+  if (!appearedBody || appearedBody->desc.color.r != 1 || appearedBody->desc.showBorder || appearedBody->desc.text != "patch") {
+    stage2.stop();
+    return fail("partial appearance lost neighboring fields");
+  }
+  const std::uint32_t generationBeforeNoop = stage2.staticGeneration();
+  if (!stage2.setBodyMaterial(patchId, densityOnly) || stage2.staticGeneration() != generationBeforeNoop) {
+    stage2.stop();
+    return fail("noop material published static scene");
+  }
+
+  stage2.stop();
 
   std::cout << "physim_core_test ok: " << dynamicCount << " dynamic bodies, contacts=" << header->contactCount
             << ", workers_auto=" << hardwareWorkerHint() << "\n";

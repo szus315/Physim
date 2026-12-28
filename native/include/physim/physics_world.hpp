@@ -32,8 +32,8 @@ class PhysicsWorld {
   bool destroyBody(std::uint32_t id);
   bool setBodyTransform(std::uint32_t id, float x, float y, float angle);
   bool setBodyKind(std::uint32_t id, BodyKind kind);
-  bool setBodyMaterial(std::uint32_t id, float density, float friction, float restitution);
-  bool setBodyAppearance(std::uint32_t id, ColorRgb color, bool showBorder, const std::string& text);
+  bool setBodyMaterial(std::uint32_t id, const MaterialPatch& patch, bool& changed);
+  bool setBodyAppearance(std::uint32_t id, const AppearancePatch& patch, bool& changed);
   std::uint32_t nextBodyId() const;
 
   void setGravity(float gravityY);
@@ -68,6 +68,8 @@ class PhysicsWorld {
  private:
   bool addBody(const SceneBodyRecord& record);
   void rebuildIdIndex();
+  void syncNextBodyId();
+  std::uint32_t allocateBodyId();
   struct Impl;
   Impl* impl_ = nullptr;
   std::vector<BodyStaticDesc> staticBodies_;
@@ -75,6 +77,7 @@ class PhysicsWorld {
   SceneBounds bounds_{};
   int workerCount_ = 1;
   std::uint32_t seed_ = kDemoSeed;
+  std::uint32_t nextBodyId_ = 1;
   float pendingCursorX_ = 0.0f;
   float pendingCursorY_ = 0.0f;
 };

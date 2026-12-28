@@ -15,25 +15,36 @@ type NativeAddon = {
   stepOnce: () => void;
   resetScene: () => void;
   setParams: (params: Record<string, unknown>) => void;
-  pointerDown: (x: number, y: number) => void;
-  pointerMove: (x: number, y: number) => void;
-  pointerUp: () => void;
-  cancelDrag: () => void;
-  spawnBody: (desc: Record<string, unknown>) => number;
-  destroyBody: (id: number) => boolean;
-  setBodyTransform: (id: number, x: number, y: number, angle: number) => boolean;
-  setBodyKind: (id: number, kind: number) => boolean;
-  setBodyMaterial: (id: number, density: number, friction: number, restitution: number) => boolean;
-  setBodyAppearance: (id: number, color: { r: number; g: number; b: number }, showBorder: boolean, text: string) => boolean;
+  pointerDown: (x: number, y: number, sceneEpoch?: number) => void;
+  pointerMove: (x: number, y: number, sceneEpoch?: number) => void;
+  pointerUp: (sceneEpoch?: number) => void;
+  cancelDrag: (sceneEpoch?: number) => void;
+  spawnBody: (desc: Record<string, unknown>, sceneEpoch?: number) => number;
+  destroyBody: (id: number, sceneEpoch?: number) => boolean;
+  setBodyTransform: (id: number, x: number, y: number, angle: number, sceneEpoch?: number) => boolean;
+  setBodyKind: (id: number, kind: number, sceneEpoch?: number) => boolean;
+  setBodyMaterial: (
+    id: number,
+    patch: { density?: number; friction?: number; restitution?: number },
+    sceneEpoch?: number,
+  ) => boolean;
+  setBodyAppearance: (
+    id: number,
+    patch: { color?: { r: number; g: number; b: number }; showBorder?: boolean; text?: string },
+    sceneEpoch?: number,
+  ) => boolean;
   getSnapshot: () => Buffer;
   getStaticScene: () => Buffer;
   getStaticGeneration: () => number;
+  getFrame: (knownGeneration: number) => { snapshot: Buffer; staticScene: Buffer | null; sceneEpoch: number };
+  getSceneEpoch: () => number;
   startVisualSuite: (suite: string, outputRoot: string) => void;
   getVisualStatus: () => string;
   captureScene: () => NativeSceneCapture;
   loadScene: (capture: NativeSceneCapture) => boolean;
   newEmptyScene: () => void;
   loadDemoScene: () => void;
+  isPaused: () => boolean;
 };
 
 function loadNative(): NativeAddon {
@@ -424,6 +435,8 @@ app.whenReady().then(async () => {
     ipcMain.handle('physim:getSnapshot', () => requireNative().getSnapshot());
     ipcMain.handle('physim:getStaticScene', () => requireNative().getStaticScene());
     ipcMain.handle('physim:getStaticGeneration', () => requireNative().getStaticGeneration());
+    ipcMain.handle('physim:getFrame', (_event, knownGeneration: number) => requireNative().getFrame(knownGeneration));
+    ipcMain.handle('physim:getSceneEpoch', () => requireNative().getSceneEpoch());
     ipcMain.handle('physim:startVisualSuite', (_event, suite: string, outputRoot: string) => {
       requireNative().startVisualSuite(suite, outputRoot);
     });
@@ -436,28 +449,39 @@ app.whenReady().then(async () => {
     ipcMain.handle('physim:stepOnce', () => requireNative().stepOnce());
     ipcMain.handle('physim:resetScene', () => requireNative().resetScene());
     ipcMain.handle('physim:setParams', (_event, params: Record<string, unknown>) => requireNative().setParams(params));
-    ipcMain.handle('physim:pointerDown', (_event, x: number, y: number) => {
-      requireNative().pointerDown(x, y);
+    ipcMain.handle('physim:pointerDown', (_event, x: number, y: number, sceneEpoch?: number) => {
+      requireNative().pointerDown(x, y, sceneEpoch);
     });
-    ipcMain.handle('physim:pointerMove', (_event, x: number, y: number) => requireNative().pointerMove(x, y));
-    ipcMain.handle('physim:pointerUp', () => requireNative().pointerUp());
-    ipcMain.handle('physim:cancelDrag', () => requireNative().cancelDrag());
-    ipcMain.handle('physim:spawnBody', (_event, desc: Record<string, unknown>) => requireNative().spawnBody(desc));
-    ipcMain.handle('physim:destroyBody', (_event, id: number) => requireNative().destroyBody(id));
+    ipcMain.handle('physim:pointerMove', (_event, x: number, y: number, sceneEpoch?: number) =>
+      requireNative().pointerMove(x, y, sceneEpoch),
+    );
+    ipcMain.handle('physim:pointerUp', (_event, sceneEpoch?: number) => requireNative().pointerUp(sceneEpoch));
+    ipcMain.handle('physim:cancelDrag', (_event, sceneEpoch?: number) => requireNative().cancelDrag(sceneEpoch));
+    ipcMain.handle('physim:spawnBody', (_event, desc: Record<string, unknown>, sceneEpoch?: number) =>
+      requireNative().spawnBody(desc, sceneEpoch),
+    );
+    ipcMain.handle('physim:destroyBody', (_event, id: number, sceneEpoch?: number) => requireNative().destroyBody(id, sceneEpoch));
     ipcMain.handle(
       'physim:setBodyTransform',
-      (_event, id: number, x: number, y: number, angle: number) => requireNative().setBodyTransform(id, x, y, angle),
+      (_event, id: number, x: number, y: number, angle: number, sceneEpoch?: number) =>
+        requireNative().setBodyTransform(id, x, y, angle, sceneEpoch),
     );
-    ipcMain.handle('physim:setBodyKind', (_event, id: number, kind: number) => requireNative().setBodyKind(id, kind));
+    ipcMain.handle('physim:setBodyKind', (_event, id: number, kind: number, sceneEpoch?: number) =>
+      requireNative().setBodyKind(id, kind, sceneEpoch),
+    );
     ipcMain.handle(
       'physim:setBodyMaterial',
-      (_event, id: number, density: number, friction: number, restitution: number) =>
-        requireNative().setBodyMaterial(id, density, friction, restitution),
+      (_event, id: number, patch: { density?: number; friction?: number; restitution?: number }, sceneEpoch?: number) =>
+        requireNative().setBodyMaterial(id, patch, sceneEpoch),
     );
     ipcMain.handle(
       'physim:setBodyAppearance',
-      (_event, id: number, color: { r: number; g: number; b: number }, showBorder: boolean, text: string) =>
-        requireNative().setBodyAppearance(id, color, showBorder, text),
+      (
+        _event,
+        id: number,
+        patch: { color?: { r: number; g: number; b: number }; showBorder?: boolean; text?: string },
+        sceneEpoch?: number,
+      ) => requireNative().setBodyAppearance(id, patch, sceneEpoch),
     );
     ipcMain.handle('physim:captureScene', () => requireNative().captureScene());
     ipcMain.on('physim:cameraReply', (_event, camera: SceneCamera) => {

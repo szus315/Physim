@@ -54,6 +54,7 @@ export class SandboxRuntime {
   private visualNote = '';
   private paused = false;
   private onHud: ((state: SandboxHudState) => void) | null = null;
+  private onSceneReplace: (() => void) | null = null;
   private previewLabelEl: HTMLElement | null = null;
 
   constructor() {
@@ -69,6 +70,7 @@ export class SandboxRuntime {
       onSaveScene: () => void;
       onSaveSceneAs: () => void;
       onContextMenu: (clientX: number, clientY: number, worldX: number, worldY: number) => void;
+      onSceneReplace?: () => void;
     },
   ): Promise<void> {
     this.onHud = onHud;
@@ -105,6 +107,7 @@ export class SandboxRuntime {
       onSaveScene: sessionHandlers.onSaveScene,
       onSaveSceneAs: sessionHandlers.onSaveSceneAs,
     });
+    this.onSceneReplace = sessionHandlers.onSceneReplace ?? null;
     this.input.attach();
     this.running = true;
     requestAnimationFrame(() => {
@@ -234,18 +237,10 @@ export class SandboxRuntime {
     }
     this.profiler.beginFrame();
     try {
-      const generation = await this.gateway.staticGeneration();
-      let staticChanged = false;
-      if (generation !== this.scene.staticGeneration) {
-        const previousIds = this.scene.staticBodies.map((body) => body.id).join(',');
-        const scene = await this.gateway.loadStaticScene();
-        this.scene.replaceStaticScene(scene.generation, scene.bodies);
-        const nextIds = scene.bodies.map((body) => body.id).join(',');
-        if (previousIds !== nextIds) {
-          this.fitted = false;
-        }
-        staticChanged = true;
-      }
+      const previousIds = this.scene.staticBodies.map((body) => body.id).join(',');
+      const previousEpoch = this.scene.sceneEpoch;
+      const frame = await this.gateway.loadFrame(this.scene.staticGeneration < 0 ? 0 : this.scene.staticGeneration);
+      const applied = this.scene.applyFrame(frame.snapshot, frame.staticScene, frame.sceneEpoch);
       const visualNow = performance.now();
       if (visualNow - this.visualStamp > 120) {
         this.visualStamp = visualNow;
@@ -268,18 +263,38 @@ export class SandboxRuntime {
           // Visual status is optional outside benchmark mode.
         }
       }
-      const snapshot = await this.gateway.loadSnapshot();
-      this.scene.replaceSnapshot(snapshot);
-      this.editor.paused = snapshot.header.paused;
-      this.paused = snapshot.header.paused;
-      if (!this.fitted && snapshot.header.bodyCount > 0) {
-        this.applyFit();
-      }
-      this.renderer.draw(this.camera, this.scene.staticBodies, snapshot, this.editor.overlay());
-      const now = performance.now();
-      if (staticChanged || now - this.hudStamp > 120) {
-        this.hudStamp = now;
-        this.emitHud();
+      if (!applied || !this.scene.snapshot) {
+        this.renderer.draw(
+          this.camera,
+          this.scene.staticBodies,
+          this.scene.snapshot,
+          this.editor.overlay(),
+          this.scene.staticGeneration,
+        );
+      } else {
+        this.commands.sceneEpoch = this.scene.sceneEpoch;
+        if (previousEpoch !== 0 && this.scene.sceneEpoch !== previousEpoch) {
+          this.editor.select(null);
+          this.editor.cancelAction();
+          this.onSceneReplace?.();
+        }
+        const nextIds = this.scene.staticBodies.map((body) => body.id).join(',');
+        const staticChanged = previousIds !== nextIds || frame.staticScene !== null;
+        if (previousIds !== nextIds) {
+          this.fitted = false;
+        }
+        const snapshot = this.scene.snapshot;
+        this.editor.paused = snapshot.header.paused;
+        this.paused = snapshot.header.paused;
+        if (!this.fitted && snapshot.header.bodyCount > 0) {
+          this.applyFit();
+        }
+        this.renderer.draw(this.camera, this.scene.staticBodies, snapshot, this.editor.overlay(), this.scene.staticGeneration);
+        const now = performance.now();
+        if (staticChanged || now - this.hudStamp > 120) {
+          this.hudStamp = now;
+          this.emitHud();
+        }
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

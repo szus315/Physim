@@ -59,7 +59,7 @@ export function MaterialDialogBody({
   onAppearance,
 }: {
   body: StaticBody;
-  onMaterial: (density: number, friction: number, restitution: number) => void;
+  onMaterial: (patch: { density?: number; friction?: number; restitution?: number }) => void;
   onAppearance: (color: { r: number; g: number; b: number }) => void;
 }) {
   const area = Math.max(1e-8, bodyArea(body));
@@ -75,7 +75,7 @@ export function MaterialDialogBody({
             data-preset={preset.id}
             onClick={() => {
               onAppearance(hexToRgb(preset.color));
-              onMaterial(preset.density, preset.friction, preset.restitution);
+              onMaterial({ density: preset.density, friction: preset.friction, restitution: preset.restitution });
             }}
           >
             <span className="swatch" style={{ background: preset.color }} />
@@ -92,7 +92,7 @@ export function MaterialDialogBody({
         sliderMin={0}
         step={0.01}
         sliderMax={25}
-        onChange={(density) => onMaterial(Math.max(0.001, density), body.friction, body.restitution)}
+        onChange={(density) => onMaterial({ density: Math.max(0.001, density) })}
       />
       <PropertyField
         field="mass"
@@ -103,7 +103,7 @@ export function MaterialDialogBody({
         sliderMin={0}
         step={0.01}
         sliderMax={Math.max(50, mass * 1.25)}
-        onChange={(nextMass) => onMaterial(Math.max(0.001, nextMass / area), body.friction, body.restitution)}
+        onChange={(nextMass) => onMaterial({ density: Math.max(0.001, nextMass / area) })}
       />
       <PropertyField
         field="friction"
@@ -111,7 +111,7 @@ export function MaterialDialogBody({
         value={body.friction}
         min={0}
         sliderMax={2}
-        onChange={(friction) => onMaterial(body.density, friction, body.restitution)}
+        onChange={(friction) => onMaterial({ friction })}
       />
       <PropertyField
         field="restitution"
@@ -120,7 +120,7 @@ export function MaterialDialogBody({
         min={0}
         max={1}
         sliderMax={1}
-        onChange={(restitution) => onMaterial(body.density, body.friction, Math.min(1, restitution))}
+        onChange={(restitution) => onMaterial({ restitution: Math.min(1, restitution) })}
       />
       <p className="muted">
         Масса = плотность × площадь.

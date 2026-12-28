@@ -4,6 +4,11 @@ const api = {
   getSnapshot: (): Promise<ArrayBuffer> => ipcRenderer.invoke('physim:getSnapshot'),
   getStaticScene: (): Promise<ArrayBuffer> => ipcRenderer.invoke('physim:getStaticScene'),
   getStaticGeneration: (): Promise<number> => ipcRenderer.invoke('physim:getStaticGeneration'),
+  getFrame: (
+    knownGeneration: number,
+  ): Promise<{ snapshot: ArrayBuffer; staticScene: ArrayBuffer | null; sceneEpoch: number }> =>
+    ipcRenderer.invoke('physim:getFrame', knownGeneration),
+  getSceneEpoch: (): Promise<number> => ipcRenderer.invoke('physim:getSceneEpoch'),
   setPaused: (paused: boolean): Promise<void> => ipcRenderer.invoke('physim:setPaused', paused),
   stepOnce: (): Promise<void> => ipcRenderer.invoke('physim:stepOnce'),
   resetScene: (): Promise<void> => ipcRenderer.invoke('physim:resetScene'),
@@ -16,32 +21,40 @@ const api = {
     workerAuto: boolean;
     workerCount: number;
   }): Promise<void> => ipcRenderer.invoke('physim:setParams', params),
-  pointerDown: (x: number, y: number): Promise<void> => ipcRenderer.invoke('physim:pointerDown', x, y),
-  pointerMove: (x: number, y: number): Promise<void> => ipcRenderer.invoke('physim:pointerMove', x, y),
-  pointerUp: (): Promise<void> => ipcRenderer.invoke('physim:pointerUp'),
-  cancelDrag: (): Promise<void> => ipcRenderer.invoke('physim:cancelDrag'),
-  spawnBody: (desc: {
-    shape: number;
-    kind: number;
-    x: number;
-    y: number;
-    angle?: number;
-    radius?: number;
-    halfWidth?: number;
-    halfHeight?: number;
-  }): Promise<number> => ipcRenderer.invoke('physim:spawnBody', desc),
-  destroyBody: (id: number): Promise<boolean> => ipcRenderer.invoke('physim:destroyBody', id),
-  setBodyTransform: (id: number, x: number, y: number, angle: number): Promise<boolean> =>
-    ipcRenderer.invoke('physim:setBodyTransform', id, x, y, angle),
-  setBodyKind: (id: number, kind: number): Promise<boolean> => ipcRenderer.invoke('physim:setBodyKind', id, kind),
-  setBodyMaterial: (id: number, density: number, friction: number, restitution: number): Promise<boolean> =>
-    ipcRenderer.invoke('physim:setBodyMaterial', id, density, friction, restitution),
+  pointerDown: (x: number, y: number, sceneEpoch?: number): Promise<void> =>
+    ipcRenderer.invoke('physim:pointerDown', x, y, sceneEpoch),
+  pointerMove: (x: number, y: number, sceneEpoch?: number): Promise<void> =>
+    ipcRenderer.invoke('physim:pointerMove', x, y, sceneEpoch),
+  pointerUp: (sceneEpoch?: number): Promise<void> => ipcRenderer.invoke('physim:pointerUp', sceneEpoch),
+  cancelDrag: (sceneEpoch?: number): Promise<void> => ipcRenderer.invoke('physim:cancelDrag', sceneEpoch),
+  spawnBody: (
+    desc: {
+      shape: number;
+      kind: number;
+      x: number;
+      y: number;
+      angle?: number;
+      radius?: number;
+      halfWidth?: number;
+      halfHeight?: number;
+    },
+    sceneEpoch?: number,
+  ): Promise<number> => ipcRenderer.invoke('physim:spawnBody', desc, sceneEpoch),
+  destroyBody: (id: number, sceneEpoch?: number): Promise<boolean> => ipcRenderer.invoke('physim:destroyBody', id, sceneEpoch),
+  setBodyTransform: (id: number, x: number, y: number, angle: number, sceneEpoch?: number): Promise<boolean> =>
+    ipcRenderer.invoke('physim:setBodyTransform', id, x, y, angle, sceneEpoch),
+  setBodyKind: (id: number, kind: number, sceneEpoch?: number): Promise<boolean> =>
+    ipcRenderer.invoke('physim:setBodyKind', id, kind, sceneEpoch),
+  setBodyMaterial: (
+    id: number,
+    patch: { density?: number; friction?: number; restitution?: number },
+    sceneEpoch?: number,
+  ): Promise<boolean> => ipcRenderer.invoke('physim:setBodyMaterial', id, patch, sceneEpoch),
   setBodyAppearance: (
     id: number,
-    color: { r: number; g: number; b: number },
-    showBorder: boolean,
-    text: string,
-  ): Promise<boolean> => ipcRenderer.invoke('physim:setBodyAppearance', id, color, showBorder, text),
+    patch: { color?: { r: number; g: number; b: number }; showBorder?: boolean; text?: string },
+    sceneEpoch?: number,
+  ): Promise<boolean> => ipcRenderer.invoke('physim:setBodyAppearance', id, patch, sceneEpoch),
   captureScene: (): Promise<unknown> => ipcRenderer.invoke('physim:captureScene'),
   startVisualSuite: (suite: string, outputRoot: string): Promise<void> =>
     ipcRenderer.invoke('physim:startVisualSuite', suite, outputRoot),

@@ -222,7 +222,11 @@ try {
     loadDemoScene: () => {
       current = structuredClone(sampleCapture);
     },
-    setPaused: () => {},
+    paused: false,
+    setPaused: (paused) => {
+      native.paused = paused;
+    },
+    isPaused: () => native.paused,
   };
 
   const userData = path.join(tempRoot, 'user');

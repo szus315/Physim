@@ -82,12 +82,25 @@ export class PixiWebglRenderer {
     return { width: this.cssWidth, height: this.cssHeight };
   }
 
-  draw(camera: Camera, staticBodies: StaticBody[], snapshot: Snapshot | null, editor?: EditorOverlayState): void {
+  draw(
+    camera: Camera,
+    staticBodies: StaticBody[],
+    snapshot: Snapshot | null,
+    editor?: EditorOverlayState,
+    staticGeneration?: number,
+  ): void {
     const started = performance.now();
     this.drawCallCount = 0;
     this.syncCamera(camera);
     this.shapes.setPixelsPerMeter(camera.pixelsPerMeter);
     this.syncGrid(camera);
+    const bodiesGeneration = staticGeneration ?? snapshot?.header.staticGeneration ?? this.staticGeneration;
+    if (snapshot && bodiesGeneration !== snapshot.header.staticGeneration) {
+      this.lastTransformMs = performance.now() - started;
+      this.app?.render();
+      this.lastDrawCalls = this.hookedGl ? this.drawCallCount : null;
+      return;
+    }
     if (snapshot && snapshot.header.staticGeneration !== this.staticGeneration) {
       this.rebuildBodies(staticBodies, snapshot.header.staticGeneration);
     }

@@ -6,13 +6,27 @@ export class SceneModel {
   staticBodies: StaticBody[] = [];
   staticGeneration = -1;
   snapshot: Snapshot | null = null;
+  sceneEpoch = 0;
 
   replaceStaticScene(generation: number, bodies: StaticBody[]): void {
     this.staticGeneration = generation;
     this.staticBodies = bodies;
   }
 
-  replaceSnapshot(snapshot: Snapshot): void {
+  applyFrame(
+    snapshot: Snapshot,
+    staticScene: { generation: number; bodies: StaticBody[] } | null,
+    sceneEpoch: number,
+  ): boolean {
+    const nextGeneration = staticScene ? staticScene.generation : this.staticGeneration;
+    if (snapshot.header.staticGeneration !== nextGeneration) {
+      return false;
+    }
+    if (staticScene) {
+      this.replaceStaticScene(staticScene.generation, staticScene.bodies);
+    }
+    this.sceneEpoch = sceneEpoch;
     this.snapshot = snapshot;
+    return true;
   }
 }
