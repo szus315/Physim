@@ -21,7 +21,8 @@ npm run benchmark:research
 `benchmark:visual` — наблюдение автоматических сценариев в окне; после завершения открывается обычная песочница.  
 `benchmark:compare` — сравнение последнего запуска с `benchmark-results/baseline`.  
 `benchmark:research-quick` — сокращённая матрица исследования пределов backend.  
-`benchmark:research` — подробное исследование: потоки, частота, sleeping и CCD, не менее 5 повторов. Research-запуски не перезаписывают baseline.
+`benchmark:research` — подробное исследование: потоки, частота, sleeping и CCD, не менее 5 повторов. Research-запуски не перезаписывают baseline.  
+`benchmark:renderer` — сравнение Canvas 2D и PixiJS WebGL на подготовленных snapshots. Результаты: [RENDERER.md](RENDERER.md).
 
 Прямой CLI headless runner:
 

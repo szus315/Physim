@@ -11,7 +11,7 @@ React UI
       -> SimulationCommands  -> Electron IPC -> native addon -> Simulation commands
       -> PhysicsGateway      -> snapshots
       -> SceneModel
-      -> SceneRenderer (Canvas 2D | PixiJS WebGL)
+      -> SceneRenderer (PixiJS 8 WebGL по умолчанию | Canvas 2D для сравнения)
       -> Camera
       -> PerformanceProfiler
 ```
@@ -49,6 +49,7 @@ React UI
 - JavaScript-скрипты должны вызывать тот же command API.
 - Альтернативный physics backend реализует `PhysicsGateway` + command facade и тот же snapshot contract.
 - Новый renderer реализует `SceneRenderer` и читает `SceneModel`.
+- Основной renderer выбирается измерением `npm run benchmark:renderer`, а не предположением. Canvas 2D остаётся доступен через `?renderer=canvas2d`.
 
 ## Правила файлов
 

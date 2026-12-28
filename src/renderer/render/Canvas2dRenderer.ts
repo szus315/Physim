@@ -58,10 +58,12 @@ export class Canvas2dRenderer implements SceneRenderer {
       return;
     }
 
+    const transformStarted = performance.now();
     this.dynamicById.clear();
     for (const body of snapshot.bodies) {
       this.dynamicById.set(body.id, body);
     }
+    this.lastTransformMs = performance.now() - transformStarted;
 
     for (const desc of staticBodies) {
       const state = this.dynamicById.get(desc.id);
@@ -85,7 +87,7 @@ export class Canvas2dRenderer implements SceneRenderer {
       ctx.arc(a.x, a.y, 4, 0, Math.PI * 2);
       ctx.fill();
     }
-    this.lastTransformMs = performance.now() - started;
+    void started;
   }
 
   destroy(): void {

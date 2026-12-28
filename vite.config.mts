@@ -12,6 +12,12 @@ export default defineConfig({
   build: {
     outDir: path.resolve(rootDir, 'dist'),
     emptyOutDir: true,
+    rollupOptions: {
+      input: {
+        main: path.resolve(rootDir, 'src/renderer/index.html'),
+        rendererBench: path.resolve(rootDir, 'src/renderer/renderer-bench.html'),
+      },
+    },
   },
   server: {
     port: 5173,

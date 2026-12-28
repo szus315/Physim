@@ -38,8 +38,14 @@ function loadNative(): NativeAddon {
   throw new Error('Не удалось загрузить native physics addon physim_native.node');
 }
 
-const native = loadNative();
+const renderBench = process.env.PHYSIM_RENDER_BENCH === '1';
+const native = renderBench ? null : loadNative();
 let mainWindow: BrowserWindow | null = null;
+
+function rendererQuery(): Record<string, string> {
+  const renderer = process.env.PHYSIM_RENDERER;
+  return renderer ? { renderer } : {};
+}
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -60,10 +66,53 @@ function createWindow(): void {
   });
 
   const dev = process.env.PHYSIM_DEV === '1';
-  if (dev) {
-    void mainWindow.loadURL('http://127.0.0.1:5173');
+  if (renderBench) {
+    const query = process.env.PHYSIM_RENDER_BENCH_ARGS || '';
+    let polling = false;
+    const startPoll = (): void => {
+      if (polling) {
+        return;
+      }
+      polling = true;
+      void pollRenderBench();
+    };
+    mainWindow.webContents.on('console-message', (details) => {
+      const outDir = process.env.PHYSIM_RENDER_BENCH_OUT;
+      if (outDir) {
+        fs.mkdirSync(outDir, { recursive: true });
+        fs.appendFileSync(path.join(outDir, 'console.log'), `${details.message}\n`);
+      }
+    });
+    mainWindow.webContents.on('did-fail-load', (_event, code, desc) => {
+      const outDir = process.env.PHYSIM_RENDER_BENCH_OUT;
+      if (outDir) {
+        fs.mkdirSync(outDir, { recursive: true });
+        fs.appendFileSync(path.join(outDir, 'console.log'), `did-fail-load ${code} ${desc}\n`);
+      }
+    });
+    mainWindow.webContents.on('render-process-gone', (_event, details) => {
+      const outDir = process.env.PHYSIM_RENDER_BENCH_OUT;
+      if (outDir) {
+        fs.mkdirSync(outDir, { recursive: true });
+        fs.writeFileSync(path.join(outDir, 'error.json'), JSON.stringify({ error: details.reason }, null, 2));
+      }
+    });
+    mainWindow.webContents.on('did-finish-load', startPoll);
+    if (dev) {
+      void mainWindow.loadURL(`http://127.0.0.1:5173/renderer-bench.html${query ? `?${query}` : ''}`);
+    } else {
+      void mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'renderer-bench.html'), {
+        search: query,
+      });
+    }
+    setTimeout(startPoll, 1000);
+  } else if (dev) {
+    const params = new URLSearchParams(rendererQuery()).toString();
+    void mainWindow.loadURL(`http://127.0.0.1:5173${params ? `?${params}` : ''}`);
   } else {
-    void mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+    void mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
+      query: rendererQuery(),
+    });
   }
 
   if (process.env.PHYSIM_AUTOTEST === '1') {
@@ -75,7 +124,7 @@ function createWindow(): void {
   }
 
   mainWindow.on('blur', () => {
-    native.cancelDrag();
+    native?.cancelDrag();
   });
   mainWindow.webContents.on('before-input-event', (_event, input) => {
     if (input.type === 'keyDown' && input.key === 'F12') {
@@ -85,6 +134,39 @@ function createWindow(): void {
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+}
+
+async function pollRenderBench(): Promise<void> {
+  const started = Date.now();
+  const outDir = process.env.PHYSIM_RENDER_BENCH_OUT || path.join(__dirname, '..', 'benchmark-results');
+  let lastProgress = '';
+  fs.mkdirSync(outDir, { recursive: true });
+  while (Date.now() - started < 45 * 60 * 1000) {
+    let state: { done?: boolean; error?: string; progress?: string; report?: unknown } | null = null;
+    try {
+      state = (await mainWindow?.webContents.executeJavaScript('window.__PHYSIM_RENDER_BENCH__ || null')) as
+        | { done?: boolean; error?: string; progress?: string; report?: unknown }
+        | null;
+      if (state && !state.done && state.progress && state.progress !== lastProgress) {
+        lastProgress = state.progress;
+        fs.appendFileSync(path.join(outDir, 'progress.log'), `${new Date().toISOString()} ${state.progress}\n`);
+      }
+    } catch {
+      state = null;
+    }
+    if (state?.done) {
+      if (state.error) {
+        fs.writeFileSync(path.join(outDir, 'error.json'), JSON.stringify({ error: state.error }, null, 2));
+        app.exit(1);
+        return;
+      }
+      fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify(state.report, null, 2));
+      app.quit();
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  app.exit(1);
 }
 
 function readSnapshot(buffer: Buffer): {
@@ -114,6 +196,9 @@ function readSnapshot(buffer: Buffer): {
 async function runAutotest(): Promise<void> {
   const result: Record<string, unknown> = { ok: false };
   try {
+    if (!native) {
+      throw new Error('native addon is required for autotest');
+    }
     const before = readSnapshot(native.getSnapshot());
     const target = before.bodies.find((body) => (body.flags & 4) === 0 && body.y > 1.0);
     if (!target) {
@@ -179,44 +264,53 @@ async function runAutotest(): Promise<void> {
   app.quit();
 }
 
-app.whenReady().then(() => {
-  native.start();
-  if (process.env.PHYSIM_VISUAL === '1') {
-    native.startVisualSuite(process.env.PHYSIM_VISUAL_SUITE || 'quick', 'benchmark-results');
+function requireNative(): NativeAddon {
+  if (!native) {
+    throw new Error('native physics addon is not loaded');
   }
+  return native;
+}
 
-  ipcMain.handle('physim:getSnapshot', () => native.getSnapshot());
-  ipcMain.handle('physim:getStaticScene', () => native.getStaticScene());
-  ipcMain.handle('physim:getStaticGeneration', () => native.getStaticGeneration());
-  ipcMain.handle('physim:startVisualSuite', (_event, suite: string, outputRoot: string) => {
-    native.startVisualSuite(suite, outputRoot);
-  });
-  ipcMain.handle('physim:getVisualStatus', () => native.getVisualStatus());
-  ipcMain.handle('physim:getLaunchMode', () => ({
-    visual: process.env.PHYSIM_VISUAL === '1',
-    suite: process.env.PHYSIM_VISUAL_SUITE || 'quick',
-  }));
-  ipcMain.handle('physim:setPaused', (_event, paused: boolean) => native.setPaused(paused));
-  ipcMain.handle('physim:stepOnce', () => native.stepOnce());
-  ipcMain.handle('physim:resetScene', () => native.resetScene());
-  ipcMain.handle('physim:setParams', (_event, params: Record<string, unknown>) => native.setParams(params));
-  ipcMain.handle('physim:pointerDown', (_event, x: number, y: number) => {
-    native.pointerDown(x, y);
-  });
-  ipcMain.handle('physim:pointerMove', (_event, x: number, y: number) => native.pointerMove(x, y));
-  ipcMain.handle('physim:pointerUp', () => native.pointerUp());
-  ipcMain.handle('physim:cancelDrag', () => native.cancelDrag());
+app.whenReady().then(() => {
+  if (native) {
+    native.start();
+    if (process.env.PHYSIM_VISUAL === '1') {
+      native.startVisualSuite(process.env.PHYSIM_VISUAL_SUITE || 'quick', 'benchmark-results');
+    }
+
+    ipcMain.handle('physim:getSnapshot', () => requireNative().getSnapshot());
+    ipcMain.handle('physim:getStaticScene', () => requireNative().getStaticScene());
+    ipcMain.handle('physim:getStaticGeneration', () => requireNative().getStaticGeneration());
+    ipcMain.handle('physim:startVisualSuite', (_event, suite: string, outputRoot: string) => {
+      requireNative().startVisualSuite(suite, outputRoot);
+    });
+    ipcMain.handle('physim:getVisualStatus', () => requireNative().getVisualStatus());
+    ipcMain.handle('physim:getLaunchMode', () => ({
+      visual: process.env.PHYSIM_VISUAL === '1',
+      suite: process.env.PHYSIM_VISUAL_SUITE || 'quick',
+    }));
+    ipcMain.handle('physim:setPaused', (_event, paused: boolean) => requireNative().setPaused(paused));
+    ipcMain.handle('physim:stepOnce', () => requireNative().stepOnce());
+    ipcMain.handle('physim:resetScene', () => requireNative().resetScene());
+    ipcMain.handle('physim:setParams', (_event, params: Record<string, unknown>) => requireNative().setParams(params));
+    ipcMain.handle('physim:pointerDown', (_event, x: number, y: number) => {
+      requireNative().pointerDown(x, y);
+    });
+    ipcMain.handle('physim:pointerMove', (_event, x: number, y: number) => requireNative().pointerMove(x, y));
+    ipcMain.handle('physim:pointerUp', () => requireNative().pointerUp());
+    ipcMain.handle('physim:cancelDrag', () => requireNative().cancelDrag());
+  }
 
   createWindow();
 });
 
 app.on('window-all-closed', () => {
-  native.stop();
+  native?.stop();
   if (process.platform !== 'darwin') {
     app.quit();
   }
 });
 
 app.on('before-quit', () => {
-  native.stop();
+  native?.stop();
 });
