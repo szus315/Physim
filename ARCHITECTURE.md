@@ -11,6 +11,7 @@ React UI
       -> SimulationCommands  -> Electron IPC -> native addon -> Simulation commands
       -> NativePhysicsGateway -> snapshots
       -> SceneModel
+      -> SessionController -> scene IPC -> SceneSession / files
       -> PixiWebglRenderer
       -> Camera
       -> PerformanceProfiler
@@ -22,7 +23,7 @@ React UI
 
 | Модуль | Делает | Не делает |
 | --- | --- | --- |
-| `PhysicsWorld` | Box2D world, drag joint, capture состояния | рисование, IPC, UI |
+| `PhysicsWorld` | Box2D world, drag joint, capture/load сцены | рисование, IPC, UI |
 | `Simulation` | поток симуляции, очередь команд, публикация snapshot | рендеринг |
 | `addon.cpp` / Electron preload | bindings и IPC | физические алгоритмы |
 | `NativePhysicsGateway` | чтение snapshot и static scene | команды записи |
@@ -32,6 +33,9 @@ React UI
 | `Camera` | pan/zoom/fit | физика |
 | `ViewportInput` | мышь/клавиатура | прямые вызовы Box2D |
 | `App.tsx` | панели и HUD | кадровое обновление координат |
+| `SessionController` | UI-команды сцены и таймер автосохранения | физика, запись файлов |
+| `SceneSession` | autosave, restore, recent, last manual path | renderer, физический решатель |
+| `sceneDocument` | JSON `.physcene`, валидация версии 1 | миграции несуществующих версий |
 | `benchmark` / scenarios | headless проверка того же backend | отдельная упрощённая физика |
 
 ## Потоки данных
@@ -41,6 +45,7 @@ React UI
 3. После шага публикуется бинарный snapshot.
 4. `SandboxRuntime` читает snapshot через gateway и передаёт его renderer.
 5. React получает только редкий HUD, не массив тел.
+6. Сохранение снимает согласованный `SceneCapture` на simulation thread между шагами. JSON и запись файла выполняются вне физического цикла.
 
 ## Расширение
 

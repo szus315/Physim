@@ -16,6 +16,7 @@
     "dev": "node scripts/dev.mjs",
     "start": "npm run build && electron .",
     "test:core": "node scripts/run-core-test.mjs",
+    "test:scene": "node scripts/run-scene-test.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "sandbox": "npm run dev",
     "benchmark:build": "node scripts/build-native.mjs --benchmark",
