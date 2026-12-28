@@ -48,10 +48,24 @@ export function findNinja(vsRoot) {
   return candidate && existsSync(candidate) ? candidate : null;
 }
 
+function currentPath(env) {
+  return env.PATH || env.Path || env.path || '';
+}
+
+function findGitDir() {
+  const candidates = [
+    process.env.GIT_PATH ? path.dirname(process.env.GIT_PATH) : '',
+    'C:\\Program Files\\Git\\cmd',
+    'C:\\Program Files (x86)\\Git\\cmd',
+  ].filter(Boolean);
+  return candidates.find((candidate) => existsSync(path.join(candidate, process.platform === 'win32' ? 'git.exe' : 'git'))) || null;
+}
+
 export function toolchainEnv() {
   const vsRoot = findVsRoot();
   const cmake = findCmake(vsRoot);
   const ninja = findNinja(vsRoot);
+  const gitDir = findGitDir();
   const env = { ...process.env };
   const extras = [];
   if (cmake) {
@@ -60,9 +74,12 @@ export function toolchainEnv() {
   if (ninja) {
     extras.push(path.dirname(ninja));
   }
-  if (extras.length > 0) {
-    env.PATH = `${extras.join(path.delimiter)}${path.delimiter}${env.PATH || ''}`;
+  if (gitDir) {
+    extras.push(gitDir);
   }
+  const mergedPath = extras.length > 0 ? `${extras.join(path.delimiter)}${path.delimiter}${currentPath(env)}` : currentPath(env);
+  env.PATH = mergedPath;
+  env.Path = mergedPath;
   if (cmake) {
     env.CMAKE_PATH = cmake;
   }

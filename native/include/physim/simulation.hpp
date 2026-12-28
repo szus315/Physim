@@ -1,11 +1,9 @@
 #pragma once
 
-#include "physim/benchmark.hpp"
 #include "physim/snapshot.hpp"
 #include "physim/types.hpp"
 
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -15,6 +13,10 @@
 
 namespace physim {
 
+class PhysicsWorld;
+
+// Owns the physics world on a dedicated thread. External code mutates the world
+// only through the command methods below and observes it through snapshots.
 class Simulation {
  public:
   Simulation();
@@ -66,6 +68,8 @@ class Simulation {
     std::string extra;
   };
 
+  struct VisualState;
+
   void threadMain();
   void enqueue(Command command);
   void processCommands();
@@ -78,9 +82,11 @@ class Simulation {
   void advanceVisual(float dt);
   void finishVisualSuite();
   void setVisualStatus(const std::string& json);
+  bool visualActive() const;
 
   SimulationParams params_{};
-  class PhysicsWorld* world_ = nullptr;
+  std::unique_ptr<PhysicsWorld> world_;
+  std::unique_ptr<VisualState> visual_;
 
   mutable std::mutex commandMutex_;
   std::vector<Command> commands_;
@@ -112,18 +118,6 @@ class Simulation {
   float lagMs_ = 0.0f;
   bool clockPrime_ = true;
 
-  bool visualActive_ = false;
-  bool visualThenSandbox_ = true;
-  std::string visualSuiteName_;
-  std::string visualOutputRoot_;
-  std::string visualOutputDir_;
-  std::vector<ScenarioConfig> visualConfigs_;
-  std::size_t visualIndex_ = 0;
-  int visualStep_ = 0;
-  int visualTotalSteps_ = 0;
-  std::unique_ptr<Scenario> visualScenario_;
-  std::vector<TestResult> visualTests_;
-  RepeatMetrics visualCurrent_{};
   mutable std::mutex visualMutex_;
   std::string visualStatusJson_ = "{\"active\":false,\"finished\":false}";
 };

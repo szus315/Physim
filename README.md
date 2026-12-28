@@ -2,7 +2,7 @@
 
 Прототип двумерной физической песочницы: Electron + React + нативное ядро C++20 / Box2D 3.2.
 
-Физика считается в отдельном нативном потоке с фиксированным шагом 320 Гц. Отрисовка Canvas 2D читает последнее согласованное snapshot-состояние и не участвует в шаге симуляции.
+Физика считается в отдельном нативном потоке с фиксированным шагом 320 Гц. Renderer читает последнее согласованное snapshot-состояние и не участвует в шаге симуляции.
 
 Интерактивная песочница и автоматические benchmark-тесты используют один и тот же нативный backend Box2D.
 
@@ -40,7 +40,7 @@ npm run benchmark:research-quick
 npm run benchmark:research
 ```
 
-Подробности сценариев, CLI и метрик: [BENCHMARKS.md](BENCHMARKS.md). Исследование пределов backend: [RESEARCH.md](RESEARCH.md). Инструкции для агентной оптимизации: [AGENTS.md](AGENTS.md).
+Подробности сценариев, CLI и метрик: [BENCHMARKS.md](BENCHMARKS.md). Исследование пределов backend: [RESEARCH.md](RESEARCH.md). Архитектура приложения: [ARCHITECTURE.md](ARCHITECTURE.md). Инструкции для агентной оптимизации: [AGENTS.md](AGENTS.md).
 
 Продакшен-сборка:
 
@@ -63,7 +63,7 @@ npm start
 
 - `native/` — Physics Core, demo scene, simulation loop, Node-API, headless benchmark
 - `electron/` — main process и preload с `contextIsolation`
-- `src/renderer/` — UI, camera, Canvas renderer, profiler
+- `src/renderer/` — React UI, runtime, команды, input, camera, renderer, profiler
 
 Мир Box2D принадлежит одному simulation thread. Команды изменения мира выполняются между шагами. Состояние сцены передаётся бинарными snapshot-буферами, без JSON на каждый кадр.
 

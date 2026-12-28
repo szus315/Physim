@@ -1,0 +1,58 @@
+# Архитектура Physics Sandbox
+
+Документ задаёт границы модулей. Новые инструменты редактора, соединения и скрипты должны встраиваться в эти границы, а не обходить их.
+
+## Слои
+
+```text
+React UI
+  -> SandboxRuntime
+      -> ViewportInput
+      -> SimulationCommands  -> Electron IPC -> native addon -> Simulation commands
+      -> PhysicsGateway      -> snapshots
+      -> SceneModel
+      -> SceneRenderer (Canvas 2D | PixiJS WebGL)
+      -> Camera
+      -> PerformanceProfiler
+```
+
+Физическое ядро не знает о графике и Electron. Renderer не изменяет физический мир. Любое изменение симуляции проходит через команды.
+
+## Ответственность
+
+| Модуль | Делает | Не делает |
+| --- | --- | --- |
+| `PhysicsWorld` | Box2D world, drag joint, capture состояния | рисование, IPC, UI |
+| `Simulation` | поток симуляции, очередь команд, публикация snapshot | рендеринг |
+| `addon.cpp` / Electron preload | bindings и IPC | физические алгоритмы |
+| `PhysicsGateway` | чтение snapshot и static scene | команды записи |
+| `SimulationCommands` | pause/reset/params/pointer | хранение координат тел в React |
+| `SceneModel` | последняя согласованная сцена | мутации физики |
+| `SceneRenderer` | отрисовка snapshot | изменение мира |
+| `Camera` | pan/zoom/fit | физика |
+| `ViewportInput` | мышь/клавиатура | прямые вызовы Box2D |
+| `App.tsx` | панели и HUD | кадровое обновление координат |
+| `benchmark` / scenarios | headless проверка того же backend | отдельная упрощённая физика |
+
+## Потоки данных
+
+1. UI или input вызывает `SimulationCommands`.
+2. Native `Simulation` ставит команду в очередь и выполняет её между шагами на simulation thread.
+3. После шага публикуется бинарный snapshot.
+4. `SandboxRuntime` читает snapshot через gateway и передаёт его renderer.
+5. React получает только редкий HUD, не массив тел.
+
+## Расширение
+
+- Новый инструмент редактора реализует input/command, не вызывает `PhysicsWorld`.
+- Новое соединение добавляется в native backend и появляется в snapshot/static scene.
+- JavaScript-скрипты должны вызывать тот же command API.
+- Альтернативный physics backend реализует `PhysicsGateway` + command facade и тот же snapshot contract.
+- Новый renderer реализует `SceneRenderer` и читает `SceneModel`.
+
+## Правила файлов
+
+Файлы длиннее 300–500 строк нужно проверять на смешение ответственностей. `benchmark.cpp` и `scenario.cpp` остаются крупными, потому что содержат набор измерительных сценариев, а не UI/физику/рендер в одном месте. `simulation.cpp` держит цикл потока и очередь команд; визуальный suite остаётся там же, пока он управляет тем же потоком симуляции. Не разделяйте код только ради числа строк.
+
+Не используйте React state для высокочастотных координат тел.
+Не создавайте абстракции без второй реализации или явной границы модуля.

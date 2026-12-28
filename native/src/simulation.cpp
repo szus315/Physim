@@ -1,6 +1,8 @@
 #include "physim/simulation.hpp"
 
+#include "physim/benchmark.hpp"
 #include "physim/physics_world.hpp"
+#include "physim/scenario.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -40,6 +42,23 @@ std::string jsonEscape(const std::string& in) {
   return out;
 }
 
+}  // namespace
+
+struct Simulation::VisualState {
+  bool active = false;
+  std::string suiteName;
+  std::string outputRoot;
+  std::string outputDir;
+  std::vector<ScenarioConfig> configs;
+  std::size_t index = 0;
+  int step = 0;
+  int totalSteps = 0;
+  std::unique_ptr<Scenario> scenario;
+  std::vector<TestResult> tests;
+};
+
+namespace {
+
 std::vector<ScenarioConfig> visualConfigsFor(const std::string& suiteName) {
   const bool quick = suiteName != "full";
   std::vector<ScenarioConfig> configs;
@@ -68,15 +87,13 @@ std::vector<ScenarioConfig> visualConfigsFor(const std::string& suiteName) {
 
 }  // namespace
 
-Simulation::Simulation() {
+Simulation::Simulation() : world_(std::make_unique<PhysicsWorld>()), visual_(std::make_unique<VisualState>()) {
   params_.workerAuto = true;
   params_.workerCount = hardwareWorkerHint();
-  world_ = new PhysicsWorld();
 }
 
 Simulation::~Simulation() {
   stop();
-  delete world_;
 }
 
 void Simulation::start() {
@@ -237,21 +254,25 @@ void Simulation::applyParams(const SimulationParams& params, bool rebuildWorld) 
   world_->setSleeping(params_.sleeping);
 }
 
+bool Simulation::visualActive() const {
+  return visual_ && visual_->active;
+}
+
 void Simulation::beginVisualSuite(const std::string& suiteName, const std::string& outputRoot) {
-  visualSuiteName_ = suiteName.empty() ? "quick" : suiteName;
-  visualOutputRoot_ = outputRoot.empty() ? "benchmark-results" : outputRoot;
-  visualConfigs_ = visualConfigsFor(visualSuiteName_);
-  visualIndex_ = 0;
-  visualTests_.clear();
-  visualActive_ = true;
-  visualScenario_.reset();
+  visual_->suiteName = suiteName.empty() ? "quick" : suiteName;
+  visual_->outputRoot = outputRoot.empty() ? "benchmark-results" : outputRoot;
+  visual_->configs = visualConfigsFor(visual_->suiteName);
+  visual_->index = 0;
+  visual_->tests.clear();
+  visual_->active = true;
+  visual_->scenario.reset();
   paused_.store(false);
-  if (visualConfigs_.empty()) {
+  if (visual_->configs.empty()) {
     finishVisualSuite();
     return;
   }
 
-  const ScenarioConfig& config = visualConfigs_.front();
+  const ScenarioConfig& config = visual_->configs.front();
   SimulationParams params = params_;
   params.physicsHz = config.physicsHz;
   params.substeps = config.substeps;
@@ -264,35 +285,38 @@ void Simulation::beginVisualSuite(const std::string& suiteName, const std::strin
   params_ = sanitized(params);
   world_->destroy();
   world_->createEmpty(params_);
-  visualScenario_ = createScenario(config.name);
-  if (visualScenario_) {
-    visualScenario_->setup(*world_, config);
+  visual_->scenario = createScenario(config.name);
+  if (visual_->scenario) {
+    visual_->scenario->setup(*world_, config);
   }
   publishStaticScene();
   resetProfiler();
-  visualStep_ = 0;
-  visualTotalSteps_ = std::max(1, config.warmupSteps + std::max(1, config.measureSteps));
+  visual_->step = 0;
+  visual_->totalSteps = std::max(1, config.warmupSteps + std::max(1, config.measureSteps));
   std::ostringstream status;
-  status << "{\"active\":true,\"finished\":false,\"suite\":\"" << jsonEscape(visualSuiteName_) << "\",\"scenario\":\""
-         << jsonEscape(config.name) << "\",\"index\":1,\"count\":" << visualConfigs_.size() << ",\"step\":0,\"totalSteps\":"
-         << visualTotalSteps_ << "}";
+  status << "{\"active\":true,\"finished\":false,\"suite\":\"" << jsonEscape(visual_->suiteName) << "\",\"scenario\":\""
+         << jsonEscape(config.name) << "\",\"index\":1,\"count\":" << visual_->configs.size() << ",\"step\":0,\"totalSteps\":"
+         << visual_->totalSteps << "}";
   setVisualStatus(status.str());
 }
 
 void Simulation::advanceVisual(float dt) {
-  if (!visualActive_ || visualIndex_ >= visualConfigs_.size()) {
+  if (!visualActive() || visual_->index >= visual_->configs.size()) {
     return;
   }
-  const ScenarioConfig& config = visualConfigs_[visualIndex_];
-  if (visualScenario_) {
-    visualScenario_->beforeStep(*world_, visualStep_, dt);
+  const ScenarioConfig& config = visual_->configs[visual_->index];
+  if (visual_->scenario) {
+    visual_->scenario->beforeStep(*world_, visual_->step, dt);
   }
   world_->step(dt, config.substeps);
+  if (visual_->scenario) {
+    visual_->scenario->afterStep(*world_, visual_->step, dt);
+  }
   simTime_ += dt;
   stepIndex_ += 1;
-  visualStep_ += 1;
+  visual_->step += 1;
 
-  if (visualStep_ < visualTotalSteps_) {
+  if (visual_->step < visual_->totalSteps) {
     return;
   }
 
@@ -305,22 +329,22 @@ void Simulation::advanceVisual(float dt) {
   metrics.contacts = world_->contactCount();
   metrics.workerCount = world_->workerCount();
   metrics.box2dBytes = world_->box2dBytes();
-  if (visualScenario_) {
-    metrics.correctness = visualScenario_->evaluate(*world_, config);
+  if (visual_->scenario) {
+    metrics.correctness = visual_->scenario->evaluate(*world_, config);
   }
   test.repeats.push_back(metrics);
   test.aggregated = metrics;
   test.correctnessPassed = metrics.correctness.passed;
-  visualTests_.push_back(test);
+  visual_->tests.push_back(test);
 
-  visualIndex_ += 1;
-  visualScenario_.reset();
-  if (visualIndex_ >= visualConfigs_.size()) {
+  visual_->index += 1;
+  visual_->scenario.reset();
+  if (visual_->index >= visual_->configs.size()) {
     finishVisualSuite();
     return;
   }
 
-  const ScenarioConfig& next = visualConfigs_[visualIndex_];
+  const ScenarioConfig& next = visual_->configs[visual_->index];
   SimulationParams params = params_;
   params.physicsHz = next.physicsHz;
   params.substeps = next.substeps;
@@ -333,39 +357,39 @@ void Simulation::advanceVisual(float dt) {
   params_ = sanitized(params);
   world_->destroy();
   world_->createEmpty(params_);
-  visualScenario_ = createScenario(next.name);
-  if (visualScenario_) {
-    visualScenario_->setup(*world_, next);
+  visual_->scenario = createScenario(next.name);
+  if (visual_->scenario) {
+    visual_->scenario->setup(*world_, next);
   }
   publishStaticScene();
   resetProfiler();
-  visualStep_ = 0;
-  visualTotalSteps_ = std::max(1, next.warmupSteps + std::max(1, next.measureSteps));
+  visual_->step = 0;
+  visual_->totalSteps = std::max(1, next.warmupSteps + std::max(1, next.measureSteps));
   std::ostringstream status;
-  status << "{\"active\":true,\"finished\":false,\"suite\":\"" << jsonEscape(visualSuiteName_) << "\",\"scenario\":\""
-         << jsonEscape(next.name) << "\",\"index\":" << (visualIndex_ + 1) << ",\"count\":" << visualConfigs_.size()
-         << ",\"step\":0,\"totalSteps\":" << visualTotalSteps_ << "}";
+  status << "{\"active\":true,\"finished\":false,\"suite\":\"" << jsonEscape(visual_->suiteName) << "\",\"scenario\":\""
+         << jsonEscape(next.name) << "\",\"index\":" << (visual_->index + 1) << ",\"count\":" << visual_->configs.size()
+         << ",\"step\":0,\"totalSteps\":" << visual_->totalSteps << "}";
   setVisualStatus(status.str());
 }
 
 void Simulation::finishVisualSuite() {
   SuiteResult suite;
-  suite.suiteName = visualSuiteName_ + "-visual";
-  suite.tests = visualTests_;
+  suite.suiteName = visual_->suiteName + "-visual";
+  suite.tests = visual_->tests;
   suite.correctnessPassed = true;
   for (const TestResult& test : suite.tests) {
     if (!test.correctnessPassed) {
       suite.correctnessPassed = false;
     }
   }
-  visualOutputDir_ = makeRunDir(visualOutputRoot_, suite.suiteName);
-  writeSuiteArtifacts(suite, visualOutputDir_);
-  visualActive_ = false;
-  visualScenario_.reset();
+  visual_->outputDir = makeRunDir(visual_->outputRoot, suite.suiteName);
+  writeSuiteArtifacts(suite, visual_->outputDir);
+  visual_->active = false;
+  visual_->scenario.reset();
   recreateWorld();
   std::ostringstream status;
   status << "{\"active\":false,\"finished\":true,\"correctness\":" << (suite.correctnessPassed ? "true" : "false")
-         << ",\"outputDir\":\"" << jsonEscape(visualOutputDir_) << "\",\"tests\":" << suite.tests.size() << "}";
+         << ",\"outputDir\":\"" << jsonEscape(visual_->outputDir) << "\",\"tests\":" << suite.tests.size() << "}";
   setVisualStatus(status.str());
 }
 
@@ -389,7 +413,7 @@ void Simulation::processCommands() {
         singleStep_.store(true);
         break;
       case CommandType::Reset:
-        if (visualActive_) {
+        if (visualActive()) {
           break;
         }
         world_->rebuildDemoScene();
@@ -397,12 +421,12 @@ void Simulation::processCommands() {
         resetProfiler();
         break;
       case CommandType::SetParams:
-        if (!visualActive_) {
+        if (!visualActive()) {
           applyParams(command.params, false);
         }
         break;
       case CommandType::PointerDown:
-        if (!visualActive_) {
+        if (!visualActive()) {
           world_->pointerDown(command.x, command.y);
         }
         break;
@@ -426,7 +450,7 @@ void Simulation::processCommands() {
     y = pointerY_;
     pointerDirty_ = false;
   }
-  if (dirty && !visualActive_) {
+  if (dirty && !visualActive()) {
     world_->pointerMove(x, y);
   }
 }
@@ -511,7 +535,7 @@ void Simulation::threadMain() {
       clockPrime_ = false;
     }
 
-    if (paused && !doSingle && !visualActive_) {
+    if (paused && !doSingle && !visualActive()) {
       achievedHz_ *= 0.9f;
       achievedSpeed_ = 0.0f;
       lagMs_ = 0.0f;
@@ -528,7 +552,7 @@ void Simulation::threadMain() {
     lastWall = now;
 
     int steps = 0;
-    if (visualActive_) {
+    if (visualActive()) {
       const auto stepBegin = Clock::now();
       advanceVisual(dt);
       lastStepMs = static_cast<float>(secondsSince(stepBegin, Clock::now()) * 1000.0);

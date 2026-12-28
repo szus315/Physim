@@ -82,14 +82,41 @@ std::string trimCopy(std::string value) {
   return value.substr(start);
 }
 
-std::string runGit(const char* args) {
-  const std::string command = std::string("git ") + args;
-  FILE* pipe =
+std::string gitExecutable() {
 #ifdef _WIN32
-      _popen(command.c_str(), "r");
-#else
-      popen(command.c_str(), "r");
+  const char* candidates[] = {
+      "C:\\Program Files\\Git\\cmd\\git.exe",
+      "C:\\Program Files (x86)\\Git\\cmd\\git.exe",
+  };
+  for (const char* candidate : candidates) {
+    if (GetFileAttributesA(candidate) != INVALID_FILE_ATTRIBUTES) {
+      return candidate;
+    }
+  }
 #endif
+  return "git";
+}
+
+FILE* openGitPipe(const char* args) {
+  const std::string exe = gitExecutable();
+  const std::string command = exe.find(' ') == std::string::npos ? exe + " " + args : "\"" + exe + "\" " + args;
+#ifdef _WIN32
+  return _popen(command.c_str(), "r");
+#else
+  return popen(command.c_str(), "r");
+#endif
+}
+
+int closeGitPipe(FILE* pipe) {
+#ifdef _WIN32
+  return _pclose(pipe);
+#else
+  return pclose(pipe);
+#endif
+}
+
+std::string runGit(const char* args) {
+  FILE* pipe = openGitPipe(args);
   if (!pipe) {
     return {};
   }
@@ -98,12 +125,7 @@ std::string runGit(const char* args) {
   while (fgets(buf, sizeof(buf), pipe)) {
     out += buf;
   }
-#ifdef _WIN32
-  const int status = _pclose(pipe);
-#else
-  const int status = pclose(pipe);
-#endif
-  if (status != 0) {
+  if (closeGitPipe(pipe) != 0) {
     return {};
   }
   return trimCopy(out);
@@ -115,23 +137,13 @@ std::string gitCommit() {
 }
 
 bool gitDirty() {
-  FILE* pipe =
-#ifdef _WIN32
-      _popen("git status --porcelain", "r");
-#else
-      popen("git status --porcelain", "r");
-#endif
+  FILE* pipe = openGitPipe("status --porcelain");
   if (!pipe) {
     return true;
   }
   char buf[256] = {};
   const bool dirty = fgets(buf, sizeof(buf), pipe) != nullptr;
-#ifdef _WIN32
-  const int status = _pclose(pipe);
-#else
-  const int status = pclose(pipe);
-#endif
-  if (status != 0) {
+  if (closeGitPipe(pipe) != 0) {
     return true;
   }
   return dirty;

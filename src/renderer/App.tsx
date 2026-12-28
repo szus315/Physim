@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera } from './camera';
-import { CommunicationLayer } from './communication';
-import { PerformanceProfiler } from './profiler';
-import { SceneRenderer } from './sceneRenderer';
-import { SimulationController, type SimulationUiParams } from './simulationController';
-import type { SnapshotHeader, StaticBody } from './protocol';
+import { type SimulationUiParams } from './commands/SimulationCommands';
+import type { SnapshotHeader } from './protocol';
+import { Canvas2dRenderer } from './render/Canvas2dRenderer';
+import { SandboxRuntime, type SandboxHudState } from './runtime/SandboxRuntime';
 
 const defaultParams: SimulationUiParams = {
   physicsHz: 320,
@@ -17,231 +15,39 @@ const defaultParams: SimulationUiParams = {
 };
 
 export function App() {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const hostRef = useRef<HTMLElement | null>(null);
+  const runtimeRef = useRef<SandboxRuntime | null>(null);
   const [params, setParams] = useState<SimulationUiParams>(defaultParams);
   const [paused, setPaused] = useState(false);
-  const [hud, setHud] = useState({
+  const [hud, setHud] = useState<SandboxHudState>({
     fps: 0,
     frameMs: 0,
-    header: null as SnapshotHeader | null,
-    error: '' as string,
+    header: null,
+    error: '',
+    paused: false,
   });
 
   const paramsRef = useRef(params);
   paramsRef.current = params;
-  const pausedRef = useRef(paused);
-  pausedRef.current = paused;
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) {
+    const host = hostRef.current;
+    if (!host) {
       return;
     }
-
-    const renderer = new SceneRenderer(canvas);
-    const camera = new Camera();
-    const profiler = new PerformanceProfiler();
-    const comms = new CommunicationLayer();
-    const controller = new SimulationController();
-    let staticBodies: StaticBody[] = [];
-    let staticGeneration = -1;
-    let latestSnapshot = null as Awaited<ReturnType<CommunicationLayer['loadSnapshot']>> | null;
-    let running = true;
-    let dragging = false;
-    let panning = false;
-    let lastPanX = 0;
-    let lastPanY = 0;
-    let fitted = false;
-    let hudStamp = 0;
-    let visualNote = '';
-
-    renderer.resize();
-
-    const applyFit = () => {
-      const header = latestSnapshot?.header;
-      const size = renderer.size;
-      if (header) {
-        camera.fitBounds(header.boundsMinX, header.boundsMinY, header.boundsMaxX, header.boundsMaxY, size.width, size.height);
-      } else {
-        camera.fitBounds(-13.5, -1.6, 13.5, 15, size.width, size.height);
-      }
-      fitted = true;
-    };
-
-    const worldFromEvent = (event: PointerEvent | WheelEvent) => {
-      const rect = canvas.getBoundingClientRect();
-      const size = renderer.size;
-      return camera.screenToWorld(event.clientX - rect.left, event.clientY - rect.top, size.width, size.height);
-    };
-
-    const onPointerDown = (event: PointerEvent) => {
-      try {
-        canvas.setPointerCapture(event.pointerId);
-      } catch {
-        // Synthetic or already-released pointers may not support capture.
-      }
-      if (event.button === 1) {
-        panning = true;
-        lastPanX = event.clientX;
-        lastPanY = event.clientY;
-        event.preventDefault();
-        return;
-      }
-      if (event.button === 0) {
-        const world = worldFromEvent(event);
-        dragging = true;
-        controller.pointerDown(world.x, world.y);
-      }
-    };
-
-    const onPointerMove = (event: PointerEvent) => {
-      if (panning) {
-        camera.panPixels(event.clientX - lastPanX, event.clientY - lastPanY);
-        lastPanX = event.clientX;
-        lastPanY = event.clientY;
-        return;
-      }
-      if (dragging) {
-        const world = worldFromEvent(event);
-        controller.pointerMove(world.x, world.y);
-      }
-    };
-
-    const endPointer = () => {
-      if (dragging) {
-        controller.pointerUp();
-      }
-      dragging = false;
-      panning = false;
-    };
-
-    const onPointerCancel = () => {
-      controller.cancelDrag();
-      dragging = false;
-      panning = false;
-    };
-
-    const onWheel = (event: WheelEvent) => {
-      event.preventDefault();
-      const rect = canvas.getBoundingClientRect();
-      const size = renderer.size;
-      const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
-      camera.zoomAt(event.clientX - rect.left, event.clientY - rect.top, size.width, size.height, factor);
-    };
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat) {
-        return;
-      }
-      if (event.code === 'Space') {
-        event.preventDefault();
-        const next = !pausedRef.current;
-        setPaused(next);
-        void controller.setPaused(next);
-      } else if (event.code === 'KeyR') {
-        void controller.resetScene();
-      } else if (event.code === 'KeyN') {
-        void controller.stepOnce();
-      } else if (event.code === 'KeyF') {
-        applyFit();
-      }
-    };
-
-    const onBlur = () => {
-      controller.cancelDrag();
-      dragging = false;
-      panning = false;
-    };
-
-    const onResize = () => {
-      renderer.resize();
-    };
-
-    canvas.addEventListener('pointerdown', onPointerDown);
-    canvas.addEventListener('pointermove', onPointerMove);
-    canvas.addEventListener('pointerup', endPointer);
-    canvas.addEventListener('pointercancel', onPointerCancel);
-    canvas.addEventListener('wheel', onWheel, { passive: false });
-    canvas.addEventListener('auxclick', (event) => event.preventDefault());
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('blur', onBlur);
-    window.addEventListener('resize', onResize);
-
-    const tick = async () => {
-      if (!running) {
-        return;
-      }
-      profiler.beginFrame();
-      try {
-        const generation = await window.physim.getStaticGeneration();
-        if (generation !== staticGeneration) {
-          const scene = await comms.loadStaticScene();
-          staticBodies = scene.bodies;
-          staticGeneration = scene.generation;
-          fitted = false;
-        }
-        try {
-          const visual = JSON.parse(await window.physim.getVisualStatus()) as {
-            active?: boolean;
-            finished?: boolean;
-            scenario?: string;
-            index?: number;
-            count?: number;
-            outputDir?: string;
-            correctness?: boolean;
-          };
-          if (visual.active) {
-            visualNote = `Визуальный тест ${visual.index ?? 0}/${visual.count ?? 0}: ${visual.scenario ?? ''}`;
-          } else if (visual.finished) {
-            visualNote = `Тесты завершены (${visual.correctness ? 'PASS' : 'FAIL'}). ${visual.outputDir ?? ''}`;
-          }
-        } catch {
-          // Visual status is optional outside benchmark mode.
-        }
-        latestSnapshot = await comms.loadSnapshot();
-        if (!fitted && latestSnapshot.header.bodyCount > 0) {
-          applyFit();
-        }
-        renderer.draw(camera, staticBodies, latestSnapshot);
-        const now = performance.now();
-        if (now - hudStamp > 120) {
-          hudStamp = now;
-          setHud({
-            fps: profiler.fps,
-            frameMs: profiler.frameMs,
-            header: latestSnapshot.header,
-            error: visualNote,
-          });
-          setPaused(latestSnapshot.header.paused);
-        }
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        setHud((prev) => ({ ...prev, error: message }));
-      }
-      requestAnimationFrame(() => {
-        void tick();
-      });
-    };
-
-    void controller.applyParams(paramsRef.current);
-    requestAnimationFrame(() => {
-      void tick();
+    const runtime = new SandboxRuntime(new Canvas2dRenderer());
+    runtimeRef.current = runtime;
+    void runtime.start(host, paramsRef.current, (state) => {
+      setHud(state);
+      setPaused(state.paused);
     });
-
     return () => {
-      running = false;
-      canvas.removeEventListener('pointerdown', onPointerDown);
-      canvas.removeEventListener('pointermove', onPointerMove);
-      canvas.removeEventListener('pointerup', endPointer);
-      canvas.removeEventListener('pointercancel', onPointerCancel);
-      canvas.removeEventListener('wheel', onWheel);
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('blur', onBlur);
-      window.removeEventListener('resize', onResize);
+      runtime.stop();
+      runtimeRef.current = null;
     };
   }, []);
 
-  const header = hud.header;
+  const header: SnapshotHeader | null = hud.header;
   const speedPct = header ? header.achievedSpeed * 100 : 0;
 
   return (
@@ -258,15 +64,15 @@ export function App() {
               onClick={() => {
                 const next = !paused;
                 setPaused(next);
-                void window.physim.setPaused(next);
+                runtimeRef.current?.setPaused(next);
               }}
             >
               {paused ? 'Продолжить' : 'Пауза'}
             </button>
-            <button type="button" onClick={() => void window.physim.stepOnce()}>
+            <button type="button" onClick={() => void runtimeRef.current?.commands.stepOnce()}>
               Шаг
             </button>
-            <button type="button" onClick={() => void window.physim.resetScene()}>
+            <button type="button" onClick={() => void runtimeRef.current?.commands.resetScene()}>
               Сброс
             </button>
           </div>
@@ -331,7 +137,7 @@ export function App() {
             type="button"
             className="apply"
             onClick={() => {
-              void window.physim.setParams(params);
+              void runtimeRef.current?.commands.applyParams(params);
             }}
           >
             Применить параметры
@@ -404,9 +210,7 @@ export function App() {
         </section>
         {hud.error ? <p className={hud.error.startsWith('Визуальный') || hud.error.startsWith('Тесты') ? 'subtitle' : 'error'}>{hud.error}</p> : null}
       </aside>
-      <main className="viewport">
-        <canvas ref={canvasRef} role="img" aria-label="Физическая сцена" />
-      </main>
+      <main className="viewport" ref={hostRef} />
     </div>
   );
 }
