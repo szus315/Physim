@@ -61,10 +61,18 @@ struct AppearancePatch {
   std::string text;
 };
 
+struct CirclePatch {
+  bool hasRadius = false;
+  bool hasLimitRotation = false;
+  float radius = 0.0f;
+  bool limitRotation = true;
+};
+
 struct BodyPropertyUpdate {
   std::uint32_t id = 0;
   MaterialPatch material{};
   AppearancePatch appearance{};
+  CirclePatch circle{};
 };
 
 struct Vec2 {
@@ -87,6 +95,7 @@ struct BodyStaticDesc {
   float density = 1.0f;
   float friction = 0.4f;
   float restitution = 0.1f;
+  bool limitRotation = true;
 };
 
 struct BodyDynamicState {
@@ -95,6 +104,9 @@ struct BodyDynamicState {
   float y = 0.0f;
   float angle = 0.0f;
   std::uint32_t flags = 0;
+  float vx = 0.0f;
+  float vy = 0.0f;
+  float omega = 0.0f;
 };
 
 struct DragState {

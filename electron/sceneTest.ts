@@ -49,6 +49,7 @@ interface NativeLike {
   createJoint: (desc: Record<string, unknown>) => number;
   destroyJoint: (id: number) => boolean;
   setJointProperties: (id: number, patch: Record<string, unknown>) => boolean;
+  setBodyCircle: (id: number, patch: { radius?: number; limitRotation?: boolean }) => boolean;
   editorOp: (op: Record<string, unknown>) => { ok: boolean; createdIds: number[] };
 }
 
@@ -510,6 +511,49 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     if ((restoredAll.joints?.length ?? 0) !== 6 || ![0, 1, 2, 3, 4].every((kind) => restoredKinds.has(kind))) {
       throw new Error('save/restore lost a joint type');
     }
+    native.newEmptyScene();
+    native.setPaused(true);
+    await sleep(40);
+    const coupleA = native.spawnBody({ shape: 0, kind: 0, x: -1.5, y: 3, radius: 0.35 });
+    const coupleB = native.spawnBody({ shape: 1, kind: 0, x: 1.5, y: 3, halfWidth: 0.3, halfHeight: 0.3 });
+    const beltA = native.spawnBody({ shape: 0, kind: 0, x: -1.5, y: 6, radius: 0.4 });
+    const beltB = native.spawnBody({ shape: 0, kind: 0, x: 1.5, y: 6, radius: 0.8 });
+    const couplingId = native.createJoint({ kind: 'coupling', bodyA: coupleA, bodyB: coupleB, anchorAx: -1.5, anchorAy: 3, anchorBx: 1.5, anchorBy: 3 });
+    const beltId = native.createJoint({ kind: 'belt', bodyA: beltA, bodyB: beltB, anchorAx: -1.5, anchorAy: 6, anchorBx: 1.5, anchorBy: 6 });
+    if (couplingId <= 0 || beltId <= 0) {
+      throw new Error('transmission create failed');
+    }
+    if (!native.setJointProperties(beltId, { enableMotor: false, maxMotorForce: 40, displayWidth: 2.4 })) {
+      throw new Error('belt patch failed');
+    }
+    const transmissionDoc = documentFromCapture(native.captureScene() as unknown as NativeSceneCapture, {
+      id: 'transmissions',
+      name: 'Transmissions',
+      camera: { x: 0, y: 6, pixelsPerMeter: 42 },
+    });
+    const transmissionPath = path.join(userData, 'transmissions.physcene');
+    fs.writeFileSync(transmissionPath, serializeScene(transmissionDoc));
+    const openedTransmission = await session.openFile(transmissionPath);
+    if (!openedTransmission.ok) {
+      throw new Error(openedTransmission.error || 'transmission scene failed to open');
+    }
+    const restoredTransmission = native.captureScene() as unknown as NativeSceneCapture;
+    const restoredCoupling = (restoredTransmission.joints ?? []).find((joint) => joint.kind === 5);
+    const restoredBelt = (restoredTransmission.joints ?? []).find((joint) => joint.kind === 6);
+    if (!restoredCoupling?.enableMotor || restoredBelt?.enableMotor || Math.abs((restoredBelt?.maxMotorForce ?? 0) - 40) > 1e-4) {
+      throw new Error('transmission save/restore lost parameters');
+    }
+    const badBelt = cloneDocument(transmissionDoc);
+    badBelt.joints[1] = { ...badBelt.joints[1], type: 'belt', bodyB: coupleB };
+    const badBeltPath = path.join(userData, 'bad-belt.physcene');
+    fs.writeFileSync(badBeltPath, serializeScene(badBelt));
+    const rejectedBelt = await session.openFile(badBeltPath);
+    if (rejectedBelt.ok) {
+      throw new Error('belt on a box loaded');
+    }
+    if (((native.captureScene() as unknown as NativeSceneCapture).joints ?? []).length !== 2) {
+      throw new Error('invalid belt load mutated the live scene');
+    }
     if (!(restoredAll.joints ?? []).some((joint) => joint.bodyA === 0 || joint.bodyB === 0)) {
       throw new Error('world-attached joint was not restored');
     }
@@ -571,6 +615,50 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     const cloneJoints = (afterClone.joints ?? []).filter((joint) => cloned.createdIds.includes(joint.bodyA) && cloned.createdIds.includes(joint.bodyB));
     if (cloneJoints.length !== 1) {
       throw new Error('clone did not copy the internal joint');
+    }
+
+    native.newEmptyScene();
+    native.setPaused(true);
+    await sleep(40);
+    const circleId = native.spawnBody({ shape: 0, kind: 0, x: 0, y: 3, radius: 0.45 });
+    if (circleId <= 0 || !native.setBodyCircle(circleId, { limitRotation: false })) {
+      throw new Error('circle limit setup failed');
+    }
+    const circleDoc = documentFromCapture(native.captureScene() as unknown as NativeSceneCapture, {
+      id: 'circle-limit',
+      name: 'Circle limit',
+      camera: { x: 0, y: 6, pixelsPerMeter: 42 },
+    });
+    if (circleDoc.bodies[0]?.limitRotation !== false) {
+      throw new Error('circle limit was not saved');
+    }
+    const circlePath = path.join(userData, 'circle-limit.physcene');
+    fs.writeFileSync(circlePath, serializeScene(circleDoc));
+    const openedCircle = await session.openFile(circlePath);
+    if (!openedCircle.ok) {
+      throw new Error(openedCircle.error || 'circle limit scene failed to open');
+    }
+    const restoredCircle = (native.captureScene() as unknown as NativeSceneCapture).bodies.find((body) => body.id === circleId);
+    if (!restoredCircle || restoredCircle.limitRotation !== false) {
+      throw new Error('circle limit was not restored');
+    }
+    const legacyCircle = cloneDocument(circleDoc);
+    delete legacyCircle.bodies[0].limitRotation;
+    const legacyCirclePath = path.join(userData, 'circle-limit-default.physcene');
+    fs.writeFileSync(legacyCirclePath, serializeScene(legacyCircle));
+    const openedLegacyCircle = await session.openFile(legacyCirclePath);
+    if (!openedLegacyCircle.ok) {
+      throw new Error(openedLegacyCircle.error || 'legacy circle scene failed to open');
+    }
+    const defaultCircle = (native.captureScene() as unknown as NativeSceneCapture).bodies[0];
+    if (!defaultCircle || defaultCircle.limitRotation === false) {
+      throw new Error('missing circle limit did not default to enabled');
+    }
+
+    const snap = native.getSnapshot();
+    const bodyCount = snap.readUInt32LE(16);
+    if (snap.readUInt32LE(4) !== 3 || snap.length !== 132 + bodyCount * 32) {
+      throw new Error('snapshot velocity record size mismatch');
     }
 
     result.ok = true;

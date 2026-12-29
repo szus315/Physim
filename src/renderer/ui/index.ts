@@ -4,6 +4,7 @@ export { FloatingDialog } from './FloatingDialog';
 export { IconButton } from './IconButton';
 export { Menu, MenuItem, MenuSeparator, Submenu } from './Menu';
 export { NumericInput } from './NumericInput';
+export { formatUiNumber, formatUiReadonly } from './formatNumber';
 export { PropertyField } from './PropertyField';
 export { Slider } from './Slider';
 export { HOVER_CLUSTER_DELAY_MS } from './hoverCluster';

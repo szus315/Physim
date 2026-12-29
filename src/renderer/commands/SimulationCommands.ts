@@ -20,7 +20,7 @@ export interface AppearancePatch {
   text?: string;
 }
 
-export type JointKindName = 'revolute' | 'weld' | 'distance' | 'prismatic' | 'wheel';
+export type JointKindName = 'revolute' | 'weld' | 'distance' | 'prismatic' | 'wheel' | 'coupling' | 'belt';
 
 export interface JointCreateDesc {
   kind: JointKindName;
@@ -61,16 +61,17 @@ export interface JointPatch {
 }
 
 export interface EditorOpRequest {
-  kind: 'destroy' | 'clone' | 'transform' | 'velocity' | 'bodyKind' | 'convert' | 'flip' | 'createJoints' | 'material' | 'appearance' | 'joints';
+  kind: 'destroy' | 'clone' | 'transform' | 'velocity' | 'bodyKind' | 'convert' | 'flip' | 'createJoints' | 'material' | 'appearance' | 'joints' | 'circle';
   bodyIds?: number[];
   jointIds?: number[];
   jointPatchIds?: number[];
   transforms?: Array<{ id: number; x: number; y: number; angle: number }>;
-  velocities?: Array<{ id: number; vx?: number; vy?: number; omega?: number }>;
+  velocities?: Array<{ id: number; vx?: number; vy?: number; omega?: number; speed?: number; heading?: number }>;
   joints?: JointCreateDesc[];
   jointPatch?: JointPatch;
   material?: MaterialPatch;
   appearance?: AppearancePatch;
+  circle?: { radius?: number; limitRotation?: boolean };
   bodyKind?: number;
   shape?: number;
   dx?: number;
@@ -151,6 +152,10 @@ export class SimulationCommands {
 
   setBodyAppearance(id: number, patch: AppearancePatch): Promise<boolean> {
     return window.physim.setBodyAppearance(id, patch, this.sceneEpoch);
+  }
+
+  setBodyCircle(id: number, patch: { radius?: number; limitRotation?: boolean }): Promise<boolean> {
+    return window.physim.setBodyCircle(id, patch, this.sceneEpoch);
   }
 
   createJoint(desc: JointCreateDesc): Promise<number> {

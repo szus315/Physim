@@ -54,6 +54,7 @@ class Simulation {
   bool setBodyKind(std::uint32_t id, BodyKind kind, std::uint32_t sceneEpoch = 0);
   bool setBodyMaterial(std::uint32_t id, const MaterialPatch& patch, std::uint32_t sceneEpoch = 0);
   bool setBodyAppearance(std::uint32_t id, const AppearancePatch& patch, std::uint32_t sceneEpoch = 0);
+  bool setBodyCircle(std::uint32_t id, const CirclePatch& patch, std::uint32_t sceneEpoch = 0);
   std::uint32_t createJoint(const JointCreateDesc& desc, std::uint32_t sceneEpoch = 0);
   bool destroyJoint(std::uint32_t id, std::uint32_t sceneEpoch = 0);
   bool setJointProperties(std::uint32_t id, const JointPatch& patch, std::uint32_t sceneEpoch = 0);
@@ -115,6 +116,7 @@ class Simulation {
     SetBodyKind,
     SetBodyMaterial,
     SetBodyAppearance,
+    SetBodyCircle,
     CreateJoint,
     DestroyJoint,
     SetJointProperties,
@@ -142,6 +144,7 @@ class Simulation {
     BodyKind kind = BodyKind::Dynamic;
     MaterialPatch material{};
     AppearancePatch appearance{};
+    CirclePatch circle{};
     std::uint32_t sceneEpoch = 0;
   };
 
@@ -175,6 +178,7 @@ class Simulation {
     std::uint32_t sceneEpoch = 0;
     MaterialPatch material{};
     AppearancePatch appearance{};
+    CirclePatch circle{};
     JointPatch jointPatch{};
     std::uint32_t jointId = 0;
     std::string text;
@@ -205,7 +209,9 @@ class Simulation {
   void finishEditorRequest(const std::shared_ptr<EditorOpRequest>& request, bool ok);
   EditorOpResult applyEditorOp(const EditorOp& op);
   void publishStaticScene(bool replaceScene = false);
-  void publishPropertyUpdate(std::uint32_t id, const MaterialPatch* material, const AppearancePatch* appearance);
+  void publishPropertyUpdate(std::uint32_t id, const MaterialPatch* material, const AppearancePatch* appearance,
+                             const CirclePatch* circle = nullptr);
+  void publishMovedJointFrames();
   void publishJointUpdate(std::uint32_t id);
   bool coalesceCommand(Command& pending, const Command& incoming);
   bool epochMatches(std::uint32_t sceneEpoch) const;

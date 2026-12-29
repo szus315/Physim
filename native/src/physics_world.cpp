@@ -264,6 +264,7 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
   bodyDef.angularVelocity = record.omega;
   bodyDef.linearDamping = record.linearDamping;
   bodyDef.angularDamping = record.angularDamping;
+  bodyDef.allowFastRotation = record.desc.shape == ShapeKind::Circle && !record.desc.limitRotation;
   const b2BodyId bodyId = b2CreateBody(impl_->worldId, &bodyDef);
   if (B2_IS_NULL(bodyId)) {
     return false;
@@ -322,6 +323,7 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
   desc.density = record.density;
   desc.friction = record.friction;
   desc.restitution = record.restitution;
+  desc.limitRotation = desc.shape == ShapeKind::Circle ? record.desc.limitRotation : true;
   if (desc.shape == ShapeKind::Box && desc.vertices.empty()) {
     desc.vertices = {{-desc.halfWidth, -desc.halfHeight},
                      {desc.halfWidth, -desc.halfHeight},
@@ -442,9 +444,85 @@ bool PhysicsWorld::setBodyTransform(std::uint32_t id, float x, float y, float an
   if (!b2Body_IsValid(bodyId)) {
     return false;
   }
+  const b2Pos oldPos = b2Body_GetPosition(bodyId);
+  const float oldAngle = b2Rot_GetAngle(b2Body_GetRotation(bodyId));
   b2Body_SetTransform(bodyId, {x, y}, b2MakeRot(angle));
   b2Body_SetAwake(bodyId, true);
+  followWorldJoints({id}, {static_cast<float>(oldPos.x)}, {static_cast<float>(oldPos.y)}, {oldAngle});
   return true;
+}
+
+void PhysicsWorld::followWorldJoints(
+    const std::vector<std::uint32_t>& ids,
+    const std::vector<float>& oldX,
+    const std::vector<float>& oldY,
+    const std::vector<float>& oldAngle) {
+  lastJointFrameUpdates_.clear();
+  if (ids.size() != oldX.size() || ids.size() != oldY.size() || ids.size() != oldAngle.size()) {
+    return;
+  }
+  std::unordered_map<std::uint32_t, std::size_t> moved;
+  for (std::size_t i = 0; i < ids.size(); ++i) {
+    moved[ids[i]] = i;
+  }
+  for (JointRecord& record : joints_) {
+    if (record.kind != JointKind::Revolute && record.kind != JointKind::Weld) {
+      continue;
+    }
+    const bool worldA = record.bodyA == 0;
+    const bool worldB = record.bodyB == 0;
+    if (worldA == worldB) {
+      continue;
+    }
+    const std::uint32_t bodyId = worldA ? record.bodyB : record.bodyA;
+    const auto found = moved.find(bodyId);
+    if (found == moved.end()) {
+      continue;
+    }
+    const auto bodyIt = impl_->idToIndex.find(bodyId);
+    if (bodyIt == impl_->idToIndex.end() || bodyIt->second >= impl_->bodies.size()) {
+      continue;
+    }
+    const b2BodyId handle = impl_->bodies[bodyIt->second];
+    if (!b2Body_IsValid(handle) || B2_IS_NULL(impl_->groundBodyId) || !b2Body_IsValid(impl_->groundBodyId)) {
+      continue;
+    }
+    const std::size_t slot = found->second;
+    const b2Pos now = b2Body_GetPosition(handle);
+    const float nowAngle = b2Rot_GetAngle(b2Body_GetRotation(handle));
+    const float delta = nowAngle - oldAngle[slot];
+    const float c = std::cos(delta);
+    const float s = std::sin(delta);
+    Vec2& worldAnchor = worldA ? record.localAnchorA : record.localAnchorB;
+    float& worldFrameAngle = worldA ? record.localAngleA : record.localAngleB;
+    const b2Pos worldOld = b2Body_GetWorldPoint(impl_->groundBodyId, {worldAnchor.x, worldAnchor.y});
+    const float dx = static_cast<float>(worldOld.x) - oldX[slot];
+    const float dy = static_cast<float>(worldOld.y) - oldY[slot];
+    const b2Vec2 worldNew{static_cast<float>(now.x) + dx * c - dy * s, static_cast<float>(now.y) + dx * s + dy * c};
+    const b2Vec2 localNew = b2Body_GetLocalPoint(impl_->groundBodyId, worldNew);
+    const float localAngleNew = worldFrameAngle + delta;
+    if (std::fabs(localNew.x - worldAnchor.x) < 1.0e-7f && std::fabs(localNew.y - worldAnchor.y) < 1.0e-7f &&
+        std::fabs(delta) < 1.0e-7f) {
+      continue;
+    }
+    worldAnchor = {localNew.x, localNew.y};
+    worldFrameAngle = localAngleNew;
+    const auto jointIt = impl_->jointIndex.find(record.id);
+    if (jointIt == impl_->jointIndex.end() || jointIt->second >= impl_->jointHandles.size()) {
+      continue;
+    }
+    const b2JointId jointId = impl_->jointHandles[jointIt->second];
+    if (!b2Joint_IsValid(jointId)) {
+      continue;
+    }
+    const b2Transform frame{{worldAnchor.x, worldAnchor.y}, b2MakeRot(worldFrameAngle)};
+    if (worldA) {
+      b2Joint_SetLocalFrameA(jointId, frame);
+    } else {
+      b2Joint_SetLocalFrameB(jointId, frame);
+    }
+    lastJointFrameUpdates_.push_back(record.id);
+  }
 }
 
 bool PhysicsWorld::setBodyKind(std::uint32_t id, BodyKind kind) {
@@ -585,6 +663,7 @@ void PhysicsWorld::step(float dt, int substeps) {
   }
 
   b2World_Step(impl_->worldId, dt, substeps);
+  solveBeltJoints(dt);
 
   if (drag_.active && B2_IS_NON_NULL(impl_->grabbedBodyId) && b2Body_IsValid(impl_->grabbedBodyId)) {
     const b2Pos bodyPos = b2Body_GetPosition(impl_->grabbedBodyId);
@@ -724,6 +803,10 @@ void PhysicsWorld::captureDynamicState(std::vector<BodyDynamicState>& out) const
       state.x = static_cast<float>(p.x);
       state.y = static_cast<float>(p.y);
       state.angle = b2Rot_GetAngle(b2Body_GetRotation(bodyId));
+      const b2Vec2 velocity = b2Body_GetLinearVelocity(bodyId);
+      state.vx = velocity.x;
+      state.vy = velocity.y;
+      state.omega = b2Body_GetAngularVelocity(bodyId);
       if (!b2Body_IsAwake(bodyId) && desc.kind == BodyKind::Dynamic) {
         state.flags |= FlagSleeping;
       }

@@ -9,7 +9,7 @@
 namespace physim {
 
 inline constexpr std::uint32_t kSnapshotMagic = 0x4D595350u;  // 'PSYM'
-inline constexpr std::uint32_t kSnapshotVersion = 2;
+inline constexpr std::uint32_t kSnapshotVersion = 3;
 inline constexpr std::uint32_t kStaticSceneVersion = 5;
 inline constexpr std::uint32_t kStaticMagic = 0x54415453u;  // 'STAT'
 
@@ -55,7 +55,11 @@ struct SnapshotBody {
   float y = 0.0f;
   float angle = 0.0f;
   std::uint32_t flags = 0;
+  float vx = 0.0f;
+  float vy = 0.0f;
+  float omega = 0.0f;
 };
+static_assert(sizeof(SnapshotBody) == 32, "SnapshotBody v3 must stay 32 bytes");
 
 struct StaticHeader {
   std::uint32_t magic = kStaticMagic;

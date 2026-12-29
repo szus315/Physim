@@ -1,8 +1,9 @@
 export const SNAPSHOT_MAGIC = 0x4d595350;
 export const STATIC_MAGIC = 0x54415453;
 export const STATIC_SCENE_VERSION = 5;
+export const SNAPSHOT_VERSION = 3;
 export const SNAPSHOT_HEADER_SIZE = 132;
-export const SNAPSHOT_BODY_SIZE = 20;
+export const SNAPSHOT_BODY_SIZE = 32;
 
 export const FlagSleeping = 1 << 0;
 export const FlagHeavy = 1 << 1;
@@ -11,7 +12,7 @@ export const FlagGrabbed = 1 << 3;
 
 export type ShapeKind = 0 | 1 | 2;
 
-export type JointKind = 0 | 1 | 2 | 3 | 4;
+export type JointKind = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 export interface StaticJoint {
   id: number;
@@ -60,6 +61,7 @@ export interface StaticBody {
   density: number;
   friction: number;
   restitution: number;
+  limitRotation: boolean;
 }
 
 export interface SnapshotHeader {
@@ -103,6 +105,9 @@ export interface DynamicBody {
   y: number;
   angle: number;
   flags: number;
+  vx: number;
+  vy: number;
+  omega: number;
 }
 
 export interface Snapshot {
@@ -141,6 +146,7 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
     const r = view.getUint8(offset + 8);
     const g = view.getUint8(offset + 9);
     const b = view.getUint8(offset + 10);
+    const limitRotation = view.getUint8(offset + 11) !== 0;
     const radius = view.getFloat32(offset + 12, true);
     const halfWidth = view.getFloat32(offset + 16, true);
     const halfHeight = view.getFloat32(offset + 20, true);
@@ -178,6 +184,7 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
       density,
       friction,
       restitution,
+      limitRotation: shape === 0 ? limitRotation : true,
     });
   }
   const joints: StaticJoint[] = [];
@@ -191,9 +198,13 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
       throw new Error('static scene joint is truncated');
     }
     const flags = view.getUint8(offset + 5);
+    const kind = view.getUint8(offset + 4);
+    if (kind > 6) {
+      throw new Error('static scene joint kind is invalid');
+    }
     joints.push({
       id: view.getUint32(offset, true),
-      kind: view.getUint8(offset + 4) as JointKind,
+      kind: kind as JointKind,
       collideConnected: (flags & 1) !== 0,
       enableLimit: (flags & 2) !== 0,
       enableMotor: (flags & 4) !== 0,
@@ -237,6 +248,9 @@ export function parseSnapshot(data: ArrayBuffer | Uint8Array): Snapshot {
   if (magic !== SNAPSHOT_MAGIC) {
     throw new Error('invalid snapshot magic');
   }
+  if (view.getUint32(4, true) !== SNAPSHOT_VERSION) {
+    throw new Error('invalid snapshot version');
+  }
   const wallFlags = view.getUint32(28, true);
   const header: SnapshotHeader = {
     sequence: Number(view.getBigUint64(8, true)),
@@ -273,6 +287,9 @@ export function parseSnapshot(data: ArrayBuffer | Uint8Array): Snapshot {
     backlogSteps: view.getUint32(128, true),
   };
 
+  if (view.byteLength < SNAPSHOT_HEADER_SIZE + header.bodyCount * SNAPSHOT_BODY_SIZE) {
+    throw new Error('snapshot body buffer is too small');
+  }
   const bodies: DynamicBody[] = [];
   let offset = SNAPSHOT_HEADER_SIZE;
   for (let i = 0; i < header.bodyCount; i += 1) {
@@ -282,6 +299,9 @@ export function parseSnapshot(data: ArrayBuffer | Uint8Array): Snapshot {
       y: view.getFloat32(offset + 8, true),
       angle: view.getFloat32(offset + 12, true),
       flags: view.getUint32(offset + 16, true),
+      vx: view.getFloat32(offset + 20, true),
+      vy: view.getFloat32(offset + 24, true),
+      omega: view.getFloat32(offset + 28, true),
     });
     offset += SNAPSHOT_BODY_SIZE;
   }

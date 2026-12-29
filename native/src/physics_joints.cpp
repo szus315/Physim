@@ -85,6 +85,13 @@ void applyDefaults(JointRecord& record) {
       record.hertz = 1.0f;
       record.dampingRatio = 0.7f;
       break;
+    case JointKind::Coupling:
+    case JointKind::Belt:
+      record.enableMotor = true;
+      record.maxMotorForce = kDefaultTransmissionLimit;
+      record.motorSpeed = 0.0f;
+      record.collideConnected = true;
+      break;
   }
 }
 
@@ -118,6 +125,9 @@ bool jointRecordValid(const JointRecord& record) {
     return false;
   }
   if (record.kind == JointKind::Distance && record.restLength < 0.05f) {
+    return false;
+  }
+  if (jointIsTransmission(record.kind) && (record.bodyA == 0 || record.bodyB == 0)) {
     return false;
   }
   if ((record.kind == JointKind::Distance || record.kind == JointKind::Prismatic || record.kind == JointKind::Wheel) &&
@@ -214,6 +224,25 @@ const JointRecord* PhysicsWorld::findJoint(std::uint32_t id) const {
     return nullptr;
   }
   return &joints_[it->second];
+}
+
+float PhysicsWorld::jointMotorTorque(std::uint32_t id) const {
+  const auto it = impl_->jointIndex.find(id);
+  if (it == impl_->jointIndex.end() || it->second >= joints_.size() || it->second >= impl_->jointHandles.size()) {
+    return 0.0f;
+  }
+  const JointRecord& record = joints_[it->second];
+  const b2JointId jointId = impl_->jointHandles[it->second];
+  if (!b2Joint_IsValid(jointId)) {
+    return 0.0f;
+  }
+  if (record.kind == JointKind::Revolute) {
+    return b2RevoluteJoint_GetCurrentMotorTorque(jointId);
+  }
+  if (record.kind == JointKind::Wheel) {
+    return b2WheelJoint_GetCurrentMotorTorque(jointId);
+  }
+  return 0.0f;
 }
 
 void PhysicsWorld::dropJointsForBody(std::uint32_t bodyId) {
@@ -362,6 +391,31 @@ bool PhysicsWorld::createNativeJoint(const JointRecord& record) {
       jointId = b2CreateWheelJoint(impl_->worldId, &def);
       break;
     }
+    case JointKind::Coupling: {
+      if (!transmissionBodiesValid(record)) {
+        return false;
+      }
+      b2MotorJointDef def = b2DefaultMotorJointDef();
+      fillBase(def.base, bodyA, bodyB, record);
+      def.linearVelocity = {0.0f, 0.0f};
+      def.maxVelocityForce = 0.0f;
+      def.angularVelocity = 0.0f;
+      def.maxVelocityTorque = record.enableMotor ? record.maxMotorForce : 0.0f;
+      def.linearHertz = 0.0f;
+      def.linearDampingRatio = 0.0f;
+      def.maxSpringForce = 0.0f;
+      def.angularHertz = 0.0f;
+      def.angularDampingRatio = 0.0f;
+      def.maxSpringTorque = 0.0f;
+      jointId = b2CreateMotorJoint(impl_->worldId, &def);
+      break;
+    }
+    case JointKind::Belt:
+      if (!transmissionBodiesValid(record)) {
+        return false;
+      }
+      impl_->jointHandles.push_back(b2_nullJointId);
+      return true;
   }
   if (!b2Joint_IsValid(jointId)) {
     return false;
@@ -370,12 +424,32 @@ bool PhysicsWorld::createNativeJoint(const JointRecord& record) {
   return true;
 }
 
+bool PhysicsWorld::rebuildJointHandle(std::size_t index) {
+  if (index >= joints_.size() || index >= impl_->jointHandles.size()) {
+    return false;
+  }
+  if (b2Joint_IsValid(impl_->jointHandles[index])) {
+    b2DestroyJoint(impl_->jointHandles[index]);
+  }
+  impl_->jointHandles[index] = b2_nullJointId;
+  const std::size_t before = impl_->jointHandles.size();
+  if (!createNativeJoint(joints_[index]) || impl_->jointHandles.size() != before + 1) {
+    return false;
+  }
+  impl_->jointHandles[index] = impl_->jointHandles.back();
+  impl_->jointHandles.pop_back();
+  return joints_[index].kind == JointKind::Belt || b2Joint_IsValid(impl_->jointHandles[index]);
+}
+
 bool PhysicsWorld::syncNativeJoint(const JointRecord& record) {
   const auto it = impl_->jointIndex.find(record.id);
   if (it == impl_->jointIndex.end() || it->second >= impl_->jointHandles.size()) {
     return false;
   }
   const b2JointId jointId = impl_->jointHandles[it->second];
+  if (record.kind == JointKind::Belt) {
+    return true;
+  }
   if (!b2Joint_IsValid(jointId)) {
     return false;
   }
@@ -430,6 +504,20 @@ bool PhysicsWorld::syncNativeJoint(const JointRecord& record) {
       b2WheelJoint_EnableMotor(jointId, record.brake || record.enableMotor);
       b2WheelJoint_SetTargetMotorSpeed(jointId, record.brake ? 0.0f : record.motorSpeed);
       b2WheelJoint_SetMaxMotorTorque(jointId, record.maxMotorForce);
+      break;
+    case JointKind::Coupling:
+      b2MotorJoint_SetLinearVelocity(jointId, {0.0f, 0.0f});
+      b2MotorJoint_SetMaxVelocityForce(jointId, 0.0f);
+      b2MotorJoint_SetAngularVelocity(jointId, 0.0f);
+      b2MotorJoint_SetMaxVelocityTorque(jointId, record.enableMotor ? record.maxMotorForce : 0.0f);
+      b2MotorJoint_SetLinearHertz(jointId, 0.0f);
+      b2MotorJoint_SetLinearDampingRatio(jointId, 0.0f);
+      b2MotorJoint_SetMaxSpringForce(jointId, 0.0f);
+      b2MotorJoint_SetAngularHertz(jointId, 0.0f);
+      b2MotorJoint_SetAngularDampingRatio(jointId, 0.0f);
+      b2MotorJoint_SetMaxSpringTorque(jointId, 0.0f);
+      break;
+    case JointKind::Belt:
       break;
   }
   return true;
@@ -550,6 +638,19 @@ bool PhysicsWorld::applyJointPatch(JointRecord& record, const JointPatch& patch,
           return false;
         }
         break;
+      case JointKind::Coupling:
+      case JointKind::Belt:
+        takeBool(patch.hasEnableMotor, patch.enableMotor, next.enableMotor);
+        if (patch.hasEnableLimit || patch.hasEnableSpring || patch.hasBrake || patch.hasRestLength || patch.hasLowerLimit ||
+            patch.hasUpperLimit || patch.hasMotorSpeed || patch.hasHertz || patch.hasDampingRatio || patch.hasLinearHertz ||
+            patch.hasLinearDampingRatio || patch.hasAngularHertz || patch.hasAngularDampingRatio || patch.hasTarget ||
+            patch.hasLowerSpringForce || patch.hasUpperSpringForce || patch.hasStiffnessNm) {
+          return false;
+        }
+        if (!takeFloat(patch.hasMaxMotorForce, patch.maxMotorForce, next.maxMotorForce)) {
+          return false;
+        }
+        break;
       case JointKind::Distance:
         takeBool(patch.hasEnableLimit, patch.enableLimit, next.enableLimit);
         takeBool(patch.hasEnableMotor, patch.enableMotor, next.enableMotor);
@@ -623,6 +724,9 @@ std::uint32_t PhysicsWorld::restoreJoint(const JointRecord& incoming) {
     return 0;
   }
   ensureGround();
+  if (jointIsTransmission(record.kind) && (!transmissionBodiesValid(record) || hasTransmissionPair(record.kind, record.bodyA, record.bodyB))) {
+    return 0;
+  }
   if (!createNativeJoint(record)) {
     return 0;
   }
@@ -645,6 +749,11 @@ std::uint32_t PhysicsWorld::createJoint(const JointCreateDesc& desc) {
   if (desc.bodyB != 0 && impl_->idToIndex.find(desc.bodyB) == impl_->idToIndex.end()) {
     return 0;
   }
+  if (jointIsTransmission(desc.kind)) {
+    if (desc.bodyA == 0 || desc.bodyB == 0 || hasTransmissionPair(desc.kind, desc.bodyA, desc.bodyB)) {
+      return 0;
+    }
+  }
   ensureGround();
   const b2BodyId bodyA = resolveBodyHandle(impl_->groundBodyId, impl_->bodies, impl_->idToIndex, desc.bodyA);
   const b2BodyId bodyB = resolveBodyHandle(impl_->groundBodyId, impl_->bodies, impl_->idToIndex, desc.bodyB);
@@ -656,9 +765,21 @@ std::uint32_t PhysicsWorld::createJoint(const JointCreateDesc& desc) {
   record.kind = desc.kind;
   record.bodyA = desc.bodyA;
   record.bodyB = desc.bodyB;
-  record.collideConnected = desc.collideConnected;
-  const b2Vec2 localA = b2Body_GetLocalPoint(bodyA, {desc.anchorAx, desc.anchorAy});
-  const b2Vec2 localB = b2Body_GetLocalPoint(bodyB, {desc.anchorBx, desc.anchorBy});
+  record.collideConnected = jointIsTransmission(desc.kind) ? true : desc.collideConnected;
+  float anchorAx = desc.anchorAx;
+  float anchorAy = desc.anchorAy;
+  float anchorBx = desc.anchorBx;
+  float anchorBy = desc.anchorBy;
+  if (jointIsTransmission(desc.kind)) {
+    const Vec2 centerA = bodyGeometricCenter(desc.bodyA);
+    const Vec2 centerB = bodyGeometricCenter(desc.bodyB);
+    anchorAx = centerA.x;
+    anchorAy = centerA.y;
+    anchorBx = centerB.x;
+    anchorBy = centerB.y;
+  }
+  const b2Vec2 localA = b2Body_GetLocalPoint(bodyA, {anchorAx, anchorAy});
+  const b2Vec2 localB = b2Body_GetLocalPoint(bodyB, {anchorBx, anchorBy});
   record.localAnchorA = {localA.x, localA.y};
   record.localAnchorB = {localB.x, localB.y};
   const float angleA = b2Rot_GetAngle(b2Body_GetRotation(bodyA));
@@ -684,13 +805,16 @@ std::uint32_t PhysicsWorld::createJoint(const JointCreateDesc& desc) {
     record.localAngleA = 0.0f;
     record.localAngleB = 0.0f;
   }
-  record.restLength = std::max(0.05f, length2(desc.anchorBx - desc.anchorAx, desc.anchorBy - desc.anchorAy));
+  record.restLength = std::max(0.05f, length2(anchorBx - anchorAx, anchorBy - anchorAy));
   applyDefaults(record);
   record.color = {kDefaultJointColorR, kDefaultJointColorG, kDefaultJointColorB};
   record.displayWidth = kDefaultJointDisplayWidth;
   if (desc.kind == JointKind::Distance) {
     record.lowerLimit = record.restLength * 0.5f;
     record.upperLimit = record.restLength * 1.5f;
+  }
+  if (jointIsTransmission(desc.kind) && !transmissionBodiesValid(record)) {
+    return 0;
   }
   return restoreJoint(record);
 }
@@ -719,6 +843,161 @@ bool PhysicsWorld::setJointProperties(std::uint32_t id, const JointPatch& patch,
     wakePair(bodyA, bodyB);
   }
   return true;
+}
+
+bool PhysicsWorld::hasTransmissionPair(JointKind kind, std::uint32_t bodyA, std::uint32_t bodyB) const {
+  if (!jointIsTransmission(kind)) {
+    return false;
+  }
+  for (const JointRecord& joint : joints_) {
+    if (joint.kind != kind) {
+      continue;
+    }
+    if ((joint.bodyA == bodyA && joint.bodyB == bodyB) || (joint.bodyA == bodyB && joint.bodyB == bodyA)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+Vec2 PhysicsWorld::bodyGeometricCenter(std::uint32_t id) const {
+  const auto it = impl_->idToIndex.find(id);
+  if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size() || it->second >= staticBodies_.size()) {
+    return {};
+  }
+  const b2BodyId bodyId = impl_->bodies[it->second];
+  if (B2_IS_NULL(bodyId) || !b2Body_IsValid(bodyId)) {
+    return {};
+  }
+  const BodyStaticDesc& desc = staticBodies_[it->second];
+  if (desc.shape == ShapeKind::Polygon && !desc.vertices.empty()) {
+    Vec2 local{};
+    for (const Vec2& vertex : desc.vertices) {
+      local.x += vertex.x;
+      local.y += vertex.y;
+    }
+    const float inv = 1.0f / static_cast<float>(desc.vertices.size());
+    local.x *= inv;
+    local.y *= inv;
+    const b2Pos world = b2Body_GetWorldPoint(bodyId, {local.x, local.y});
+    return {static_cast<float>(world.x), static_cast<float>(world.y)};
+  }
+  const b2Pos world = b2Body_GetPosition(bodyId);
+  return {static_cast<float>(world.x), static_cast<float>(world.y)};
+}
+
+bool PhysicsWorld::transmissionBodiesValid(const JointRecord& record) const {
+  if (!jointIsTransmission(record.kind) || record.bodyA == 0 || record.bodyB == 0 || record.bodyA == record.bodyB) {
+    return false;
+  }
+  const auto indexA = impl_->idToIndex.find(record.bodyA);
+  const auto indexB = impl_->idToIndex.find(record.bodyB);
+  if (indexA == impl_->idToIndex.end() || indexB == impl_->idToIndex.end() || indexA->second >= staticBodies_.size() ||
+      indexB->second >= staticBodies_.size() || indexA->second >= impl_->bodies.size() || indexB->second >= impl_->bodies.size()) {
+    return false;
+  }
+  const BodyStaticDesc& descA = staticBodies_[indexA->second];
+  const BodyStaticDesc& descB = staticBodies_[indexB->second];
+  if (record.kind == JointKind::Belt) {
+    if (descA.shape != ShapeKind::Circle || descB.shape != ShapeKind::Circle) {
+      return false;
+    }
+    if (!(descA.radius > 0.0f) || !(descB.radius > 0.0f) || !std::isfinite(descA.radius) || !std::isfinite(descB.radius)) {
+      return false;
+    }
+  }
+  const b2BodyId bodyA = impl_->bodies[indexA->second];
+  const b2BodyId bodyB = impl_->bodies[indexB->second];
+  if (B2_IS_NULL(bodyA) || B2_IS_NULL(bodyB) || !b2Body_IsValid(bodyA) || !b2Body_IsValid(bodyB)) {
+    return false;
+  }
+  auto canRespond = [](b2BodyId bodyId, BodyKind kind) {
+    if (kind != BodyKind::Dynamic || b2Body_GetType(bodyId) != b2_dynamicBody) {
+      return false;
+    }
+    const float inertia = b2Body_GetRotationalInertia(bodyId);
+    return std::isfinite(inertia) && inertia > 0.0f;
+  };
+  return canRespond(bodyA, descA.kind) || canRespond(bodyB, descB.kind);
+}
+
+void PhysicsWorld::solveBeltJoints(float dt) {
+  if (!(dt > 0.0f) || !std::isfinite(dt) || joints_.empty()) {
+    return;
+  }
+  bool anyBelt = false;
+  for (const JointRecord& joint : joints_) {
+    if (joint.kind == JointKind::Belt) {
+      anyBelt = true;
+      break;
+    }
+  }
+  if (!anyBelt) {
+    return;
+  }
+
+  auto invInertia = [](b2BodyId bodyId) {
+    if (B2_IS_NULL(bodyId) || !b2Body_IsValid(bodyId) || b2Body_GetType(bodyId) != b2_dynamicBody) {
+      return 0.0f;
+    }
+    const float inertia = b2Body_GetRotationalInertia(bodyId);
+    if (!(inertia > 1.0e-12f) || !std::isfinite(inertia)) {
+      return 0.0f;
+    }
+    return 1.0f / inertia;
+  };
+
+  for (const JointRecord& joint : joints_) {
+    if (joint.kind != JointKind::Belt || !joint.enableMotor || !(joint.maxMotorForce > 0.0f)) {
+      continue;
+    }
+    const auto indexA = impl_->idToIndex.find(joint.bodyA);
+    const auto indexB = impl_->idToIndex.find(joint.bodyB);
+    if (indexA == impl_->idToIndex.end() || indexB == impl_->idToIndex.end() || indexA->second >= staticBodies_.size() ||
+        indexB->second >= staticBodies_.size()) {
+      continue;
+    }
+    const float rA = staticBodies_[indexA->second].radius;
+    const float rB = staticBodies_[indexB->second].radius;
+    if (!(rA > 0.0f) || !(rB > 0.0f) || !std::isfinite(rA) || !std::isfinite(rB) || !std::isfinite(joint.maxMotorForce)) {
+      continue;
+    }
+    const b2BodyId bodyA = impl_->bodies[indexA->second];
+    const b2BodyId bodyB = impl_->bodies[indexB->second];
+    if (B2_IS_NULL(bodyA) || B2_IS_NULL(bodyB) || !b2Body_IsValid(bodyA) || !b2Body_IsValid(bodyB)) {
+      continue;
+    }
+    const float omegaA = b2Body_GetAngularVelocity(bodyA);
+    const float omegaB = b2Body_GetAngularVelocity(bodyB);
+    if (!std::isfinite(omegaA) || !std::isfinite(omegaB)) {
+      continue;
+    }
+    const float invIA = invInertia(bodyA);
+    const float invIB = invInertia(bodyB);
+    const float denom = rA * rA * invIA + rB * rB * invIB;
+    if (!(denom > 1.0e-12f) || !std::isfinite(denom)) {
+      continue;
+    }
+    const float error = rA * omegaA - rB * omegaB;
+    if (!std::isfinite(error) || std::fabs(error) < 1.0e-6f) {
+      continue;
+    }
+    float impulse = error / denom;
+    const float limit = joint.maxMotorForce * dt;
+    if (!std::isfinite(impulse) || !(limit >= 0.0f)) {
+      continue;
+    }
+    impulse = std::max(-limit, std::min(limit, impulse));
+    if (std::fabs(impulse) < 1.0e-8f) {
+      continue;
+    }
+    if (invIA > 0.0f) {
+      b2Body_ApplyAngularImpulse(bodyA, -rA * impulse, true);
+    }
+    if (invIB > 0.0f) {
+      b2Body_ApplyAngularImpulse(bodyB, rB * impulse, true);
+    }
+  }
 }
 
 }  // namespace physim

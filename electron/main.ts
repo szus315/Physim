@@ -35,6 +35,7 @@ type NativeAddon = {
     patch: { color?: { r: number; g: number; b: number }; showBorder?: boolean; text?: string },
     sceneEpoch?: number,
   ) => boolean;
+  setBodyCircle: (id: number, patch: { radius?: number; limitRotation?: boolean }, sceneEpoch?: number) => boolean;
   createJoint: (desc: Record<string, unknown>, sceneEpoch?: number) => number;
   destroyJoint: (id: number, sceneEpoch?: number) => boolean;
   setJointProperties: (id: number, patch: Record<string, unknown>, sceneEpoch?: number) => boolean;
@@ -358,7 +359,7 @@ function readSnapshot(buffer: Buffer): {
       y: buffer.readFloatLE(offset + 8),
       flags: buffer.readUInt32LE(offset + 16),
     });
-    offset += 20;
+    offset += 32;
   }
   return { dragActive, awakeCount, contactCount, bodies };
 }
@@ -393,28 +394,34 @@ async function runAutotest(): Promise<void> {
         if (dragTool instanceof HTMLElement) {
           dragTool.click();
         }
-        const rect = canvas.getBoundingClientRect();
-        const samples = [
-          [0.35, 0.58],
-          [0.42, 0.62],
-          [0.50, 0.66],
-          [0.60, 0.58],
-          [0.70, 0.64],
-        ];
-        let dragActive = false;
-        for (const [sx, sy] of samples) {
-          const x = rect.left + rect.width * sx;
-          const y = rect.top + rect.height * sy;
-          canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse' }));
-          canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x + 12, clientY: y, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse' }));
-          await new Promise((resolve) => setTimeout(resolve, 60));
-          const snap = await window.physim.getSnapshot();
-          const view = new DataView(snap instanceof ArrayBuffer ? snap : snap.buffer);
-          dragActive = view.getUint32(84, true) !== 0;
-          canvas.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: x + 12, clientY: y, button: 0, pointerId: 1, pointerType: 'mouse' }));
-          await new Promise((resolve) => setTimeout(resolve, 40));
-          if (dragActive) break;
+        const fit = document.querySelector('button[title="Вписать сцену"]');
+        if (fit instanceof HTMLElement) {
+          fit.click();
         }
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        const rect = canvas.getBoundingClientRect();
+        const camera = window.physimDebug?.camera?.();
+        const captured = await window.physim.captureScene();
+        const margin = 24;
+        let point = null;
+        for (const body of captured.bodies || []) {
+          if (!camera || (body.kind !== 0 && body.kind !== 'dynamic')) continue;
+          const sx = rect.width * 0.5 + (body.x - camera.x) * camera.pixelsPerMeter;
+          const sy = rect.height * 0.5 - (body.y - camera.y) * camera.pixelsPerMeter;
+          if (sx > margin && sy > margin && sx < rect.width - margin && sy < rect.height - margin) {
+            point = { x: rect.left + sx, y: rect.top + sy };
+            break;
+          }
+        }
+        if (!point) return { width: rect.width, height: rect.height, left: rect.left, top: rect.top, dragActive: false };
+        canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: point.x, clientY: point.y, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse' }));
+        canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: point.x + 16, clientY: point.y, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse' }));
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        const snap = await window.physim.getSnapshot();
+        const view = new DataView(snap instanceof ArrayBuffer ? snap : snap.buffer);
+        const dragActive = view.getUint32(84, true) !== 0;
+        canvas.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: point.x + 16, clientY: point.y, button: 0, pointerId: 1, pointerType: 'mouse' }));
+        await new Promise((resolve) => setTimeout(resolve, 40));
         return { width: rect.width, height: rect.height, left: rect.left, top: rect.top, dragActive };
       })()
     `);
@@ -527,6 +534,11 @@ app.whenReady().then(async () => {
         patch: { color?: { r: number; g: number; b: number }; showBorder?: boolean; text?: string },
         sceneEpoch?: number,
       ) => requireNative().setBodyAppearance(id, patch, sceneEpoch),
+    );
+    ipcMain.handle(
+      'physim:setBodyCircle',
+      (_event, id: number, patch: { radius?: number; limitRotation?: boolean }, sceneEpoch?: number) =>
+        requireNative().setBodyCircle(id, patch, sceneEpoch),
     );
     ipcMain.handle('physim:createJoint', (_event, desc: Record<string, unknown>, sceneEpoch?: number) =>
       requireNative().createJoint(desc, sceneEpoch),

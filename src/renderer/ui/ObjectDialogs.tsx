@@ -6,11 +6,14 @@ import { PropertyField } from './PropertyField';
 import { bodyArea, hexToRgb, rgbToHex } from './bodyArea';
 import { MATERIAL_PRESETS } from './materials';
 
-export type ObjectDialogKind = 'appearance' | 'text' | 'material' | 'velocity' | 'info';
+export type ObjectDialogKind = 'appearance' | 'text' | 'material' | 'circle' | 'velocity' | 'info';
 
 export function objectDialogTitle(kind: ObjectDialogKind): string {
   if (kind === 'material') {
     return 'Материал';
+  }
+  if (kind === 'circle') {
+    return 'Круг';
   }
   if (kind === 'text') {
     return 'Текст';
@@ -195,7 +198,7 @@ export function MaterialDialogBody({
         value={density}
         min={0.001}
         sliderMin={0}
-        step={0.01}
+        step={0.1}
         sliderMax={25}
         onChange={(next) => {
           const densityValue = Math.max(0.001, next);
@@ -212,7 +215,7 @@ export function MaterialDialogBody({
         value={mass}
         min={0.001}
         sliderMin={0}
-        step={0.01}
+        step={0.1}
         sliderMax={Math.max(50, mass * 1.25)}
         onChange={(nextMass) => {
           const densityValue = Math.max(0.001, nextMass / area);
@@ -258,6 +261,66 @@ export function MaterialDialogBody({
   );
 }
 
+export function CircleDialogBody({
+  body,
+  group = false,
+  mixedRadius = false,
+  mixedLimit = false,
+  physicsHz,
+  onPatch,
+}: {
+  body: StaticBody;
+  group?: boolean;
+  mixedRadius?: boolean;
+  mixedLimit?: boolean;
+  physicsHz: number;
+  onPatch: (patch: { radius?: number; limitRotation?: boolean }) => void;
+}) {
+  const [radius, setRadius] = useState(body.radius);
+  const [limitRotation, setLimitRotation] = useState(body.limitRotation !== false);
+  const pendingRadius = useRef(body.radius);
+
+  useEffect(() => {
+    setRadius(body.radius);
+    setLimitRotation(body.limitRotation !== false);
+    pendingRadius.current = body.radius;
+  }, [body.id, body.radius, body.limitRotation]);
+
+  const limitRpm = Math.round(7.5 * physicsHz);
+  return (
+    <>
+      {group ? <p className="hint">Группа кругов</p> : null}
+      {mixedRadius ? <p className="hint">Радиус{mixedHint(true)}</p> : null}
+      <PropertyField
+        field="radius"
+        label="Радиус"
+        unit="м"
+        value={radius}
+        min={0.05}
+        sliderMin={0.05}
+        sliderMax={Math.max(4, radius * 1.5)}
+        onChange={(next) => {
+          const radiusValue = Math.max(0.05, next);
+          pendingRadius.current = radiusValue;
+          setRadius(radiusValue);
+          onPatch({ radius: radiusValue });
+        }}
+      />
+      {mixedLimit ? <p className="hint">Ограничение вращения{mixedHint(true)}</p> : null}
+      <Checkbox
+        checked={limitRotation}
+        onChange={(next) => {
+          setLimitRotation(next);
+          onPatch({ limitRotation: next });
+        }}
+      >
+        Ограничивать скорость вращения
+      </Checkbox>
+      <p className="muted">{limitRotation ? `Предел ${limitRpm} об/мин` : 'Без ограничения'}</p>
+    </>
+  );
+}
+
 export function VelocityDialogBody({
   vx,
   vy,
@@ -274,7 +337,7 @@ export function VelocityDialogBody({
   mixedVx?: boolean;
   mixedVy?: boolean;
   mixedOmega?: boolean;
-  onPatch: (patch: { vx?: number; vy?: number; omega?: number }) => void;
+  onPatch: (patch: { vx?: number; vy?: number; omega?: number; speed?: number; heading?: number }) => void;
   onStop: () => void;
 }) {
   const magnitude = Math.hypot(vx, vy);
@@ -292,10 +355,7 @@ export function VelocityDialogBody({
         min={0}
         sliderMax={20}
         field="speed"
-        onChange={(next) => {
-          const angle = Math.atan2(vy, vx);
-          onPatch({ vx: Math.cos(angle) * next, vy: Math.sin(angle) * next });
-        }}
+        onChange={(next) => onPatch({ speed: Math.max(0, next) })}
       />
       <PropertyField
         label="Направление"
@@ -304,10 +364,7 @@ export function VelocityDialogBody({
         sliderMin={-180}
         sliderMax={180}
         field="heading"
-        onChange={(next) => {
-          const angle = (next * Math.PI) / 180;
-          onPatch({ vx: Math.cos(angle) * magnitude, vy: Math.sin(angle) * magnitude });
-        }}
+        onChange={(next) => onPatch({ heading: (next * Math.PI) / 180 })}
       />
       {mixedOmega ? <p className="hint">ω{mixedHint(true)}</p> : null}
       <PropertyField label="Угловая скорость" unit="рад/с" value={omega} sliderMin={-20} sliderMax={20} field="omega" onChange={(next) => onPatch({ omega: next })} />

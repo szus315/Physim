@@ -36,6 +36,8 @@ class PhysicsWorld {
   bool setBodyKind(std::uint32_t id, BodyKind kind);
   bool setBodyMaterial(std::uint32_t id, const MaterialPatch& patch, bool& changed);
   bool setBodyAppearance(std::uint32_t id, const AppearancePatch& patch, bool& changed);
+  bool setBodyCircle(std::uint32_t id, const CirclePatch& patch, bool& changed);
+  const std::vector<std::uint32_t>& lastJointFrameUpdates() const { return lastJointFrameUpdates_; }
   std::uint32_t nextBodyId() const;
   std::uint32_t createJoint(const JointCreateDesc& desc);
   std::uint32_t restoreJoint(const JointRecord& record);
@@ -47,7 +49,19 @@ class PhysicsWorld {
   bool destroyMany(const std::vector<std::uint32_t>& bodyIds, const std::vector<std::uint32_t>& jointIds);
   bool cloneBodies(const std::vector<std::uint32_t>& bodyIds, float dx, float dy, std::vector<std::uint32_t>& createdIds);
   bool transformBodies(const std::vector<std::uint32_t>& ids, const std::vector<float>& xs, const std::vector<float>& ys, const std::vector<float>& angles);
-  bool setBodyVelocity(std::uint32_t id, bool hasVx, float vx, bool hasVy, float vy, bool hasOmega, float omega);
+  bool setBodyVelocity(
+      std::uint32_t id,
+      bool hasVx,
+      float vx,
+      bool hasVy,
+      float vy,
+      bool hasOmega,
+      float omega,
+      bool hasSpeed = false,
+      float speed = 0.0f,
+      bool hasHeading = false,
+      float heading = 0.0f);
+  float jointMotorTorque(std::uint32_t id) const;
   bool setBodiesKind(const std::vector<std::uint32_t>& ids, BodyKind kind);
   bool convertBodiesShape(const std::vector<std::uint32_t>& ids, ShapeKind shape);
   bool flipBodies(const std::vector<std::uint32_t>& ids, bool horizontal);
@@ -99,8 +113,16 @@ class PhysicsWorld {
   void syncNextJointId();
   std::uint32_t allocateJointId();
   bool createNativeJoint(const JointRecord& record);
+  bool rebuildJointHandle(std::size_t index);
+  bool recreateCircleBody(std::size_t index, bool limitRotation);
+  void followWorldJoints(const std::vector<std::uint32_t>& ids, const std::vector<float>& oldX, const std::vector<float>& oldY,
+                         const std::vector<float>& oldAngle);
   bool syncNativeJoint(const JointRecord& record);
   bool applyJointPatch(JointRecord& record, const JointPatch& patch, bool& changed);
+  void solveBeltJoints(float dt);
+  bool transmissionBodiesValid(const JointRecord& record) const;
+  bool hasTransmissionPair(JointKind kind, std::uint32_t bodyA, std::uint32_t bodyB) const;
+  Vec2 bodyGeometricCenter(std::uint32_t id) const;
   struct Impl;
   Impl* impl_ = nullptr;
   std::vector<BodyStaticDesc> staticBodies_;
@@ -112,6 +134,7 @@ class PhysicsWorld {
   std::uint32_t seed_ = kDemoSeed;
   std::uint32_t nextBodyId_ = 1;
   std::uint32_t nextJointId_ = 1;
+  std::vector<std::uint32_t> lastJointFrameUpdates_;
   float pendingCursorX_ = 0.0f;
   float pendingCursorY_ = 0.0f;
 };

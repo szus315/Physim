@@ -81,6 +81,11 @@ const api = {
     patch: { color?: { r: number; g: number; b: number }; showBorder?: boolean; text?: string },
     sceneEpoch?: number,
   ): Promise<boolean> => ipcRenderer.invoke('physim:setBodyAppearance', id, patch, sceneEpoch),
+  setBodyCircle: (
+    id: number,
+    patch: { radius?: number; limitRotation?: boolean },
+    sceneEpoch?: number,
+  ): Promise<boolean> => ipcRenderer.invoke('physim:setBodyCircle', id, patch, sceneEpoch),
   createJoint: (desc: Record<string, unknown>, sceneEpoch?: number): Promise<number> =>
     ipcRenderer.invoke('physim:createJoint', desc, sceneEpoch),
   destroyJoint: (id: number, sceneEpoch?: number): Promise<boolean> => ipcRenderer.invoke('physim:destroyJoint', id, sceneEpoch),

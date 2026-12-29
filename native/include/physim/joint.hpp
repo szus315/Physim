@@ -12,6 +12,8 @@ enum class JointKind : std::uint8_t {
   Distance = 2,
   Prismatic = 3,
   Wheel = 4,
+  Coupling = 5,
+  Belt = 6,
 };
 
 inline constexpr float kDefaultRevoluteMotorSpeed = 3.14159265358979323846f;  // 30 rpm
@@ -20,6 +22,7 @@ inline constexpr std::uint8_t kDefaultJointColorR = 215;
 inline constexpr std::uint8_t kDefaultJointColorG = 231;
 inline constexpr std::uint8_t kDefaultJointColorB = 247;
 inline constexpr float kDefaultJointDisplayWidth = 1.6f;
+inline constexpr float kDefaultTransmissionLimit = 100.0f;
 
 struct JointRecord {
   std::uint32_t id = 0;
@@ -120,7 +123,11 @@ struct JointPropertyUpdate {
 
 inline bool jointKindValid(JointKind kind) {
   return kind == JointKind::Revolute || kind == JointKind::Weld || kind == JointKind::Distance || kind == JointKind::Prismatic ||
-         kind == JointKind::Wheel;
+         kind == JointKind::Wheel || kind == JointKind::Coupling || kind == JointKind::Belt;
+}
+
+inline bool jointIsTransmission(JointKind kind) {
+  return kind == JointKind::Coupling || kind == JointKind::Belt;
 }
 
 inline bool jointPatchEmpty(const JointPatch& patch) {

@@ -1,26 +1,32 @@
 import { useEffect, useState } from 'react';
+import { formatUiNumber } from './formatNumber';
 
 export function NumericInput({
   value,
   min,
   max,
-  step = 0.01,
+  step = 0.1,
+  integer = false,
   onChange,
 }: {
   value: number;
   min?: number;
   max?: number;
   step?: number;
+  integer?: boolean;
   onChange: (value: number) => void;
 }) {
   const [draft, setDraft] = useState(String(value));
   const [focused, setFocused] = useState(false);
+  const [edited, setEdited] = useState(false);
+  const shown = formatUiNumber(value, integer || step >= 1);
 
   useEffect(() => {
     if (!focused) {
-      setDraft(formatNumber(value));
+      setDraft(shown);
+      setEdited(false);
     }
-  }, [focused, value]);
+  }, [focused, shown]);
 
   return (
     <input
@@ -28,16 +34,21 @@ export function NumericInput({
       min={min}
       max={max}
       step={step}
-      value={focused ? draft : formatNumber(value)}
+      value={focused ? draft : shown}
       onFocus={() => {
         setFocused(true);
-        setDraft(formatNumber(value));
+        setEdited(false);
+        setDraft(shown);
       }}
       onBlur={() => {
         setFocused(false);
-        commit(draft, min, max, onChange);
+        if (edited) {
+          commit(draft, min, max, onChange);
+        }
+        setEdited(false);
       }}
       onChange={(event) => {
+        setEdited(true);
         setDraft(event.target.value);
         const next = Number(event.target.value);
         if (Number.isFinite(next)) {
@@ -46,10 +57,6 @@ export function NumericInput({
       }}
     />
   );
-}
-
-function formatNumber(value: number): string {
-  return Number.isFinite(value) ? String(Number(value.toFixed(5))) : '0';
 }
 
 function clamp(value: number, min?: number, max?: number): number {

@@ -49,6 +49,12 @@ export class SceneModel {
       if (update.text !== undefined) {
         body.text = update.text;
       }
+      if (update.radius !== undefined) {
+        body.radius = update.radius;
+      }
+      if (update.limitRotation !== undefined) {
+        body.limitRotation = update.limitRotation;
+      }
       changed = true;
     }
     return changed;

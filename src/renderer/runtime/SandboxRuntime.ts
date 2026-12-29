@@ -30,6 +30,7 @@ export interface SandboxHudState {
   paused: boolean;
   selected: SelectedBodyView | null;
   pixelsPerMeter: number;
+  selectionKey: string;
 }
 
 export interface CameraState {
@@ -50,6 +51,7 @@ export class SandboxRuntime {
   private running = false;
   private fitted = false;
   private hudStamp = 0;
+  private lastSelectionKey = '';
   private visualStamp = 0;
   private visualNote = '';
   private paused = false;
@@ -279,6 +281,7 @@ export class SandboxRuntime {
       paused: this.paused,
       selected: this.selectedView(),
       pixelsPerMeter: this.camera.pixelsPerMeter,
+      selectionKey: `${this.editor.selectedBodies.join(',')}|${this.editor.selectedJoints.join(',')}`,
     });
   }
 
@@ -365,8 +368,10 @@ export class SandboxRuntime {
           this.scene.propertyRevision,
         );
         const now = performance.now();
-        if (staticChanged || now - this.hudStamp > 120) {
+        const selectionKey = `${this.editor.selectedBodies.join(',')}|${this.editor.selectedJoints.join(',')}`;
+        if (staticChanged || selectionKey !== this.lastSelectionKey || now - this.hudStamp > 120) {
           this.hudStamp = now;
+          this.lastSelectionKey = selectionKey;
           this.emitHud();
         }
       }

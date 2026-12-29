@@ -24,9 +24,11 @@
   - свойства: `density`, `mass`, `inertia`, `friction`, `restitution`, `linearDamping`, `angularDamping`
   - визуальные поля: `color`, `heavy`, `showBorder`, `text`
   - `awake`
+  - необязательное `limitRotation` у круга: ограничение скорости вращения Box2D. Если поля нет, ограничение включено. Для других форм поле игнорируется и ограничение остаётся включённым
 - `joints[]`: механические соединения. Поле может отсутствовать или быть пустым в старых файлах версии 1
   - постоянный `id`
-  - `type`: `revolute` | `weld` | `distance` | `prismatic` | `wheel`
+  - `type`: `revolute` | `weld` | `distance` | `prismatic` | `wheel` | `coupling` | `belt`
+  - для `coupling` и `belt` поле `enableMotor` означает включённость передачи, а `maxMotorForce` — предельный момент или силу; радиусы ремня не сохраняются и берутся из кругов
   - `bodyA`, `bodyB`, признаки `worldA` / `worldB` для крепления к миру
   - локальные точки и углы крепления
   - редактируемые физические параметры и `collideConnected`

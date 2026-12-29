@@ -2,7 +2,7 @@ import { Application, Container, Graphics, Rectangle } from 'pixi.js';
 import type { Camera } from '../camera';
 import { physicsLocalToWorld, worldContainerScale } from '../coords';
 import type { EditorOverlayState } from '../editor/types';
-import { buildBodyPoseIndex, jointRgb, jointWorldPose, springCoilCount } from '../editor/jointPose';
+import { beltContour, beltPhaseOffset, buildBodyPoseIndex, jointRgb, jointWorldPose, springCoilCount } from '../editor/jointPose';
 import type { Snapshot, StaticBody, StaticJoint } from '../protocol';
 import { ShapeBatch } from './shapeBatch';
 
@@ -344,6 +344,11 @@ export class PixiWebglRenderer {
       this.structureKey = structure;
       this.appearanceKey = appearance;
       this.rebuildCount += 1;
+    } else if (!this.shapes.applyCircleRadii(staticBodies)) {
+      this.shapes.rebuild(staticBodies);
+      this.structureKey = structure;
+      this.appearanceKey = appearance;
+      this.rebuildCount += 1;
     } else if (appearance !== this.appearanceKey) {
       this.shapes.applyAppearance(staticBodies);
       this.appearanceKey = appearance;
@@ -381,7 +386,7 @@ export class PixiWebglRenderer {
     }
     const poses = buildBodyPoseIndex(snapshot);
     if (editor.showJoints !== false) {
-      this.drawJoints(camera, snapshot, editor.joints ?? [], editor.selectedJoints ?? [], poses);
+      this.drawJoints(camera, snapshot, staticBodies, editor.joints ?? [], editor.selectedJoints ?? [], poses);
     }
     for (const id of editor.selectedBodies ?? []) {
       const desc = staticBodies.find((body) => body.id === id);
@@ -452,6 +457,7 @@ export class PixiWebglRenderer {
             density: 1,
             friction: 0.4,
             restitution: 0.1,
+            limitRotation: true,
           },
           editor.preview.x,
           editor.preview.y,
@@ -467,6 +473,7 @@ export class PixiWebglRenderer {
   private drawJoints(
     camera: Camera,
     snapshot: Snapshot,
+    staticBodies: StaticBody[],
     joints: StaticJoint[],
     selectedJoints: number[],
     poses: ReturnType<typeof buildBodyPoseIndex>,
@@ -475,6 +482,30 @@ export class PixiWebglRenderer {
     for (const joint of joints) {
       const pose = jointWorldPose(joint, snapshot, poses);
       if (!pose) {
+        continue;
+      }
+      if (joint.kind === 5) {
+        this.strokeCoupling(camera, pose.ax, pose.ay, pose.bx, pose.by, selected.has(joint.id), jointRgb(joint), joint.displayWidth, joint.enableMotor);
+        continue;
+      }
+      if (joint.kind === 6) {
+        const descA = staticBodies.find((body) => body.id === joint.bodyA);
+        const descB = staticBodies.find((body) => body.id === joint.bodyB);
+        const poseA = poses.get(joint.bodyA);
+        this.strokeBelt(
+          camera,
+          pose.ax,
+          pose.ay,
+          descA?.shape === 0 ? descA.radius : 0,
+          poseA?.angle ?? 0,
+          pose.bx,
+          pose.by,
+          descB?.shape === 0 ? descB.radius : 0,
+          selected.has(joint.id),
+          jointRgb(joint),
+          joint.displayWidth,
+          joint.enableMotor,
+        );
         continue;
       }
       const kind = joint.kind === 1 ? 'weld' : joint.kind === 2 ? 'distance' : joint.kind === 3 ? 'prismatic' : joint.kind === 4 ? 'wheel' : 'revolute';
@@ -568,6 +599,169 @@ export class PixiWebglRenderer {
       this.overlay.circle((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, 11);
       this.overlay.setStrokeStyle({ width: 1.2, color: 0xffe08a, alpha: 0.7 });
       this.overlay.stroke();
+    }
+  }
+
+  private strokeCoupling(
+    camera: Camera,
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    selected: boolean,
+    color: number,
+    displayWidth: number,
+    enabled: boolean,
+  ): void {
+    const a = camera.worldToScreen(ax, ay, this.cssWidth, this.cssHeight);
+    const b = camera.worldToScreen(bx, by, this.cssWidth, this.cssHeight);
+    const width = Math.max(1.2, displayWidth);
+    const alpha = enabled ? 0.95 : 0.4;
+    this.overlay.setStrokeStyle({ width, color, alpha });
+    this.overlay.moveTo(a.x, a.y);
+    this.overlay.lineTo(b.x, b.y);
+    this.overlay.stroke();
+    this.overlay.circle(a.x, a.y, 3.4);
+    this.overlay.stroke();
+    this.overlay.circle(b.x, b.y, 3.4);
+    this.overlay.stroke();
+    const mx = (a.x + b.x) * 0.5;
+    const my = (a.y + b.y) * 0.5;
+    this.overlay.rect(mx - 5, my - 3.2, 10, 6.4);
+    this.overlay.setStrokeStyle({ width, color, alpha });
+    this.overlay.stroke();
+    this.overlay.moveTo(mx - 2.2, my);
+    this.overlay.lineTo(mx + 2.2, my);
+    this.overlay.stroke();
+    if (selected) {
+      this.overlay.circle(mx, my, 11);
+      this.overlay.setStrokeStyle({ width: 1.2, color: 0xffe08a, alpha: 0.7 });
+      this.overlay.stroke();
+    }
+  }
+
+  private strokeBelt(
+    camera: Camera,
+    ax: number,
+    ay: number,
+    radiusA: number,
+    angleA: number,
+    bx: number,
+    by: number,
+    radiusB: number,
+    selected: boolean,
+    color: number,
+    displayWidth: number,
+    enabled: boolean,
+  ): void {
+    const a = camera.worldToScreen(ax, ay, this.cssWidth, this.cssHeight);
+    const b = camera.worldToScreen(bx, by, this.cssWidth, this.cssHeight);
+    const width = Math.max(2.2, displayWidth + 1.2);
+    const alpha = enabled ? 0.95 : 0.38;
+    const contour = beltContour(ax, ay, radiusA, bx, by, radiusB);
+    this.overlay.setStrokeStyle({ width, color, alpha });
+    if (!contour) {
+      this.overlay.moveTo(a.x, a.y);
+      this.overlay.lineTo(b.x, b.y);
+      this.overlay.stroke();
+      this.overlay.circle(a.x, a.y, 3.2);
+      this.overlay.stroke();
+      this.overlay.circle(b.x, b.y, 3.2);
+      this.overlay.stroke();
+    } else {
+      const p1a = camera.worldToScreen(contour.t1a.x, contour.t1a.y, this.cssWidth, this.cssHeight);
+      const p1b = camera.worldToScreen(contour.t1b.x, contour.t1b.y, this.cssWidth, this.cssHeight);
+      const p2a = camera.worldToScreen(contour.t2a.x, contour.t2a.y, this.cssWidth, this.cssHeight);
+      const p2b = camera.worldToScreen(contour.t2b.x, contour.t2b.y, this.cssWidth, this.cssHeight);
+      this.overlay.moveTo(p1a.x, p1a.y);
+      this.overlay.lineTo(p1b.x, p1b.y);
+      this.overlay.stroke();
+      this.overlay.moveTo(p2a.x, p2a.y);
+      this.overlay.lineTo(p2b.x, p2b.y);
+      this.overlay.stroke();
+      this.strokeBeltArc(camera, ax, ay, radiusA, contour.t2a, contour.t1a, bx - ax, by - ay, width, color, alpha);
+      this.strokeBeltArc(camera, bx, by, radiusB, contour.t1b, contour.t2b, ax - bx, ay - by, width, color, alpha);
+      const phase = beltPhaseOffset(angleA, radiusA);
+      this.strokeBeltMarks(camera, contour, phase, color, alpha);
+    }
+    if (selected) {
+      this.overlay.circle((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, 11);
+      this.overlay.setStrokeStyle({ width: 1.2, color: 0xffe08a, alpha: 0.7 });
+      this.overlay.stroke();
+    }
+  }
+
+  private strokeBeltArc(
+    camera: Camera,
+    cx: number,
+    cy: number,
+    radius: number,
+    from: { x: number; y: number },
+    to: { x: number; y: number },
+    towardX: number,
+    towardY: number,
+    width: number,
+    color: number,
+    alpha: number,
+  ): void {
+    const a0 = Math.atan2(from.y - cy, from.x - cx);
+    const a1 = Math.atan2(to.y - cy, to.x - cx);
+    let delta = a1 - a0;
+    while (delta <= -Math.PI) {
+      delta += Math.PI * 2;
+    }
+    while (delta > Math.PI) {
+      delta -= Math.PI * 2;
+    }
+    const mid = a0 + delta * 0.5;
+    if (Math.cos(mid) * towardX + Math.sin(mid) * towardY > 0) {
+      delta += delta > 0 ? -Math.PI * 2 : Math.PI * 2;
+    }
+    const steps = Math.max(8, Math.min(28, Math.ceil(Math.abs(delta) * radius * camera.pixelsPerMeter * 0.2)));
+    this.overlay.setStrokeStyle({ width, color, alpha });
+    const start = camera.worldToScreen(cx + Math.cos(a0) * radius, cy + Math.sin(a0) * radius, this.cssWidth, this.cssHeight);
+    this.overlay.moveTo(start.x, start.y);
+    for (let i = 1; i <= steps; i += 1) {
+      const angle = a0 + (delta * i) / steps;
+      const point = camera.worldToScreen(cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius, this.cssWidth, this.cssHeight);
+      this.overlay.lineTo(point.x, point.y);
+    }
+    this.overlay.stroke();
+  }
+
+  private strokeBeltMarks(
+    camera: Camera,
+    contour: NonNullable<ReturnType<typeof beltContour>>,
+    phase: number,
+    color: number,
+    alpha: number,
+  ): void {
+    const segments = [
+      { ax: contour.t1a.x, ay: contour.t1a.y, bx: contour.t1b.x, by: contour.t1b.y },
+      { ax: contour.t2b.x, ay: contour.t2b.y, bx: contour.t2a.x, by: contour.t2a.y },
+    ];
+    const spacing = 0.28;
+    let traveled = ((phase % spacing) + spacing) % spacing;
+    for (const segment of segments) {
+      const dx = segment.bx - segment.ax;
+      const dy = segment.by - segment.ay;
+      const length = Math.hypot(dx, dy);
+      if (!(length > 1e-4)) {
+        continue;
+      }
+      const nx = -dy / length;
+      const ny = dx / length;
+      for (let dist = spacing - traveled; dist < length; dist += spacing) {
+        const x = segment.ax + (dx * dist) / length;
+        const y = segment.ay + (dy * dist) / length;
+        const p0 = camera.worldToScreen(x - nx * 0.06, y - ny * 0.06, this.cssWidth, this.cssHeight);
+        const p1 = camera.worldToScreen(x + nx * 0.06, y + ny * 0.06, this.cssWidth, this.cssHeight);
+        this.overlay.setStrokeStyle({ width: 1.3, color, alpha });
+        this.overlay.moveTo(p0.x, p0.y);
+        this.overlay.lineTo(p1.x, p1.y);
+        this.overlay.stroke();
+      }
+      traveled = (traveled + length) % spacing;
     }
   }
 

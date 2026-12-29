@@ -93,7 +93,8 @@ int main() {
     if (bodies[i].kind == BodyKind::Dynamic) {
       endY += after[i].y;
       dynamicSeen += 1;
-      if (!std::isfinite(after[i].x) || !std::isfinite(after[i].y) || !std::isfinite(after[i].angle)) {
+      if (!std::isfinite(after[i].x) || !std::isfinite(after[i].y) || !std::isfinite(after[i].angle) || !std::isfinite(after[i].vx) ||
+          !std::isfinite(after[i].vy) || !std::isfinite(after[i].omega)) {
         return fail("non-finite transform");
       }
     }
@@ -101,6 +102,24 @@ int main() {
   endY /= static_cast<float>(dynamicSeen);
   if (!(endY < startY - 0.2f)) {
     return fail("bodies did not fall under gravity");
+  }
+  std::vector<BodyKinematics> fallen;
+  world.captureKinematics(fallen);
+  bool sawFallSpeed = false;
+  for (std::size_t i = 0; i < bodies.size(); ++i) {
+    if (bodies[i].kind != BodyKind::Dynamic) {
+      continue;
+    }
+    if (std::fabs(after[i].vx - fallen[i].vx) > 1.0e-4f || std::fabs(after[i].vy - fallen[i].vy) > 1.0e-4f ||
+        std::fabs(after[i].omega - fallen[i].omega) > 1.0e-4f) {
+      return fail("dynamic snapshot velocity mismatch");
+    }
+    if (after[i].vy < -0.5f) {
+      sawFallSpeed = true;
+    }
+  }
+  if (!sawFallSpeed) {
+    return fail("falling bodies have no snapshot velocity");
   }
 
   // Grab a heavy body near the top of the spawn region.
@@ -311,6 +330,15 @@ int main() {
   if (header->magic != kSnapshotMagic || header->version != kSnapshotVersion || header->bodyCount == 0) {
     sim.stop();
     return fail("snapshot header");
+  }
+  if (bytes.size() != sizeof(SnapshotHeader) + static_cast<std::size_t>(header->bodyCount) * sizeof(SnapshotBody)) {
+    sim.stop();
+    return fail("snapshot body size");
+  }
+  const Snapshot published = sim.copySnapshot();
+  if (published.bodies.empty() || !std::isfinite(published.bodies[0].vy)) {
+    sim.stop();
+    return fail("snapshot velocity missing");
   }
   std::this_thread::sleep_for(std::chrono::milliseconds(400));
   const Snapshot beforeReset = sim.copySnapshot();
@@ -1400,6 +1428,1041 @@ int main() {
     return fail("stale joint command applied");
   }
   jointSim.stop();
+
+  PhysicsWorld drive;
+  drive.createEmpty(params);
+  drive.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+  drive.setGravity(0.0f);
+  auto spawnCircle = [](PhysicsWorld& target, std::uint32_t id, float x, float y, float radius, BodyKind kind) {
+    SceneBodyRecord body;
+    body.desc.id = id;
+    body.desc.shape = ShapeKind::Circle;
+    body.desc.kind = kind;
+    body.desc.radius = radius;
+    body.x = x;
+    body.y = y;
+    body.density = 1.0f;
+    return target.spawnBody(body);
+  };
+  auto pinCenter = [](PhysicsWorld& target, std::uint32_t bodyId, float x, float y) {
+    JointCreateDesc hinge;
+    hinge.kind = JointKind::Revolute;
+    hinge.bodyA = 0;
+    hinge.bodyB = bodyId;
+    hinge.anchorAx = x;
+    hinge.anchorAy = y;
+    hinge.anchorBx = x;
+    hinge.anchorBy = y;
+    return target.createJoint(hinge);
+  };
+  auto enableMotor = [](PhysicsWorld& target, std::uint32_t jointId, float speed, float torque) {
+    JointPatch patch;
+    patch.hasEnableMotor = true;
+    patch.enableMotor = true;
+    patch.hasMotorSpeed = true;
+    patch.motorSpeed = speed;
+    patch.hasMaxMotorForce = true;
+    patch.maxMotorForce = torque;
+    bool changed = false;
+    return target.setJointProperties(jointId, patch, changed);
+  };
+  if (spawnCircle(drive, 1, -2.0f, 4.0f, 0.5f, BodyKind::Dynamic) != 1 || spawnCircle(drive, 2, 2.0f, 4.0f, 0.5f, BodyKind::Dynamic) != 2) {
+    return fail("transmission spawn");
+  }
+  JointCreateDesc coupling;
+  coupling.kind = JointKind::Coupling;
+  coupling.bodyA = 1;
+  coupling.bodyB = 2;
+  coupling.anchorAx = 0.0f;
+  coupling.anchorAy = 0.0f;
+  coupling.anchorBx = 0.0f;
+  coupling.anchorBy = 0.0f;
+  const std::uint32_t couplingId = drive.createJoint(coupling);
+  if (couplingId == 0 || drive.createJoint(coupling) != 0) {
+    return fail("coupling create or duplicate");
+  }
+  SceneCapture couplingCapture;
+  drive.captureScene(couplingCapture);
+  if (couplingCapture.joints.size() != 1 || !couplingCapture.joints.front().enableMotor ||
+      std::fabs(couplingCapture.joints.front().maxMotorForce - 100.0f) > 1.0e-5f || !couplingCapture.joints.front().collideConnected) {
+    return fail("coupling defaults");
+  }
+  const std::uint32_t pinA = pinCenter(drive, 1, -2.0f, 4.0f);
+  const std::uint32_t pinB = pinCenter(drive, 2, 2.0f, 4.0f);
+  if (pinA == 0 || pinB == 0 || !enableMotor(drive, pinA, 4.0f, 80.0f)) {
+    return fail("coupling pins");
+  }
+  for (int i = 0; i < 240; ++i) {
+    drive.step(1.0f / 320.0f, 4);
+  }
+  SceneCapture coupled;
+  drive.captureScene(coupled);
+  const SceneBodyRecord* body1 = nullptr;
+  const SceneBodyRecord* body2 = nullptr;
+  for (const SceneBodyRecord& body : coupled.bodies) {
+    if (body.desc.id == 1) {
+      body1 = &body;
+    }
+    if (body.desc.id == 2) {
+      body2 = &body;
+    }
+  }
+  if (!body1 || !body2 || std::fabs(body1->omega - body2->omega) > 0.35f || std::fabs(body2->omega) < 1.0f) {
+    return fail("coupling did not match angular speeds");
+  }
+  if (std::hypot(body1->x + 2.0f, body1->y - 4.0f) > 0.05f || std::hypot(body2->x - 2.0f, body2->y - 4.0f) > 0.05f) {
+    return fail("coupling moved pinned bodies");
+  }
+
+  PhysicsWorld belts;
+  belts.createEmpty(params);
+  belts.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+  belts.setGravity(0.0f);
+  if (spawnCircle(belts, 1, -2.0f, 4.0f, 0.5f, BodyKind::Dynamic) != 1 || spawnCircle(belts, 2, 2.0f, 4.0f, 1.0f, BodyKind::Dynamic) != 2) {
+    return fail("belt spawn");
+  }
+  SceneBodyRecord box;
+  box.desc.id = 3;
+  box.desc.shape = ShapeKind::Box;
+  box.desc.kind = BodyKind::Dynamic;
+  box.desc.halfWidth = 0.4f;
+  box.desc.halfHeight = 0.4f;
+  box.x = 0.0f;
+  box.y = 8.0f;
+  box.density = 1.0f;
+  if (belts.spawnBody(box) != 3) {
+    return fail("belt box spawn");
+  }
+  JointCreateDesc belt;
+  belt.kind = JointKind::Belt;
+  belt.bodyA = 1;
+  belt.bodyB = 3;
+  if (belts.createJoint(belt) != 0) {
+    return fail("belt accepted a box");
+  }
+  belt.bodyB = 2;
+  const std::uint32_t beltId = belts.createJoint(belt);
+  if (beltId == 0 || belts.createJoint(belt) != 0) {
+    return fail("belt create or duplicate");
+  }
+  JointCreateDesc worldBelt = belt;
+  worldBelt.bodyA = 0;
+  if (belts.createJoint(worldBelt) != 0) {
+    return fail("belt accepted world attach");
+  }
+  const std::uint32_t beltPinA = pinCenter(belts, 1, -2.0f, 4.0f);
+  const std::uint32_t beltPinB = pinCenter(belts, 2, 2.0f, 4.0f);
+  if (beltPinA == 0 || beltPinB == 0 || !enableMotor(belts, beltPinA, 4.0f, 80.0f)) {
+    return fail("belt pins");
+  }
+  for (int i = 0; i < 320; ++i) {
+    belts.step(1.0f / 320.0f, 4);
+  }
+  SceneCapture ratioScene;
+  belts.captureScene(ratioScene);
+  const SceneBodyRecord* driveBody = nullptr;
+  const SceneBodyRecord* drivenBody = nullptr;
+  for (const SceneBodyRecord& body : ratioScene.bodies) {
+    if (body.desc.id == 1) {
+      driveBody = &body;
+    }
+    if (body.desc.id == 2) {
+      drivenBody = &body;
+    }
+  }
+  if (!driveBody || !drivenBody || std::fabs(drivenBody->omega) < 0.4f) {
+    return fail("belt did not transmit rotation");
+  }
+  const float ratio = driveBody->omega / drivenBody->omega;
+  if (std::fabs(ratio - 2.0f) > 0.35f) {
+    return fail("belt ratio is not rA/rB");
+  }
+  if (driveBody->omega * drivenBody->omega < 0.0f) {
+    return fail("open belt reversed direction");
+  }
+  if (!enableMotor(belts, beltPinA, -4.0f, 80.0f)) {
+    return fail("belt reverse motor");
+  }
+  for (int i = 0; i < 320; ++i) {
+    belts.step(1.0f / 320.0f, 4);
+  }
+  SceneCapture reverseScene;
+  belts.captureScene(reverseScene);
+  float reverseDrive = 0.0f;
+  float reverseDriven = 0.0f;
+  for (const SceneBodyRecord& body : reverseScene.bodies) {
+    if (body.desc.id == 1) {
+      reverseDrive = body.omega;
+    }
+    if (body.desc.id == 2) {
+      reverseDriven = body.omega;
+    }
+  }
+  if (reverseDrive > -0.8f || reverseDriven > -0.3f || reverseDrive * reverseDriven < 0.0f) {
+    return fail("belt reverse direction failed");
+  }
+  if (!enableMotor(belts, beltPinA, 0.0f, 80.0f) || !enableMotor(belts, beltPinB, 3.0f, 80.0f)) {
+    return fail("belt backdrive motors");
+  }
+  for (int i = 0; i < 320; ++i) {
+    belts.step(1.0f / 320.0f, 4);
+  }
+  SceneCapture backScene;
+  belts.captureScene(backScene);
+  float backA = 0.0f;
+  float backB = 0.0f;
+  for (const SceneBodyRecord& body : backScene.bodies) {
+    if (body.desc.id == 1) {
+      backA = body.omega;
+    }
+    if (body.desc.id == 2) {
+      backB = body.omega;
+    }
+  }
+  if (std::fabs(backB) < 0.4f || backA * backB < 0.0f || std::fabs(backA / backB) < 1.4f) {
+    return fail("belt did not transmit reverse load");
+  }
+
+  PhysicsWorld slipWorld;
+  slipWorld.createEmpty(params);
+  slipWorld.setGravity(0.0f);
+  spawnCircle(slipWorld, 1, -1.5f, 3.0f, 0.4f, BodyKind::Dynamic);
+  spawnCircle(slipWorld, 2, 1.5f, 3.0f, 0.4f, BodyKind::Dynamic);
+  JointCreateDesc slipBelt = belt;
+  const std::uint32_t slipId = slipWorld.createJoint(slipBelt);
+  const std::uint32_t slipPinA = pinCenter(slipWorld, 1, -1.5f, 3.0f);
+  const std::uint32_t slipPinB = pinCenter(slipWorld, 2, 1.5f, 3.0f);
+  JointPatch weak;
+  weak.hasMaxMotorForce = true;
+  weak.maxMotorForce = 0.02f;
+  bool weakChanged = false;
+  if (slipId == 0 || slipPinA == 0 || slipPinB == 0 || !slipWorld.setJointProperties(slipId, weak, weakChanged) ||
+      !enableMotor(slipWorld, slipPinA, 6.0f, 40.0f) || !enableMotor(slipWorld, slipPinB, 0.0f, 40.0f)) {
+    return fail("slip setup");
+  }
+  for (int i = 0; i < 200; ++i) {
+    slipWorld.step(1.0f / 320.0f, 4);
+  }
+  SceneCapture slipped;
+  slipWorld.captureScene(slipped);
+  float omegaDrive = 0.0f;
+  float omegaLoad = 0.0f;
+  for (const SceneBodyRecord& body : slipped.bodies) {
+    if (body.desc.id == 1) {
+      omegaDrive = body.omega;
+    }
+    if (body.desc.id == 2) {
+      omegaLoad = body.omega;
+    }
+  }
+  if (std::fabs(omegaDrive - omegaLoad) < 0.4f) {
+    return fail("limited belt force did not slip");
+  }
+
+  PhysicsWorld freeBelts;
+  freeBelts.createEmpty(params);
+  freeBelts.setGravity(0.0f);
+  spawnCircle(freeBelts, 1, -2.0f, 2.0f, 0.4f, BodyKind::Dynamic);
+  spawnCircle(freeBelts, 2, 2.0f, 2.0f, 0.4f, BodyKind::Dynamic);
+  if (freeBelts.createJoint(belt) == 0) {
+    return fail("free belt create");
+  }
+  freeBelts.setLinearVelocity(1, 0.0f, 0.0f);
+  SceneCapture beforeFree;
+  freeBelts.captureScene(beforeFree);
+  for (int i = 0; i < 160; ++i) {
+    freeBelts.step(1.0f / 320.0f, 4);
+  }
+  SceneCapture afterFree;
+  freeBelts.captureScene(afterFree);
+  if (afterFree.bodies.size() < 2 || std::fabs(afterFree.bodies[0].x - beforeFree.bodies[0].x) > 0.02f ||
+      std::fabs(afterFree.bodies[1].x - beforeFree.bodies[1].x) > 0.02f) {
+    return fail("belt applied linear attraction");
+  }
+
+  PhysicsWorld energyWorld;
+  energyWorld.createEmpty(params);
+  energyWorld.setGravity(0.0f);
+  spawnCircle(energyWorld, 1, -1.2f, 2.0f, 0.45f, BodyKind::Dynamic);
+  spawnCircle(energyWorld, 2, 1.2f, 2.0f, 0.45f, BodyKind::Dynamic);
+  if (energyWorld.createJoint(coupling) == 0) {
+    return fail("energy coupling create");
+  }
+  energyWorld.setLinearVelocity(1, 0.0f, 0.0f);
+  SceneCapture energyBefore;
+  energyWorld.captureScene(energyBefore);
+  // Give body 1 spin through a short motor pulse on a temporary pin, then release.
+  const std::uint32_t energyPin = pinCenter(energyWorld, 1, -1.2f, 2.0f);
+  enableMotor(energyWorld, energyPin, 5.0f, 20.0f);
+  for (int i = 0; i < 40; ++i) {
+    energyWorld.step(1.0f / 320.0f, 4);
+  }
+  energyWorld.destroyJoint(energyPin);
+  SceneCapture spunCapture;
+  energyWorld.captureScene(spunCapture);
+  auto kinetic = [](const SceneCapture& capture) {
+    float energy = 0.0f;
+    for (const SceneBodyRecord& body : capture.bodies) {
+      energy += 0.5f * body.mass * (body.vx * body.vx + body.vy * body.vy) + 0.5f * body.inertia * body.omega * body.omega;
+    }
+    return energy;
+  };
+  const float startEnergy = kinetic(spunCapture);
+  for (int i = 0; i < 240; ++i) {
+    energyWorld.step(1.0f / 320.0f, 4);
+  }
+  SceneCapture energyAfter;
+  energyWorld.captureScene(energyAfter);
+  if (!(startEnergy > 0.05f) || kinetic(energyAfter) > startEnergy * 1.08f + 0.02f) {
+    return fail("passive coupling increased kinetic energy");
+  }
+
+  PhysicsWorld invalidWorld;
+  invalidWorld.createEmpty(params);
+  spawnCircle(invalidWorld, 1, 0.0f, 2.0f, 0.4f, BodyKind::Dynamic);
+  spawnCircle(invalidWorld, 2, 1.5f, 2.0f, 0.4f, BodyKind::Static);
+  spawnCircle(invalidWorld, 3, 3.0f, 2.0f, 0.4f, BodyKind::Static);
+  JointCreateDesc staticPair = coupling;
+  staticPair.bodyA = 2;
+  staticPair.bodyB = 3;
+  if (invalidWorld.createJoint(staticPair) != 0) {
+    return fail("two static bodies accepted a coupling");
+  }
+  JointCreateDesc mixed = coupling;
+  mixed.bodyA = 1;
+  mixed.bodyB = 2;
+  const std::uint32_t mixedId = invalidWorld.createJoint(mixed);
+  JointPatch couplingBad;
+  couplingBad.hasHertz = true;
+  couplingBad.hertz = 3.0f;
+  bool couplingBadChanged = true;
+  if (mixedId == 0 || invalidWorld.setJointProperties(mixedId, couplingBad, couplingBadChanged) || couplingBadChanged) {
+    return fail("invalid coupling patch mutated");
+  }
+  JointPatch noop;
+  noop.hasMaxMotorForce = true;
+  noop.maxMotorForce = 100.0f;
+  bool noopChanged = true;
+  if (!invalidWorld.setJointProperties(mixedId, noop, noopChanged) || noopChanged) {
+    return fail("noop coupling patch published change");
+  }
+  if (!invalidWorld.destroyBody(1) || invalidWorld.findJoint(mixedId) != nullptr) {
+    return fail("destroyed body left a coupling");
+  }
+
+  PhysicsWorld beltClone;
+  beltClone.createEmpty(params);
+  spawnCircle(beltClone, 1, -1.0f, 2.0f, 0.4f, BodyKind::Dynamic);
+  spawnCircle(beltClone, 2, 1.0f, 2.0f, 0.4f, BodyKind::Dynamic);
+  spawnCircle(beltClone, 3, 3.0f, 2.0f, 0.4f, BodyKind::Dynamic);
+  JointCreateDesc internalBelt = belt;
+  JointCreateDesc externalBelt = belt;
+  externalBelt.bodyA = 2;
+  externalBelt.bodyB = 3;
+  if (beltClone.createJoint(internalBelt) == 0 || beltClone.createJoint(externalBelt) == 0) {
+    return fail("clone belt setup");
+  }
+  std::vector<std::uint32_t> clonedBelts;
+  if (!beltClone.cloneBodies({1, 2}, 0.3f, 0.2f, clonedBelts) || clonedBelts.size() != 2) {
+    return fail("clone belt bodies");
+  }
+  SceneCapture clonedBeltScene;
+  beltClone.captureScene(clonedBeltScene);
+  int clonedInternal = 0;
+  int clonedExternal = 0;
+  for (const JointRecord& joint : clonedBeltScene.joints) {
+    if (joint.kind != JointKind::Belt) {
+      continue;
+    }
+    const bool aCloned = joint.bodyA == clonedBelts[0] || joint.bodyA == clonedBelts[1];
+    const bool bCloned = joint.bodyB == clonedBelts[0] || joint.bodyB == clonedBelts[1];
+    if (aCloned && bCloned) {
+      clonedInternal += 1;
+    } else if (aCloned || bCloned) {
+      clonedExternal += 1;
+    }
+  }
+  if (clonedInternal != 1 || clonedExternal != 0) {
+    return fail("clone copied an external belt");
+  }
+
+  PhysicsWorld chain;
+  chain.createEmpty(params);
+  chain.setGravity(0.0f);
+  spawnCircle(chain, 1, -3.0f, 3.0f, 0.4f, BodyKind::Dynamic);
+  spawnCircle(chain, 2, 0.0f, 3.0f, 0.4f, BodyKind::Dynamic);
+  spawnCircle(chain, 3, 3.0f, 3.0f, 0.4f, BodyKind::Dynamic);
+  JointCreateDesc chainA = belt;
+  JointCreateDesc chainB = belt;
+  chainB.bodyA = 2;
+  chainB.bodyB = 3;
+  const std::uint32_t chainPin = pinCenter(chain, 1, -3.0f, 3.0f);
+  pinCenter(chain, 2, 0.0f, 3.0f);
+  pinCenter(chain, 3, 3.0f, 3.0f);
+  if (chain.createJoint(chainA) == 0 || chain.createJoint(chainB) == 0 || !enableMotor(chain, chainPin, 3.5f, 60.0f)) {
+    return fail("belt chain setup");
+  }
+  for (int i = 0; i < 320; ++i) {
+    chain.step(1.0f / 320.0f, 4);
+  }
+  SceneCapture chained;
+  chain.captureScene(chained);
+  float chainOmega = 0.0f;
+  for (const SceneBodyRecord& body : chained.bodies) {
+    if (body.desc.id == 3) {
+      chainOmega = body.omega;
+    }
+    if (!std::isfinite(body.omega) || !std::isfinite(body.x)) {
+      return fail("belt chain produced NaN");
+    }
+  }
+  if (std::fabs(chainOmega) < 0.5f) {
+    return fail("belt chain did not transmit");
+  }
+
+  const auto timed = [](PhysicsWorld& target, int steps) {
+    const auto started = std::chrono::steady_clock::now();
+    for (int i = 0; i < steps; ++i) {
+      target.step(1.0f / 320.0f, 4);
+    }
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+  };
+  PhysicsWorld emptyHot;
+  emptyHot.createEmpty(params);
+  spawnCircle(emptyHot, 1, 0.0f, 2.0f, 0.4f, BodyKind::Dynamic);
+  PhysicsWorld manyBelts;
+  manyBelts.createEmpty(params);
+  manyBelts.setGravity(0.0f);
+  for (int i = 0; i < 40; ++i) {
+    spawnCircle(manyBelts, static_cast<std::uint32_t>(i + 1), static_cast<float>(i) * 0.9f - 8.0f, 2.0f, 0.3f, BodyKind::Dynamic);
+  }
+  for (int i = 0; i < 39; ++i) {
+    JointCreateDesc link = belt;
+    link.bodyA = static_cast<std::uint32_t>(i + 1);
+    link.bodyB = static_cast<std::uint32_t>(i + 2);
+    if (manyBelts.createJoint(link) == 0) {
+      return fail("many belt create");
+    }
+  }
+  const double emptyMs = timed(emptyHot, 400);
+  const double beltMs = timed(manyBelts, 400);
+  std::cout << "transmission timing: empty_ms=" << emptyMs << " belts39_ms=" << beltMs << "\n";
+
+  {
+    PhysicsWorld headingWorld;
+    headingWorld.createEmpty(params);
+    headingWorld.setGravity(0.0f);
+    if (spawnCircle(headingWorld, 1, 0.0f, 4.0f, 0.4f, BodyKind::Dynamic) != 1) {
+      return fail("heading spawn");
+    }
+    headingWorld.setLinearVelocity(1, 3.0f, 4.0f);
+    if (!headingWorld.setBodyVelocity(1, false, 0.0f, false, 0.0f, false, 0.0f, true, 10.0f, false, 0.0f)) {
+      return fail("speed patch");
+    }
+    std::vector<BodyKinematics> headed;
+    headingWorld.captureKinematics(headed);
+    if (headed.empty() || std::fabs(headed[0].vx - 6.0f) > 1.0e-3f || std::fabs(headed[0].vy - 8.0f) > 1.0e-3f) {
+      return fail("speed patch used a stale heading");
+    }
+    if (!headingWorld.setBodyVelocity(1, false, 0.0f, false, 0.0f, false, 0.0f, false, 0.0f, true, 0.0f)) {
+      return fail("heading patch");
+    }
+    headingWorld.captureKinematics(headed);
+    if (std::fabs(headed[0].vx - 10.0f) > 1.0e-3f || std::fabs(headed[0].vy) > 1.0e-3f) {
+      return fail("heading patch used a stale speed");
+    }
+  }
+
+  struct SpinSample {
+    float inertia = 0.0f;
+    float mass = 0.0f;
+    float omega2 = 0.0f;
+    float omega6 = 0.0f;
+    float omega10 = 0.0f;
+    float torque = 0.0f;
+    float reach = 0.0f;
+  };
+  auto spinMotor = [&](float density, float torque, SpinSample& sample) -> bool {
+    PhysicsWorld spin;
+    spin.createEmpty(params);
+    spin.configureWorld({-30.0f, -20.0f, 30.0f, 40.0f}, {});
+    spin.setGravity(0.0f);
+    spin.setSleeping(false);
+    SceneBodyRecord disk;
+    disk.desc.id = 1;
+    disk.desc.shape = ShapeKind::Circle;
+    disk.desc.kind = BodyKind::Dynamic;
+    disk.desc.radius = 6.067f;
+    disk.x = 0.0f;
+    disk.y = 10.0f;
+    disk.density = density;
+    if (spin.spawnBody(disk) == 0) {
+      return false;
+    }
+    const std::uint32_t hinge = pinCenter(spin, 1, 0.0f, 10.0f);
+    const float target = 240.0f * 2.0f * 3.14159265358979323846f / 60.0f;
+    if (hinge == 0 || !enableMotor(spin, hinge, target, torque)) {
+      return false;
+    }
+    std::vector<BodyKinematics> start;
+    spin.captureKinematics(start);
+    const BodyKinematics* diskState = nullptr;
+    for (const BodyKinematics& body : start) {
+      if (body.id == 1) {
+        diskState = &body;
+      }
+    }
+    if (!diskState || !(diskState->inertia > 1.0f) || !(diskState->mass > 1.0f)) {
+      return false;
+    }
+    sample.inertia = diskState->inertia;
+    sample.mass = diskState->mass;
+    const float dt = 1.0f / 320.0f;
+    const int marks[3] = {640, 1920, 3200};
+    float* omegas[3] = {&sample.omega2, &sample.omega6, &sample.omega10};
+    int step = 0;
+    for (int mark = 0; mark < 3; ++mark) {
+      while (step < marks[mark]) {
+        spin.step(dt, 4);
+        step += 1;
+      }
+      std::vector<BodyKinematics> now;
+      spin.captureKinematics(now);
+      const BodyKinematics* diskNow = nullptr;
+      for (const BodyKinematics& body : now) {
+        if (body.id == 1) {
+          diskNow = &body;
+        }
+      }
+      if (!diskNow) {
+        return false;
+      }
+      *omegas[mark] = diskNow->omega;
+      if (mark == 0) {
+        sample.torque = spin.jointMotorTorque(hinge);
+      }
+    }
+    sample.reach = 10.0f;
+    while (step < 320 * 90) {
+      std::vector<BodyKinematics> now;
+      spin.captureKinematics(now);
+      float omega = 0.0f;
+      for (const BodyKinematics& body : now) {
+        if (body.id == 1) {
+          omega = body.omega;
+        }
+      }
+      if (std::fabs(omega) >= target * 0.99f) {
+        sample.reach = static_cast<float>(step) * dt;
+        break;
+      }
+      spin.step(dt, 4);
+      step += 1;
+      sample.reach = static_cast<float>(step) * dt;
+    }
+    return std::isfinite(sample.omega10) && sample.reach < 89.0f;
+  };
+
+  SpinSample baseSpin;
+  SpinSample hardSpin;
+  SpinSample heavySpin;
+  if (!spinMotor(0.23757f, 400.0f, baseSpin) || !spinMotor(0.23757f, 800.0f, hardSpin) || !spinMotor(0.47514f, 400.0f, heavySpin)) {
+    return fail("motor spin setup");
+  }
+  const float targetOmega = 240.0f * 2.0f * 3.14159265358979323846f / 60.0f;
+  const float alpha = 400.0f / baseSpin.inertia;
+  const float expect2 = std::min(targetOmega, alpha * 2.0f);
+  const float expect6 = std::min(targetOmega, alpha * 6.0f);
+  const float expect10 = std::min(targetOmega, alpha * 10.0f);
+  const float expectReach = targetOmega / alpha;
+  std::cout << "motor spin: mass=" << baseSpin.mass << " inertia=" << baseSpin.inertia << " alpha=" << alpha
+            << " omega2=" << baseSpin.omega2 << " omega6=" << baseSpin.omega6 << " omega10=" << baseSpin.omega10
+            << " torque=" << baseSpin.torque << " reach=" << baseSpin.reach << " expectReach=" << expectReach << "\n";
+  std::cout << "motor spin torque2: omega2=" << hardSpin.omega2 << " inertia=" << hardSpin.inertia
+            << " density2: omega2=" << heavySpin.omega2 << " inertia=" << heavySpin.inertia << "\n";
+  if (std::fabs(baseSpin.mass - 27.47f) > 0.4f) {
+    return fail("motor disk mass");
+  }
+  if (std::fabs(baseSpin.omega2 - expect2) > 0.35f || std::fabs(baseSpin.omega6 - expect6) > 0.55f ||
+      std::fabs(baseSpin.omega10 - expect10) > 0.75f) {
+    return fail("motor spin does not match torque/inertia");
+  }
+  if (std::fabs(baseSpin.reach - expectReach) > std::max(2.5f, expectReach * 0.12f)) {
+    return fail("motor reach time");
+  }
+  if (std::fabs(baseSpin.torque) < 280.0f) {
+    return fail("motor torque below limit during spin-up");
+  }
+  if (!(hardSpin.omega2 > baseSpin.omega2 * 1.6f) || !(heavySpin.omega2 < baseSpin.omega2 * 0.7f)) {
+    return fail("motor acceleration did not follow torque or inertia");
+  }
+  if (std::fabs(heavySpin.inertia - baseSpin.inertia * 2.0f) > baseSpin.inertia * 0.08f) {
+    return fail("density did not rescale inertia");
+  }
+
+  {
+    PhysicsWorld shape;
+    shape.createEmpty(params);
+    shape.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+    shape.setGravity(0.0f);
+    SceneBodyRecord disk;
+    disk.desc.id = 1;
+    disk.desc.shape = ShapeKind::Circle;
+    disk.desc.kind = BodyKind::Dynamic;
+    disk.desc.radius = 0.4f;
+    disk.x = 0.0f;
+    disk.y = 4.0f;
+    disk.density = 2.0f;
+    disk.vx = 1.25f;
+    disk.vy = -0.5f;
+    disk.omega = 0.75f;
+    if (shape.spawnBody(disk) == 0) {
+      return fail("shape disk spawn");
+    }
+    SceneBodyRecord other = disk;
+    other.desc.id = 2;
+    other.desc.radius = 0.8f;
+    other.x = 3.0f;
+    other.vx = 0.0f;
+    other.vy = 0.0f;
+    other.omega = 0.0f;
+    if (shape.spawnBody(other) == 0) {
+      return fail("shape second disk spawn");
+    }
+    JointCreateDesc hinge;
+    hinge.kind = JointKind::Revolute;
+    hinge.bodyA = 0;
+    hinge.bodyB = 1;
+    hinge.anchorAx = 0.0f;
+    hinge.anchorAy = 4.0f;
+    hinge.anchorBx = 0.0f;
+    hinge.anchorBy = 4.0f;
+    const std::uint32_t hingeId = shape.createJoint(hinge);
+    JointCreateDesc belt;
+    belt.kind = JointKind::Belt;
+    belt.bodyA = 1;
+    belt.bodyB = 2;
+    const std::uint32_t beltId = shape.createJoint(belt);
+    JointCreateDesc coupling;
+    coupling.kind = JointKind::Coupling;
+    coupling.bodyA = 1;
+    coupling.bodyB = 2;
+    const std::uint32_t couplingId = shape.createJoint(coupling);
+    if (hingeId == 0 || beltId == 0 || couplingId == 0) {
+      return fail("shape joints");
+    }
+    bool changed = false;
+    CirclePatch bad;
+    bad.hasRadius = true;
+    bad.radius = -1.0f;
+    if (shape.setBodyCircle(1, bad, changed) || changed) {
+      return fail("invalid radius changed the circle");
+    }
+    CirclePatch radius;
+    radius.hasRadius = true;
+    radius.radius = 0.8f;
+    if (!shape.setBodyCircle(1, radius, changed) || !changed) {
+      return fail("radius edit");
+    }
+    SceneCapture captured;
+    shape.captureScene(captured);
+    const SceneBodyRecord* edited = nullptr;
+    for (const SceneBodyRecord& body : captured.bodies) {
+      if (body.desc.id == 1) {
+        edited = &body;
+      }
+    }
+    const float expectMass = 2.0f * 3.14159265358979323846f * 0.8f * 0.8f;
+    if (!edited || edited->desc.id != 1 || std::fabs(edited->desc.radius - 0.8f) > 1.0e-5f || std::fabs(edited->density - 2.0f) > 1.0e-5f ||
+        std::fabs(edited->x - 0.0f) > 1.0e-4f || std::fabs(edited->y - 4.0f) > 1.0e-4f || std::fabs(edited->vx - 1.25f) > 1.0e-4f ||
+        std::fabs(edited->omega - 0.75f) > 1.0e-4f || std::fabs(edited->mass - expectMass) > expectMass * 0.02f) {
+      return fail("radius edit lost body state");
+    }
+    const JointRecord* beltJoint = shape.findJoint(beltId);
+    const JointRecord* couplingJoint = shape.findJoint(couplingId);
+    const JointRecord* hingeJoint = shape.findJoint(hingeId);
+    if (!beltJoint || !couplingJoint || !hingeJoint || beltJoint->id != beltId || couplingJoint->id != couplingId) {
+      return fail("radius edit lost joints");
+    }
+    if (std::fabs(hingeJoint->localAnchorB.x) > 1.0e-4f || std::fabs(hingeJoint->localAnchorB.y) > 1.0e-4f) {
+      return fail("central hinge moved after radius edit");
+    }
+    const float ratio = 0.8f / 0.8f;
+    if (std::fabs(ratio - 1.0f) > 1.0e-5f || std::fabs(shape.findStaticBody(1)->radius / shape.findStaticBody(2)->radius - 1.0f) > 1.0e-5f) {
+      return fail("belt radius ratio");
+    }
+
+    CirclePatch unlimited;
+    unlimited.hasLimitRotation = true;
+    unlimited.limitRotation = false;
+    for (int i = 0; i < 4; ++i) {
+      unlimited.limitRotation = i % 2 == 0 ? false : true;
+      if (!shape.setBodyCircle(1, unlimited, changed)) {
+        return fail("rotation limit toggle");
+      }
+    }
+    unlimited.limitRotation = false;
+    if (!shape.setBodyCircle(1, unlimited, changed) || shape.findStaticBody(1)->limitRotation || !shape.findJoint(hingeId) ||
+        !shape.findJoint(beltId) || !shape.findJoint(couplingId)) {
+      return fail("rotation limit lost joints");
+    }
+    shape.captureScene(captured);
+    PhysicsWorld restored;
+    restored.createEmpty(params);
+    if (!restored.loadScene(captured) || restored.findStaticBody(1) == nullptr || restored.findStaticBody(1)->limitRotation ||
+        restored.findJoint(hingeId) == nullptr || restored.findJoint(beltId) == nullptr) {
+      return fail("rotation limit save roundtrip");
+    }
+    std::vector<std::uint32_t> cloned;
+    if (!shape.cloneBodies({1}, 1.5f, 0.0f, cloned) || cloned.size() != 1 || shape.findStaticBody(cloned[0])->limitRotation) {
+      return fail("rotation limit clone");
+    }
+    SceneBodyRecord loose = disk;
+    loose.desc.id = 0;
+    loose.x = 6.0f;
+    loose.desc.limitRotation = false;
+    const std::uint32_t looseId = shape.spawnBody(loose);
+    if (looseId == 0 || !shape.convertBodiesShape({looseId}, ShapeKind::Box) || shape.findStaticBody(looseId) == nullptr ||
+        !shape.findStaticBody(looseId)->limitRotation || shape.findStaticBody(looseId)->shape != ShapeKind::Box) {
+      return fail("non-circle kept rotation bypass");
+    }
+  }
+
+  {
+    PhysicsWorld limited;
+    limited.createEmpty(params);
+    limited.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+    limited.setGravity(0.0f);
+    limited.setSleeping(false);
+    SceneBodyRecord disk;
+    disk.desc.id = 1;
+    disk.desc.shape = ShapeKind::Circle;
+    disk.desc.kind = BodyKind::Dynamic;
+    disk.desc.radius = 0.25f;
+    disk.x = 0.0f;
+    disk.y = 4.0f;
+    disk.density = 1.0f;
+    if (limited.spawnBody(disk) == 0) {
+      return fail("limit disk spawn");
+    }
+    JointCreateDesc hinge;
+    hinge.kind = JointKind::Revolute;
+    hinge.bodyA = 0;
+    hinge.bodyB = 1;
+    hinge.anchorAx = 0.0f;
+    hinge.anchorAy = 4.0f;
+    hinge.anchorBx = 0.0f;
+    hinge.anchorBy = 4.0f;
+    const std::uint32_t hingeId = limited.createJoint(hinge);
+    JointPatch motor;
+    motor.hasEnableMotor = true;
+    motor.enableMotor = true;
+    motor.hasMotorSpeed = true;
+    motor.motorSpeed = 800.0f;
+    motor.hasMaxMotorForce = true;
+    motor.maxMotorForce = 4000.0f;
+    bool motorChanged = false;
+    if (hingeId == 0 || !limited.setJointProperties(hingeId, motor, motorChanged)) {
+      return fail("limit motor");
+    }
+    const float dt = 1.0f / params.physicsHz;
+    for (int i = 0; i < 80; ++i) {
+      limited.step(dt, params.substeps);
+    }
+    std::vector<BodyKinematics> sample;
+    limited.captureKinematics(sample);
+    const float capped = sample.empty() ? 0.0f : std::fabs(sample[0].omega);
+    const float nativeLimit = 0.25f * 3.14159265358979323846f * params.physicsHz;
+    if (!(capped > nativeLimit * 0.7f) || capped > nativeLimit * 1.08f) {
+      return fail("rotation limit did not clamp motor");
+    }
+    bool changed = false;
+    CirclePatch unlock;
+    unlock.hasLimitRotation = true;
+    unlock.limitRotation = false;
+    if (!limited.setBodyCircle(1, unlock, changed)) {
+      return fail("unlock rotation");
+    }
+    for (int i = 0; i < 80; ++i) {
+      limited.step(dt, params.substeps);
+    }
+    limited.captureKinematics(sample);
+    const float freeOmega = sample.empty() ? 0.0f : std::fabs(sample[0].omega);
+    if (!(freeOmega > nativeLimit * 1.15f)) {
+      return fail("unlocked circle stayed under the native limit");
+    }
+  }
+
+  {
+    PhysicsWorld beltWorld;
+    beltWorld.createEmpty(params);
+    beltWorld.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+    beltWorld.setGravity(0.0f);
+    beltWorld.setSleeping(false);
+    SceneBodyRecord left;
+    left.desc.id = 1;
+    left.desc.shape = ShapeKind::Circle;
+    left.desc.kind = BodyKind::Dynamic;
+    left.desc.radius = 0.5f;
+    left.x = -1.0f;
+    left.y = 4.0f;
+    SceneBodyRecord right = left;
+    right.desc.id = 2;
+    right.desc.radius = 1.0f;
+    right.x = 1.5f;
+    if (beltWorld.spawnBody(left) == 0 || beltWorld.spawnBody(right) == 0) {
+      return fail("belt radius disks");
+    }
+    JointCreateDesc belt;
+    belt.kind = JointKind::Belt;
+    belt.bodyA = 1;
+    belt.bodyB = 2;
+    if (beltWorld.createJoint(belt) == 0) {
+      return fail("belt radius joint");
+    }
+    CirclePatch shrink;
+    shrink.hasRadius = true;
+    shrink.radius = 0.25f;
+    bool beltChanged = false;
+    if (!beltWorld.setBodyCircle(1, shrink, beltChanged) || !beltChanged) {
+      return fail("belt radius edit");
+    }
+    const std::uint32_t leftPin = beltWorld.createJoint(JointCreateDesc{JointKind::Revolute, 0, 1, -1.0f, 4.0f, -1.0f, 4.0f});
+    const std::uint32_t rightPin = beltWorld.createJoint(JointCreateDesc{JointKind::Revolute, 0, 2, 1.5f, 4.0f, 1.5f, 4.0f});
+    JointPatch drive;
+    drive.hasEnableMotor = true;
+    drive.enableMotor = true;
+    drive.hasMotorSpeed = true;
+    drive.motorSpeed = 4.0f;
+    drive.hasMaxMotorForce = true;
+    drive.maxMotorForce = 80.0f;
+    bool driveChanged = false;
+    if (leftPin == 0 || rightPin == 0 || !beltWorld.setJointProperties(leftPin, drive, driveChanged)) {
+      return fail("belt radius pins");
+    }
+    const float beltDt = 1.0f / params.physicsHz;
+    for (int i = 0; i < 320; ++i) {
+      beltWorld.step(beltDt, params.substeps);
+    }
+    std::vector<BodyKinematics> beltSample;
+    beltWorld.captureKinematics(beltSample);
+    const BodyKinematics* leftPose = nullptr;
+    const BodyKinematics* rightPose = nullptr;
+    for (const BodyKinematics& sample : beltSample) {
+      if (sample.id == 1) {
+        leftPose = &sample;
+      }
+      if (sample.id == 2) {
+        rightPose = &sample;
+      }
+    }
+    if (!leftPose || !rightPose || std::fabs(rightPose->omega) < 0.4f ||
+        std::fabs(leftPose->omega / rightPose->omega - 4.0f) > 0.6f) {
+      return fail("belt ignored the edited radius");
+    }
+  }
+
+  {
+    PhysicsWorld couple;
+    couple.createEmpty(params);
+    couple.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+    couple.setGravity(0.0f);
+    couple.setSleeping(false);
+    SceneBodyRecord left;
+    left.desc.id = 1;
+    left.desc.shape = ShapeKind::Circle;
+    left.desc.kind = BodyKind::Dynamic;
+    left.desc.radius = 0.5f;
+    left.x = -2.0f;
+    left.y = 4.0f;
+    SceneBodyRecord right = left;
+    right.desc.id = 2;
+    right.desc.radius = 0.8f;
+    right.x = 2.0f;
+    if (couple.spawnBody(left) == 0 || couple.spawnBody(right) == 0) {
+      return fail("coupling radius disks");
+    }
+    JointCreateDesc coupling;
+    coupling.kind = JointKind::Coupling;
+    coupling.bodyA = 1;
+    coupling.bodyB = 2;
+    if (couple.createJoint(coupling) == 0) {
+      return fail("coupling radius joint");
+    }
+    CirclePatch shrink;
+    shrink.hasRadius = true;
+    shrink.radius = 0.25f;
+    bool couplingChanged = false;
+    if (!couple.setBodyCircle(1, shrink, couplingChanged) || !couplingChanged || couple.findStaticBody(1) == nullptr ||
+        std::fabs(couple.findStaticBody(1)->radius - 0.25f) > 1.0e-5f) {
+      return fail("coupling radius edit");
+    }
+    const std::uint32_t leftPin = couple.createJoint(JointCreateDesc{JointKind::Revolute, 0, 1, -2.0f, 4.0f, -2.0f, 4.0f});
+    const std::uint32_t rightPin = couple.createJoint(JointCreateDesc{JointKind::Revolute, 0, 2, 2.0f, 4.0f, 2.0f, 4.0f});
+    JointPatch drive;
+    drive.hasEnableMotor = true;
+    drive.enableMotor = true;
+    drive.hasMotorSpeed = true;
+    drive.motorSpeed = 4.0f;
+    drive.hasMaxMotorForce = true;
+    drive.maxMotorForce = 80.0f;
+    bool driveChanged = false;
+    if (leftPin == 0 || rightPin == 0 || !couple.setJointProperties(leftPin, drive, driveChanged)) {
+      return fail("coupling radius pins");
+    }
+    const float coupleDt = 1.0f / params.physicsHz;
+    for (int i = 0; i < 240; ++i) {
+      couple.step(coupleDt, params.substeps);
+    }
+    std::vector<BodyKinematics> coupleSample;
+    couple.captureKinematics(coupleSample);
+    const BodyKinematics* leftPose = nullptr;
+    const BodyKinematics* rightPose = nullptr;
+    for (const BodyKinematics& sample : coupleSample) {
+      if (sample.id == 1) {
+        leftPose = &sample;
+      }
+      if (sample.id == 2) {
+        rightPose = &sample;
+      }
+    }
+    if (!leftPose || !rightPose || std::fabs(rightPose->omega) < 1.0f || std::fabs(leftPose->omega - rightPose->omega) > 0.35f) {
+      return fail("coupling ratio changed after radius edit");
+    }
+  }
+
+  {
+    PhysicsWorld edit;
+    edit.createEmpty(params);
+    edit.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+    edit.setGravity(0.0f);
+    SceneBodyRecord disk;
+    disk.desc.id = 1;
+    disk.desc.shape = ShapeKind::Circle;
+    disk.desc.kind = BodyKind::Dynamic;
+    disk.desc.radius = 0.5f;
+    disk.x = 0.0f;
+    disk.y = 4.0f;
+    if (edit.spawnBody(disk) == 0) {
+      return fail("world hinge disk");
+    }
+    JointCreateDesc hinge;
+    hinge.kind = JointKind::Revolute;
+    hinge.bodyA = 0;
+    hinge.bodyB = 1;
+    hinge.anchorAx = 0.0f;
+    hinge.anchorAy = 4.0f;
+    hinge.anchorBx = 0.0f;
+    hinge.anchorBy = 4.0f;
+    const std::uint32_t hingeId = edit.createJoint(hinge);
+    JointCreateDesc weld = hinge;
+    weld.kind = JointKind::Weld;
+    weld.anchorAy = 4.0f;
+    SceneBodyRecord welded = disk;
+    welded.desc.id = 2;
+    welded.x = 3.0f;
+    if (edit.spawnBody(welded) == 0) {
+      return fail("world weld disk");
+    }
+    weld.bodyB = 2;
+    weld.anchorAx = 3.0f;
+    weld.anchorBx = 3.0f;
+    const std::uint32_t weldId = edit.createJoint(weld);
+    JointCreateDesc spring;
+    spring.kind = JointKind::Distance;
+    spring.bodyA = 0;
+    spring.bodyB = 1;
+    spring.anchorAx = -2.0f;
+    spring.anchorAy = 4.0f;
+    spring.anchorBx = 0.0f;
+    spring.anchorBy = 4.0f;
+    const std::uint32_t springId = edit.createJoint(spring);
+    if (hingeId == 0 || weldId == 0 || springId == 0) {
+      return fail("world edit joints");
+    }
+    if (!edit.setBodyTransform(1, 1.5f, 5.0f, 0.4f) || !edit.setBodyTransform(2, 4.0f, 4.5f, 0.3f)) {
+      return fail("paused world transform");
+    }
+    const JointRecord* hingeJoint = edit.findJoint(hingeId);
+    const JointRecord* weldJoint = edit.findJoint(weldId);
+    const JointRecord* springJoint = edit.findJoint(springId);
+    if (!hingeJoint || std::fabs(hingeJoint->localAnchorA.x - 1.5f) > 1.0e-3f || std::fabs(hingeJoint->localAnchorA.y - 5.0f) > 1.0e-3f ||
+        std::fabs(hingeJoint->localAnchorB.x) > 1.0e-3f || std::fabs(hingeJoint->localAnchorB.y) > 1.0e-3f) {
+      return fail("world hinge did not follow paused move");
+    }
+    if (!weldJoint || std::fabs(weldJoint->localAnchorA.x - 4.0f) > 1.0e-3f || std::fabs(weldJoint->localAnchorA.y - 4.5f) > 1.0e-3f ||
+        std::fabs(weldJoint->localAngleA - 0.3f) > 0.01f) {
+      return fail("world weld did not follow paused move");
+    }
+    if (!springJoint || std::fabs(springJoint->localAnchorA.x + 2.0f) > 1.0e-4f || std::fabs(springJoint->localAnchorA.y - 4.0f) > 1.0e-4f) {
+      return fail("world spring moved with the body");
+    }
+    const float dt = 1.0f / params.physicsHz;
+    for (int i = 0; i < 30; ++i) {
+      edit.step(dt, params.substeps);
+    }
+    SceneCapture after;
+    edit.captureScene(after);
+    const SceneBodyRecord* moved = nullptr;
+    for (const SceneBodyRecord& body : after.bodies) {
+      if (body.desc.id == 1) {
+        moved = &body;
+      }
+    }
+    if (!moved || std::fabs(moved->x - 1.5f) > 0.05f || std::fabs(moved->y - 5.0f) > 0.05f) {
+      return fail("world hinge snapped back after simulation");
+    }
+    const JointRecord* simulatedHinge = edit.findJoint(hingeId);
+    if (!simulatedHinge || std::fabs(simulatedHinge->localAnchorA.x - 1.5f) > 0.05f || std::fabs(simulatedHinge->localAnchorA.y - 5.0f) > 0.05f) {
+      return fail("simulation moved the world hinge");
+    }
+    const float hingeBeforeX = simulatedHinge->localAnchorA.x;
+    const float hingeBeforeY = simulatedHinge->localAnchorA.y;
+    const JointRecord* weldBefore = edit.findJoint(weldId);
+    if (!weldBefore) {
+      return fail("world weld missing before group move");
+    }
+    const float weldBeforeX = weldBefore->localAnchorA.x;
+    const float weldBeforeY = weldBefore->localAnchorA.y;
+    SceneCapture beforeGroup;
+    edit.captureScene(beforeGroup);
+    const SceneBodyRecord* bodyBefore1 = nullptr;
+    const SceneBodyRecord* bodyBefore2 = nullptr;
+    for (const SceneBodyRecord& body : beforeGroup.bodies) {
+      if (body.desc.id == 1) {
+        bodyBefore1 = &body;
+      }
+      if (body.desc.id == 2) {
+        bodyBefore2 = &body;
+      }
+    }
+    if (!bodyBefore1 || !bodyBefore2 || !edit.transformBodies({1, 2}, {2.0f, 4.5f}, {5.2f, 4.7f}, {bodyBefore1->angle, bodyBefore2->angle})) {
+      return fail("group world transform");
+    }
+    hingeJoint = edit.findJoint(hingeId);
+    weldJoint = edit.findJoint(weldId);
+    if (!hingeJoint || std::fabs(hingeJoint->localAnchorA.x - (hingeBeforeX + 2.0f - bodyBefore1->x)) > 1.0e-3f ||
+        std::fabs(hingeJoint->localAnchorA.y - (hingeBeforeY + 5.2f - bodyBefore1->y)) > 1.0e-3f) {
+      return fail("group move skipped the world hinge");
+    }
+    if (!weldJoint || std::fabs(weldJoint->localAnchorA.x - (weldBeforeX + 4.5f - bodyBefore2->x)) > 1.0e-3f ||
+        std::fabs(weldJoint->localAnchorA.y - (weldBeforeY + 4.7f - bodyBefore2->y)) > 1.0e-3f) {
+      return fail("group move skipped the world weld");
+    }
+    if (!edit.setBodyTransform(1, 1.5f, 5.0f, 0.4f)) {
+      return fail("repeat world transform");
+    }
+    SceneCapture saved;
+    edit.captureScene(saved);
+    PhysicsWorld loaded;
+    loaded.createEmpty(params);
+    const JointRecord* savedHinge = edit.findJoint(hingeId);
+    if (!loaded.loadScene(saved) || loaded.findJoint(hingeId) == nullptr || savedHinge == nullptr ||
+        std::fabs(loaded.findJoint(hingeId)->localAnchorA.x - savedHinge->localAnchorA.x) > 1.0e-4f ||
+        std::fabs(loaded.findJoint(hingeId)->localAnchorA.y - savedHinge->localAnchorA.y) > 1.0e-4f) {
+      return fail("moved world hinge was not saved");
+    }
+  }
 
   std::cout << "physim_core_test ok: " << dynamicCount << " dynamic bodies, contacts=" << header->contactCount
             << ", workers_auto=" << hardwareWorkerHint() << "\n";

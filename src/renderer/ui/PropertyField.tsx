@@ -10,7 +10,8 @@ export function PropertyField({
   max,
   sliderMin,
   sliderMax,
-  step = 0.01,
+  step = 0.1,
+  integer = false,
   field,
   onChange,
 }: {
@@ -22,21 +23,26 @@ export function PropertyField({
   sliderMin?: number;
   sliderMax: number;
   step?: number;
+  integer?: boolean;
   field?: string;
   onChange: (value: number) => void;
 }) {
   const [local, setLocal] = useState(value);
   const [dragging, setDragging] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const frozenMin = useRef(Math.min(sliderMin ?? min ?? 0, value));
   const frozenMax = useRef(Math.max(sliderMax, value));
   const lastSent = useRef(value);
+  const editing = dragging || focused;
 
   useEffect(() => {
-    if (!dragging) {
+    if (!editing) {
       setLocal(value);
       lastSent.current = value;
+      frozenMin.current = Math.min(sliderMin ?? min ?? 0, value);
       frozenMax.current = Math.max(sliderMax, value);
     }
-  }, [dragging, sliderMax, value]);
+  }, [editing, min, sliderMax, sliderMin, value]);
 
   const emit = (next: number): void => {
     setLocal(next);
@@ -47,19 +53,33 @@ export function PropertyField({
     onChange(next);
   };
 
+  const rangeMin = sliderMin ?? min ?? 0;
+  const shownMin = dragging ? frozenMin.current : Math.min(rangeMin, local);
+  const shownMax = dragging ? frozenMax.current : Math.max(sliderMax, local);
+
   return (
-    <div className="property-field" data-field={field}>
+    <div
+      className="property-field"
+      data-field={field}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setFocused(false);
+        }
+      }}
+    >
       <div className="line">
         <label>{label}</label>
-        <NumericInput value={local} min={min} max={max} step={step} onChange={emit} />
+        <NumericInput value={local} min={min} max={max} step={step} integer={integer} onChange={emit} />
         <span className="unit">{unit ?? ''}</span>
       </div>
       <Slider
         value={local}
-        min={sliderMin ?? min ?? 0}
-        max={dragging ? frozenMax.current : Math.max(sliderMax, local)}
+        min={shownMin}
+        max={shownMax}
         step={step}
         onDragStart={() => {
+          frozenMin.current = Math.min(rangeMin, local);
           frozenMax.current = Math.max(sliderMax, local);
           setDragging(true);
         }}

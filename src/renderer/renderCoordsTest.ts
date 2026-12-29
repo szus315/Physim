@@ -8,7 +8,7 @@ import {
   worldToScreen,
 } from './coords';
 import { pickBody } from './editor/hitTest';
-import { springCoilCount } from './editor/jointPose';
+import { beltContour, springCoilCount } from './editor/jointPose';
 import type { DynamicBody, Snapshot, SnapshotHeader, StaticBody } from './protocol';
 import { PixiWebglRenderer } from './render/PixiWebglRenderer';
 
@@ -101,6 +101,7 @@ function rectBody(id: number, kind: number, halfWidth: number, halfHeight: numbe
     density: 1,
     friction: 0.4,
     restitution: 0.1,
+    limitRotation: true,
   };
 }
 
@@ -120,6 +121,7 @@ function circleBody(id: number, kind: number, radius: number): StaticBody {
     density: 1,
     friction: 0.4,
     restitution: 0.1,
+    limitRotation: true,
   };
 }
 
@@ -139,6 +141,7 @@ function polygonBody(id: number, kind: number): StaticBody {
     density: 1,
     friction: 0.4,
     restitution: 0.1,
+    limitRotation: true,
   };
 }
 
@@ -487,6 +490,22 @@ async function main(): Promise<void> {
   if (springCoilCount(1.6) !== springCoilCount(1.6)) {
     fail('spring coil count changed without rest length');
   }
+  const equalBelt = beltContour(0, 0, 1, 4, 0, 1);
+  if (!equalBelt || Math.abs(equalBelt.t1a.y - 1) > 1e-5 || Math.abs(equalBelt.t1b.y - 1) > 1e-5) {
+    fail('equal belt tangents missed the circles');
+  }
+  const ratioBelt = beltContour(0, 0, 2, 5, 0, 1);
+  if (!ratioBelt) {
+    fail('unequal belt contour missing');
+  }
+  const r1 = Math.hypot(ratioBelt.t1a.x, ratioBelt.t1a.y);
+  const r2 = Math.hypot(ratioBelt.t1b.x - 5, ratioBelt.t1b.y);
+  if (Math.abs(r1 - 2) > 1e-4 || Math.abs(r2 - 1) > 1e-4) {
+    fail('unequal belt tangents are not on the circles');
+  }
+  if (beltContour(0, 0, 1, 0, 0, 1) !== null) {
+    fail('coincident belt centers produced a contour');
+  }
   const host = document.getElementById('host');
   if (!host) {
     fail('host is missing');
@@ -509,14 +528,14 @@ async function main(): Promise<void> {
       cases.push({
         label: `${kindName} rectangle ${Math.round(angle / DEG)}deg`,
         body: rectBody(id, kind, 1.35, 0.32),
-        pose: { id, x: 0.4, y: 1.1, angle, flags: kind === 1 ? 4 : 0 },
+        pose: { id, x: 0.4, y: 1.1, angle, flags: kind === 1 ? 4 : 0, vx: 0, vy: 0, omega: 0 },
       });
     }
     const polygonId = 40 + kind;
     cases.push({
       label: `${kindName} asymmetric polygon`,
       body: polygonBody(polygonId, kind),
-      pose: { id: polygonId, x: -0.2, y: 0.8, angle: 18 * DEG, flags: kind === 1 ? 4 : 0 },
+      pose: { id: polygonId, x: -0.2, y: 0.8, angle: 18 * DEG, flags: kind === 1 ? 4 : 0, vx: 0, vy: 0, omega: 0 },
     });
   }
 
@@ -527,7 +546,7 @@ async function main(): Promise<void> {
   }
 
   const scaleBody = rectBody(80, 0, 1.1, 0.28);
-  const scalePose: DynamicBody = { id: 80, x: 0.2, y: 0.9, angle: 30 * DEG, flags: 0 };
+  const scalePose: DynamicBody = { id: 80, x: 0.2, y: 0.9, angle: 30 * DEG, flags: 0, vx: 0, vy: 0, omega: 0 };
   for (const ppm of [36, 108]) {
     generation += 1;
     camera.pixelsPerMeter = ppm;
@@ -537,7 +556,7 @@ async function main(): Promise<void> {
   camera.pixelsPerMeter = 72;
 
   const circle = circleBody(70, 0, 0.72);
-  const circlePose: DynamicBody = { id: 70, x: 0.1, y: 1.0, angle: 25 * DEG, flags: 0 };
+  const circlePose: DynamicBody = { id: 70, x: 0.1, y: 1.0, angle: 25 * DEG, flags: 0, vx: 0, vy: 0, omega: 0 };
   for (const ppm of [36, 72, 180]) {
     generation += 1;
     camera.pixelsPerMeter = ppm;
@@ -548,7 +567,7 @@ async function main(): Promise<void> {
   camera.pixelsPerMeter = 72;
 
   const pickBodyDesc = rectBody(81, 0, 1.1, 0.28);
-  const pickPose: DynamicBody = { id: 81, x: 0.2, y: 0.9, angle: 30 * DEG, flags: 0 };
+  const pickPose: DynamicBody = { id: 81, x: 0.2, y: 0.9, angle: 30 * DEG, flags: 0, vx: 0, vy: 0, omega: 0 };
   const pickScene = { staticBodies: [pickBodyDesc], snapshot: snapshotFor(pickPose) };
   if (pickBody(pickScene, pickPose.x, pickPose.y) !== pickBodyDesc.id) {
     fail('select missed the physics body center');
@@ -573,7 +592,7 @@ async function main(): Promise<void> {
   camera.pixelsPerMeter = 72;
 
   const dragBody = rectBody(90, 0, 1.2, 0.35);
-  const dragPose: DynamicBody = { id: 90, x: 0.15, y: 1.05, angle: 30 * DEG, flags: 8 };
+  const dragPose: DynamicBody = { id: 90, x: 0.15, y: 1.05, angle: 30 * DEG, flags: 8, vx: 0, vy: 0, omega: 0 };
   const grabLocal = { x: 0.7, y: 0.18 };
   const grabWorld = physicsLocalToWorld(dragPose.x, dragPose.y, dragPose.angle, grabLocal.x, grabLocal.y);
   const cursorWorld = { x: grabWorld.x + 0.55, y: grabWorld.y + 0.4 };

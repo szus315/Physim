@@ -20,6 +20,7 @@ enum class EditorOpKind : std::uint8_t {
   Material = 8,
   Appearance = 9,
   Joints = 10,
+  Circle = 11,
 };
 
 struct BodyTransformEdit {
@@ -34,9 +35,13 @@ struct BodyVelocityEdit {
   bool hasVx = false;
   bool hasVy = false;
   bool hasOmega = false;
+  bool hasSpeed = false;
+  bool hasHeading = false;
   float vx = 0.0f;
   float vy = 0.0f;
   float omega = 0.0f;
+  float speed = 0.0f;
+  float heading = 0.0f;
 };
 
 struct EditorOp {
@@ -50,6 +55,7 @@ struct EditorOp {
   JointPatch jointPatch{};
   MaterialPatch material{};
   AppearancePatch appearance{};
+  CirclePatch circle{};
   BodyKind bodyKind = BodyKind::Dynamic;
   ShapeKind shape = ShapeKind::Circle;
   float dx = 0.4f;
@@ -59,6 +65,7 @@ struct EditorOp {
 
 struct EditorOpResult {
   bool ok = false;
+  bool changed = false;
   std::vector<std::uint32_t> createdIds;
 };
 

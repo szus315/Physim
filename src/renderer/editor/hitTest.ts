@@ -1,6 +1,6 @@
 import { worldToBodyLocal } from '../coords';
 import type { DynamicBody, Snapshot, StaticBody, StaticJoint } from '../protocol';
-import { buildBodyPoseIndex, jointWorldPose, springCoilCount, type BodyPoseIndex } from './jointPose';
+import { buildBodyPoseIndex, jointWorldPose, sampleBeltContour, springCoilCount, type BodyPoseIndex } from './jointPose';
 
 export interface SceneLookup {
   staticBodies: StaticBody[];
@@ -142,11 +142,26 @@ export function pickJoint(
     if (Math.hypot(worldX - pose.ax, worldY - pose.ay) <= radius || Math.hypot(worldX - pose.bx, worldY - pose.by) <= radius) {
       return joint.id;
     }
-    if (joint.kind === 0 || joint.kind === 1) {
+    if (joint.kind === 0 || joint.kind === 1 || joint.kind === 5) {
       const mx = (pose.ax + pose.bx) * 0.5;
       const my = (pose.ay + pose.by) * 0.5;
       if (Math.hypot(worldX - mx, worldY - my) <= radius * 1.15) {
         return joint.id;
+      }
+    }
+    if (joint.kind === 5 && distanceToSegment(worldX, worldY, pose.ax, pose.ay, pose.bx, pose.by) <= radius) {
+      return joint.id;
+    }
+    if (joint.kind === 6) {
+      const descA = scene.staticBodies.find((body) => body.id === joint.bodyA);
+      const descB = scene.staticBodies.find((body) => body.id === joint.bodyB);
+      const radiusA = descA?.shape === 0 ? descA.radius : 0;
+      const radiusB = descB?.shape === 0 ? descB.radius : 0;
+      const points = sampleBeltContour(pose.ax, pose.ay, radiusA, pose.bx, pose.by, radiusB);
+      for (let p = 1; p < points.length; p += 1) {
+        if (distanceToSegment(worldX, worldY, points[p - 1].x, points[p - 1].y, points[p].x, points[p].y) <= radius) {
+          return joint.id;
+        }
       }
     }
     if (joint.kind === 2 && joint.enableSpring) {
@@ -200,6 +215,31 @@ export function bodyIntersectsRect(desc: StaticBody, pose: DynamicBody, minX: nu
     { x: maxX, y: Math.max(minY, Math.min(maxY, pose.y)) },
   ];
   return edgeHits.some((point) => bodyContainsPoint(desc, pose, point.x, point.y));
+}
+
+export function jointIntersectsRect(
+  joint: StaticJoint,
+  scene: SceneLookup,
+  pose: { ax: number; ay: number; bx: number; by: number },
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+): boolean {
+  if (joint.kind === 6) {
+    const descA = scene.staticBodies.find((body) => body.id === joint.bodyA);
+    const descB = scene.staticBodies.find((body) => body.id === joint.bodyB);
+    const radiusA = descA?.shape === 0 ? descA.radius : 0;
+    const radiusB = descB?.shape === 0 ? descB.radius : 0;
+    const points = sampleBeltContour(pose.ax, pose.ay, radiusA, pose.bx, pose.by, radiusB);
+    for (let i = 1; i < points.length; i += 1) {
+      if (segmentIntersectsRect(points[i - 1].x, points[i - 1].y, points[i].x, points[i].y, minX, minY, maxX, maxY)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return segmentIntersectsRect(pose.ax, pose.ay, pose.bx, pose.by, minX, minY, maxX, maxY);
 }
 
 export function segmentIntersectsRect(ax: number, ay: number, bx: number, by: number, minX: number, minY: number, maxX: number, maxY: number): boolean {

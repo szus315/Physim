@@ -108,6 +108,20 @@ export const Icons = {
       <circle cx="12" cy="19" r="2" />
     </Icon>
   ),
+  coupling: (
+    <Icon>
+      <circle cx="6" cy="12" r="2.4" />
+      <circle cx="18" cy="12" r="2.4" />
+      <path d="M8.4 12h7.2M10 9.5h4v5h-4z" />
+    </Icon>
+  ),
+  belt: (
+    <Icon>
+      <circle cx="7" cy="12" r="3.2" />
+      <circle cx="17" cy="12" r="2.2" />
+      <path d="M7 8.8h10M7 15.2h10" />
+    </Icon>
+  ),
   fit: (
     <Icon>
       <path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6" />

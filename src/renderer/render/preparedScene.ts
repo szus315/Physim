@@ -89,6 +89,7 @@ export function createPreparedScene(count: number, seed = 169217280): PreparedSc
         density: 1,
         friction: 0.4,
         restitution: 0.1,
+        limitRotation: true,
       };
     } else if (kindRoll < 9) {
       const halfWidth = 0.12 + Math.round(random() * 3) * 0.02;
@@ -113,6 +114,7 @@ export function createPreparedScene(count: number, seed = 169217280): PreparedSc
         density: 1,
         friction: 0.4,
         restitution: 0.1,
+        limitRotation: true,
       };
     } else {
       const radius = 0.14 + Math.round(random() * 3) * 0.02;
@@ -135,6 +137,7 @@ export function createPreparedScene(count: number, seed = 169217280): PreparedSc
         density: 1,
         friction: 0.4,
         restitution: 0.1,
+        limitRotation: true,
       };
     }
     bodies.push({
@@ -214,6 +217,9 @@ export function snapshotAt(scene: PreparedScene, frame: number, dt: number): Sna
         y,
         angle: body.angle + body.omega * time,
         flags: 0,
+        vx: body.vx,
+        vy: body.vy,
+        omega: body.omega,
       };
     }),
   };

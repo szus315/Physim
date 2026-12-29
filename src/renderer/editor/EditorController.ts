@@ -1,4 +1,4 @@
-import type { JointKindName, SimulationCommands } from '../commands/SimulationCommands';
+import type { SimulationCommands } from '../commands/SimulationCommands';
 import { physicsLocalToWorld, worldToBodyLocal } from '../coords';
 import type { SceneModel } from '../scene/SceneModel';
 import {
@@ -7,9 +7,10 @@ import {
   pickBodies,
   pickBody,
   pickJoint,
-  segmentIntersectsRect,
+  jointIntersectsRect,
 } from './hitTest';
 import { buildBodyPoseIndex, jointWorldPose } from './jointPose';
+import { formatUiNumber } from '../ui/formatNumber';
 import { isJointTool, type BodyKindUi, type EditorOverlayState, type EditorPreview, type EditorTool } from './types';
 
 const MIN_SIZE = 0.05;
@@ -22,7 +23,7 @@ export interface PointerMods {
   screenY: number;
 }
 
-function jointKindFromTool(tool: EditorTool): JointKindName | null {
+function jointKindFromTool(tool: EditorTool): 'revolute' | 'weld' | 'distance' | 'prismatic' | 'wheel' | null {
   if (tool === 'hinge') {
     return 'revolute';
   }
@@ -204,46 +205,29 @@ export class EditorController {
     this.pointerWorldY = worldY;
     this.pointerMods = mods;
     this.additive = mods.shift || mods.ctrl;
+    const jointHit = this.showJoints ? pickJoint(this.scene, worldX, worldY, this.pixelsPerMeter) : null;
+    const bodyHit = pickBody(this.scene, worldX, worldY);
+    this.pressJoint = jointHit;
+    this.pressBody = bodyHit;
+    this.pressPreferJoint = this.preferJointTarget(bodyHit, jointHit);
     if (this.tool === 'circle' || this.tool === 'box') {
-      this.drawing = true;
       this.startX = worldX;
       this.startY = worldY;
-      this.updatePreview(worldX, worldY);
       return;
     }
     if (isJointTool(this.tool)) {
       this.beginJoint(worldX, worldY);
       return;
     }
-    const jointHit = this.showJoints ? pickJoint(this.scene, worldX, worldY, this.pixelsPerMeter) : null;
-    const bodyHit = pickBody(this.scene, worldX, worldY);
-    this.pressJoint = jointHit;
-    this.pressBody = bodyHit;
-    this.pressPreferJoint = this.preferJointTarget(bodyHit, jointHit);
     if (this.tool === 'delete') {
       return;
     }
     if (this.tool === 'move' || this.tool === 'rotate') {
       if (bodyHit === null) {
-        if (!this.additive) {
-          this.clearSelection();
-        }
         return;
       }
-      if (!this.isSelectedBody(bodyHit)) {
+      if (!this.additive && !this.isSelectedBody(bodyHit)) {
         this.select(bodyHit);
-      }
-      if (!this.paused) {
-        return;
-      }
-      this.captureGroup();
-      if (this.tool === 'move') {
-        this.moving = true;
-        this.grabOffsetX = worldX;
-        this.grabOffsetY = worldY;
-      } else {
-        this.rotating = true;
-        this.rotatePointerAngle = Math.atan2(worldY - this.rotateCenterY, worldX - this.rotateCenterX);
       }
     }
   }
@@ -270,6 +254,15 @@ export class EditorController {
       const dy = mods.screenY - this.pointerScreenY;
       if (Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
         this.pointerMoved = true;
+        if (this.tool === 'circle' || this.tool === 'box') {
+          this.drawing = true;
+          this.updatePreview(worldX, worldY);
+          return;
+        }
+        if (this.tool === 'move' || this.tool === 'rotate') {
+          this.beginPausedTransform(worldX, worldY);
+          return;
+        }
         this.beginDragGesture(worldX, worldY);
       }
     }
@@ -316,9 +309,25 @@ export class EditorController {
   }
 
   pointerUp(worldX: number, worldY: number): void {
+    if ((this.tool === 'circle' || this.tool === 'box') && !this.pointerMoved) {
+      this.applyClickSelection();
+      this.pointerActive = false;
+      return;
+    }
     if (this.drawing) {
       this.updatePreview(worldX, worldY);
       void this.commitPreview();
+      this.pointerActive = false;
+      return;
+    }
+    if ((this.tool === 'move' || this.tool === 'rotate') && !this.pointerMoved) {
+      if (this.pressBody === null && this.pressJoint === null) {
+        if (!this.additive) {
+          this.clearSelection();
+        }
+      } else {
+        this.applyClickSelection();
+      }
       this.pointerActive = false;
       return;
     }
@@ -399,6 +408,55 @@ export class EditorController {
     if (bodyHit !== null) {
       this.select(bodyHit);
     }
+  }
+
+  private beginPausedTransform(worldX: number, worldY: number): void {
+    if (!this.paused || this.pressBody === null) {
+      return;
+    }
+    if (this.additive) {
+      if (!this.isSelectedBody(this.pressBody)) {
+        this.selectedBodies = unique([...this.selectedBodies, this.pressBody]);
+        this.selectedJoints = [];
+      }
+    } else if (!this.isSelectedBody(this.pressBody)) {
+      this.select(this.pressBody);
+    }
+    this.captureGroup();
+    if (this.tool === 'move') {
+      this.moving = true;
+      this.grabOffsetX = this.pointerWorldX;
+      this.grabOffsetY = this.pointerWorldY;
+      const dx = worldX - this.grabOffsetX;
+      const dy = worldY - this.grabOffsetY;
+      this.pendingTransforms = this.moveOrigin.map((item) => ({
+        id: item.id,
+        x: item.x + dx,
+        y: item.y + dy,
+        angle: item.angle,
+      }));
+      this.transformDirty = true;
+      this.flushTransform();
+      return;
+    }
+    this.rotating = true;
+    this.rotatePointerAngle = Math.atan2(this.pointerWorldY - this.rotateCenterY, this.pointerWorldX - this.rotateCenterX);
+    const pointerAngle = Math.atan2(worldY - this.rotateCenterY, worldX - this.rotateCenterX);
+    const delta = pointerAngle - this.rotatePointerAngle;
+    const c = Math.cos(delta);
+    const s = Math.sin(delta);
+    this.pendingTransforms = this.rotateStart.map((item) => {
+      const rx = item.x - this.rotateCenterX;
+      const ry = item.y - this.rotateCenterY;
+      return {
+        id: item.id,
+        x: this.rotateCenterX + rx * c - ry * s,
+        y: this.rotateCenterY + rx * s + ry * c,
+        angle: item.angle + delta,
+      };
+    });
+    this.transformDirty = true;
+    this.flushTransform();
   }
 
   private beginDragGesture(worldX: number, worldY: number): void {
@@ -501,7 +559,7 @@ export class EditorController {
     if (this.showJoints) {
       for (const joint of this.scene.staticJoints) {
         const pose = jointWorldPose(joint, snapshot, poses);
-        if (pose && segmentIntersectsRect(pose.ax, pose.ay, pose.bx, pose.by, minX, minY, maxX, maxY)) {
+        if (pose && jointIntersectsRect(joint, this.scene, pose, minX, minY, maxX, maxY)) {
           joints.push(joint.id);
         }
       }
@@ -755,7 +813,7 @@ export class EditorController {
     if (this.tool === 'circle') {
       const radius = Math.hypot(worldX - this.startX, worldY - this.startY);
       this.preview = { kind: 'circle', x: this.startX, y: this.startY, radius };
-      this.previewLabel = `R ${radius.toFixed(2)} м`;
+      this.previewLabel = `R ${formatUiNumber(radius)} м`;
       return;
     }
     const halfWidth = Math.abs(worldX - this.startX) * 0.5;
@@ -767,7 +825,7 @@ export class EditorController {
       halfWidth,
       halfHeight,
     };
-    this.previewLabel = `${(halfWidth * 2).toFixed(2)} × ${(halfHeight * 2).toFixed(2)} м`;
+    this.previewLabel = `${formatUiNumber(halfWidth * 2)} × ${formatUiNumber(halfHeight * 2)} м`;
   }
 
   private async commitPreview(): Promise<void> {

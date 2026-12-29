@@ -121,20 +121,54 @@ bool PhysicsWorld::transformBodies(
   if (ids.size() != xs.size() || ids.size() != ys.size() || ids.size() != angles.size()) {
     return false;
   }
+  std::vector<float> oldX(ids.size());
+  std::vector<float> oldY(ids.size());
+  std::vector<float> oldAngle(ids.size());
   for (std::size_t i = 0; i < ids.size(); ++i) {
-    if (!setBodyTransform(ids[i], xs[i], ys[i], angles[i])) {
+    const auto it = impl_->idToIndex.find(ids[i]);
+    if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size() || !b2Body_IsValid(impl_->bodies[it->second]) ||
+        !std::isfinite(xs[i]) || !std::isfinite(ys[i]) || !std::isfinite(angles[i])) {
       return false;
     }
+    const b2Pos pos = b2Body_GetPosition(impl_->bodies[it->second]);
+    oldX[i] = static_cast<float>(pos.x);
+    oldY[i] = static_cast<float>(pos.y);
+    oldAngle[i] = b2Rot_GetAngle(b2Body_GetRotation(impl_->bodies[it->second]));
   }
+  for (std::size_t i = 0; i < ids.size(); ++i) {
+    const auto it = impl_->idToIndex.find(ids[i]);
+    if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size()) {
+      return false;
+    }
+    const b2BodyId bodyId = impl_->bodies[it->second];
+    if (!b2Body_IsValid(bodyId)) {
+      return false;
+    }
+    b2Body_SetTransform(bodyId, {xs[i], ys[i]}, b2MakeRot(angles[i]));
+    b2Body_SetAwake(bodyId, true);
+  }
+  followWorldJoints(ids, oldX, oldY, oldAngle);
   return true;
 }
 
-bool PhysicsWorld::setBodyVelocity(std::uint32_t id, bool hasVx, float vx, bool hasVy, float vy, bool hasOmega, float omega) {
+bool PhysicsWorld::setBodyVelocity(
+    std::uint32_t id,
+    bool hasVx,
+    float vx,
+    bool hasVy,
+    float vy,
+    bool hasOmega,
+    float omega,
+    bool hasSpeed,
+    float speed,
+    bool hasHeading,
+    float heading) {
   const auto it = impl_->idToIndex.find(id);
   if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size()) {
     return false;
   }
-  if ((hasVx && !finite(vx)) || (hasVy && !finite(vy)) || (hasOmega && !finite(omega))) {
+  if ((hasVx && !finite(vx)) || (hasVy && !finite(vy)) || (hasOmega && !finite(omega)) || (hasSpeed && (!finite(speed) || speed < 0.0f)) ||
+      (hasHeading && !finite(heading))) {
     return false;
   }
   const b2BodyId bodyId = impl_->bodies[it->second];
@@ -143,6 +177,18 @@ bool PhysicsWorld::setBodyVelocity(std::uint32_t id, bool hasVx, float vx, bool 
   }
   b2Vec2 linear = b2Body_GetLinearVelocity(bodyId);
   float angular = b2Body_GetAngularVelocity(bodyId);
+  if (hasSpeed || hasHeading) {
+    float magnitude = std::hypot(linear.x, linear.y);
+    float direction = std::atan2(linear.y, linear.x);
+    if (hasSpeed) {
+      magnitude = speed;
+    }
+    if (hasHeading) {
+      direction = heading;
+    }
+    linear.x = std::cos(direction) * magnitude;
+    linear.y = std::sin(direction) * magnitude;
+  }
   if (hasVx) {
     linear.x = vx;
   }
@@ -197,6 +243,7 @@ bool PhysicsWorld::convertBodiesShape(const std::vector<std::uint32_t>& ids, Sha
     if (!(area > 1.0e-6f)) {
       return false;
     }
+    const bool previousLimit = desc.limitRotation;
     const b2BodyId bodyId = impl_->bodies[it->second];
     b2ShapeId shapes[8];
     const int count = b2Body_GetShapes(bodyId, shapes, 8);
@@ -239,7 +286,14 @@ bool PhysicsWorld::convertBodiesShape(const std::vector<std::uint32_t>& ids, Sha
       b2CreatePolygonShape(bodyId, &shapeDef, &box);
     }
     desc.density = density;
+    desc.limitRotation = desc.shape == ShapeKind::Circle ? desc.limitRotation : true;
     b2Body_SetAwake(bodyId, true);
+    if (desc.shape != ShapeKind::Circle && !previousLimit) {
+      const auto indexIt = impl_->idToIndex.find(id);
+      if (indexIt == impl_->idToIndex.end() || !recreateCircleBody(indexIt->second, true)) {
+        return false;
+      }
+    }
   }
   return !ids.empty();
 }
@@ -364,6 +418,114 @@ bool PhysicsWorld::createJoints(const std::vector<JointCreateDesc>& descs, std::
       return false;
     }
     createdIds.push_back(id);
+  }
+  return true;
+}
+
+bool PhysicsWorld::recreateCircleBody(std::size_t index, bool limitRotation) {
+  if (index >= staticBodies_.size() || index >= impl_->bodies.size()) {
+    return false;
+  }
+  SceneCapture capture;
+  captureScene(capture);
+  if (index >= capture.bodies.size()) {
+    return false;
+  }
+  const SceneBodyRecord original = capture.bodies[index];
+  SceneBodyRecord record = original;
+  record.desc.limitRotation = record.desc.shape == ShapeKind::Circle ? limitRotation : true;
+  if (drag_.active && drag_.bodyId == record.desc.id) {
+    pointerUp();
+  }
+  const std::uint32_t id = record.desc.id;
+
+  auto placeBody = [&](const SceneBodyRecord& body) -> bool {
+    if (index >= impl_->bodies.size()) {
+      return false;
+    }
+    if (b2Body_IsValid(impl_->bodies[index])) {
+      b2DestroyBody(impl_->bodies[index]);
+    }
+    impl_->bodies[index] = b2_nullBodyId;
+    impl_->idToIndex.erase(id);
+    if (!addBody(body)) {
+      return false;
+    }
+    staticBodies_[index] = staticBodies_.back();
+    impl_->bodies[index] = impl_->bodies.back();
+    staticBodies_.pop_back();
+    impl_->bodies.pop_back();
+    rebuildIdIndex();
+    return true;
+  };
+
+  auto restoreJoints = [&]() -> bool {
+    bool restored = true;
+    for (std::size_t jointIndex = 0; jointIndex < joints_.size(); ++jointIndex) {
+      if (joints_[jointIndex].bodyA != id && joints_[jointIndex].bodyB != id) {
+        continue;
+      }
+      if (!rebuildJointHandle(jointIndex)) {
+        restored = false;
+      }
+    }
+    return restored;
+  };
+
+  if (placeBody(record) && restoreJoints()) {
+    return true;
+  }
+  placeBody(original);
+  restoreJoints();
+  return false;
+}
+
+bool PhysicsWorld::setBodyCircle(std::uint32_t id, const CirclePatch& patch, bool& changed) {
+  changed = false;
+  if (!patch.hasRadius && !patch.hasLimitRotation) {
+    return false;
+  }
+  const auto it = impl_->idToIndex.find(id);
+  if (it == impl_->idToIndex.end() || it->second >= staticBodies_.size() || it->second >= impl_->bodies.size()) {
+    return false;
+  }
+  BodyStaticDesc& desc = staticBodies_[it->second];
+  if (desc.shape != ShapeKind::Circle) {
+    return false;
+  }
+  if (patch.hasRadius && (!(patch.radius >= 0.05f) || !(patch.radius <= 10000.0f) || !std::isfinite(patch.radius))) {
+    return false;
+  }
+  const float nextRadius = patch.hasRadius ? patch.radius : desc.radius;
+  const bool nextLimit = patch.hasLimitRotation ? patch.limitRotation : desc.limitRotation;
+  if (nextRadius == desc.radius && nextLimit == desc.limitRotation) {
+    return true;
+  }
+  const b2BodyId bodyId = impl_->bodies[it->second];
+  if (!b2Body_IsValid(bodyId)) {
+    return false;
+  }
+  if (nextRadius != desc.radius) {
+    b2ShapeId shapeId = b2_nullShapeId;
+    if (b2Body_GetShapes(bodyId, &shapeId, 1) <= 0) {
+      return false;
+    }
+    const b2Vec2 velocity = b2Body_GetLinearVelocity(bodyId);
+    const float omega = b2Body_GetAngularVelocity(bodyId);
+    const b2Circle circle{{0.0f, 0.0f}, nextRadius};
+    b2Shape_SetCircle(shapeId, &circle);
+    b2Body_UpdateMassFromShapes(bodyId);
+    b2Body_SetLinearVelocity(bodyId, velocity);
+    b2Body_SetAngularVelocity(bodyId, omega);
+    b2Body_SetAwake(bodyId, true);
+    desc.radius = nextRadius;
+    changed = true;
+  }
+  if (nextLimit != desc.limitRotation) {
+    if (!recreateCircleBody(it->second, nextLimit)) {
+      return false;
+    }
+    changed = true;
   }
   return true;
 }

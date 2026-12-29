@@ -111,6 +111,11 @@ interface PhysimApi {
     patch: { color?: { r: number; g: number; b: number }; showBorder?: boolean; text?: string },
     sceneEpoch?: number,
   ) => Promise<boolean>;
+  setBodyCircle: (
+    id: number,
+    patch: { radius?: number; limitRotation?: boolean },
+    sceneEpoch?: number,
+  ) => Promise<boolean>;
   createJoint: (
     desc: {
       kind: string;

@@ -8,6 +8,8 @@ export interface BodyPropertyUpdate {
   color?: { r: number; g: number; b: number };
   showBorder?: boolean;
   text?: string;
+  radius?: number;
+  limitRotation?: boolean;
 }
 
 export interface PhysicsFrame {

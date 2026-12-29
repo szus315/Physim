@@ -221,13 +221,34 @@ export class ShapeBatch {
     return staticBodies
       .map((body) => {
         const vertices = body.vertices.map((vertex) => `${vertex.x}:${vertex.y}`).join(',');
-        return `${body.id}:${body.shape}:${body.radius}:${body.halfWidth}:${body.halfHeight}:${vertices}`;
+        return `${body.id}:${body.shape}:${body.halfWidth}:${body.halfHeight}:${vertices}`;
       })
       .join('|');
   }
 
   appearanceKey(staticBodies: StaticBody[]): string {
     return staticBodies.map((body) => `${body.id}:${body.color}:${body.showBorder ? 1 : 0}:${body.text}`).join('|');
+  }
+
+  applyCircleRadii(staticBodies: StaticBody[]): boolean {
+    if (!this.circles) {
+      return staticBodies.every((body) => body.shape !== 0);
+    }
+    const circles = staticBodies.filter((body) => body.shape === 0);
+    if (circles.length !== this.circles.ids.length) {
+      return false;
+    }
+    const byId = new Map(circles.map((body) => [body.id, body]));
+    for (let index = 0; index < this.circles.ids.length; index += 1) {
+      const body = byId.get(this.circles.ids[index]);
+      if (!body) {
+        return false;
+      }
+      this.circles.size[index * 2] = body.radius;
+      this.circles.size[index * 2 + 1] = body.radius;
+    }
+    this.circles.sizeBuffer.update();
+    return true;
   }
 
   applyAppearance(staticBodies: StaticBody[]): void {

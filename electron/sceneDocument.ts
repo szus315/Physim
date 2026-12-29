@@ -45,6 +45,7 @@ export interface SceneBodyDocument {
   linearDamping: number;
   angularDamping: number;
   awake: boolean;
+  limitRotation?: boolean;
 }
 
 export interface SceneWalls {
@@ -54,7 +55,7 @@ export interface SceneWalls {
   top: boolean;
 }
 
-export type SceneJointType = 'revolute' | 'weld' | 'distance' | 'prismatic' | 'wheel';
+export type SceneJointType = 'revolute' | 'weld' | 'distance' | 'prismatic' | 'wheel' | 'coupling' | 'belt';
 
 export interface SceneJointDocument {
   id: number;
@@ -135,6 +136,7 @@ export interface NativeSceneCapture {
     linearDamping: number;
     angularDamping: number;
     awake: boolean;
+    limitRotation?: boolean;
   }>;
   joints?: Array<{
     id: number;
@@ -216,6 +218,12 @@ function jointTypeName(kind: number): SceneJointType {
   if (kind === 4) {
     return 'wheel';
   }
+  if (kind === 5) {
+    return 'coupling';
+  }
+  if (kind === 6) {
+    return 'belt';
+  }
   return 'revolute';
 }
 
@@ -231,6 +239,12 @@ function jointTypeCode(type: SceneJointType): number {
   }
   if (type === 'wheel') {
     return 4;
+  }
+  if (type === 'coupling') {
+    return 5;
+  }
+  if (type === 'belt') {
+    return 6;
   }
   return 0;
 }
@@ -294,6 +308,7 @@ export function documentFromCapture(
       linearDamping: body.linearDamping,
       angularDamping: body.angularDamping,
       awake: body.awake,
+      limitRotation: body.shape === 0 ? body.limitRotation !== false : true,
     })),
     joints: (capture.joints ?? []).map((joint) => ({
       id: joint.id,
@@ -367,6 +382,7 @@ export function captureFromDocument(document: SceneDocument): NativeSceneCapture
       linearDamping: body.linearDamping,
       angularDamping: body.angularDamping,
       awake: body.awake,
+      limitRotation: body.shape === 'circle' ? body.limitRotation !== false : true,
     })),
     joints: document.joints.map((joint) => ({
       id: joint.id,
@@ -578,6 +594,9 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
       if (body.text !== undefined && typeof body.text !== 'string') {
         errors.push(`Тело ${body.id}: текст должен быть строкой.`);
       }
+      if (body.limitRotation !== undefined && typeof body.limitRotation !== 'boolean') {
+        errors.push(`Тело ${body.id}: некорректный флаг ограничения вращения.`);
+      }
       if (body.shape === 'circle' && isFiniteNumber(body.radius) && !(body.radius > 0)) {
         errors.push(`Тело ${body.id}: радиус должен быть положительным.`);
       }
@@ -620,6 +639,7 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
           linearDamping: Number(body.linearDamping),
           angularDamping: Number(body.angularDamping),
           awake: Boolean(body.awake),
+          limitRotation: body.shape === 'circle' ? body.limitRotation !== false : true,
         });
       }
     });
@@ -644,7 +664,15 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
         errors.push(`Повторяющийся id соединения ${joint.id}.`);
       }
       jointIds.add(joint.id);
-      if (joint.type !== 'revolute' && joint.type !== 'weld' && joint.type !== 'distance' && joint.type !== 'prismatic' && joint.type !== 'wheel') {
+      if (
+        joint.type !== 'revolute' &&
+        joint.type !== 'weld' &&
+        joint.type !== 'distance' &&
+        joint.type !== 'prismatic' &&
+        joint.type !== 'wheel' &&
+        joint.type !== 'coupling' &&
+        joint.type !== 'belt'
+      ) {
         errors.push(`Соединение ${joint.id}: неизвестный тип.`);
       }
       const worldA = joint.worldA === true || joint.bodyA === 0;
@@ -656,6 +684,16 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
       }
       if (bodyA === bodyB) {
         errors.push(`Соединение ${joint.id}: нельзя соединить тело с самим собой.`);
+      }
+      if ((joint.type === 'coupling' || joint.type === 'belt') && (worldA || worldB)) {
+        errors.push(`Соединение ${joint.id}: передача соединяет только пользовательские тела.`);
+      }
+      if (joint.type === 'belt') {
+        const shapeA = bodies.find((body) => body.id === bodyA)?.shape;
+        const shapeB = bodies.find((body) => body.id === bodyB)?.shape;
+        if (shapeA !== 'circle' || shapeB !== 'circle') {
+          errors.push(`Соединение ${joint.id}: ремень можно закрепить только на кругах.`);
+        }
       }
       const anchorA = readVec(joint.localAnchorA, `Соединение ${joint.id} точка A`, errors);
       const anchorB = readVec(joint.localAnchorB, `Соединение ${joint.id} точка B`, errors);
@@ -708,7 +746,7 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
         localAngleA: Number(joint.localAngleA ?? 0),
         localAngleB: Number(joint.localAngleB ?? 0),
         enableLimit: Boolean(joint.enableLimit),
-        enableMotor: Boolean(joint.enableMotor),
+        enableMotor: joint.type === 'coupling' || joint.type === 'belt' ? joint.enableMotor !== false : Boolean(joint.enableMotor),
         enableSpring: Boolean(joint.enableSpring),
         restLength: Number(joint.restLength ?? 1),
         lowerLimit: Number(joint.lowerLimit ?? 0),

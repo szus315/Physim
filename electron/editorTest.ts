@@ -38,6 +38,7 @@ interface NativeLike {
     }>;
   };
   getSnapshot: () => Buffer;
+  setJointProperties: (id: number, patch: Record<string, unknown>) => boolean;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -103,6 +104,9 @@ export async function runEditorTest(
         const fittedCamera = async () => {
           clickTitle('Вписать сцену');
           await sleep(80);
+          for (let wait = 0; wait < 20 && !window.physimDebug?.camera; wait += 1) {
+            await sleep(25);
+          }
           const rect = canvas.getBoundingClientRect();
           const camera = window.physimDebug?.camera?.() ?? { x: 0, y: 30, pixelsPerMeter: 10 };
           return { rect, camera };
@@ -183,7 +187,11 @@ export async function runEditorTest(
         fitted = await fittedCamera();
         center = toClient(beforeMove.x, beforeMove.y, fitted.camera, fitted.rect);
         await drag(center.x, center.y, center.x + 28, center.y);
-        const afterMove = await firstBody();
+        let afterMove = await firstBody();
+        for (let wait = 0; wait < 12 && (!afterMove || Math.abs(afterMove.x - beforeMove.x) < 0.05); wait += 1) {
+          await sleep(40);
+          afterMove = await firstBody();
+        }
         if (!afterMove || Math.abs(afterMove.x - beforeMove.x) < 0.05) {
           return { error: 'move tool did not change pose' };
         }
@@ -194,7 +202,11 @@ export async function runEditorTest(
         fitted = await fittedCamera();
         center = toClient(beforeRotate.x, beforeRotate.y, fitted.camera, fitted.rect);
         await drag(center.x + 24, center.y, center.x, center.y - 24);
-        const afterRotate = await firstBody();
+        let afterRotate = await firstBody();
+        for (let wait = 0; wait < 12 && (!afterRotate || Math.abs(afterRotate.angle - beforeRotate.angle) < 0.05); wait += 1) {
+          await sleep(40);
+          afterRotate = await firstBody();
+        }
         if (!afterRotate || Math.abs(afterRotate.angle - beforeRotate.angle) < 0.05) {
           return { error: 'rotate tool did not change angle' };
         }
@@ -271,6 +283,9 @@ export async function runEditorTest(
         const fittedCamera = async () => {
           clickTitle('Вписать сцену');
           await sleep(80);
+          for (let wait = 0; wait < 20 && !window.physimDebug?.camera; wait += 1) {
+            await sleep(25);
+          }
           const rect = canvas.getBoundingClientRect();
           const camera = window.physimDebug?.camera?.() ?? { x: 0, y: 30, pixelsPerMeter: 10 };
           return { rect, camera };
@@ -436,6 +451,9 @@ export async function runEditorTest(
         const fittedCamera = async () => {
           clickTitle('Вписать сцену');
           await sleep(80);
+          for (let wait = 0; wait < 20 && !window.physimDebug?.camera; wait += 1) {
+            await sleep(25);
+          }
           const rect = canvas.getBoundingClientRect();
           const camera = window.physimDebug?.camera?.() ?? { x: 0, y: 30, pixelsPerMeter: 10 };
           return { rect, camera };
@@ -563,6 +581,94 @@ export async function runEditorTest(
     `)) as { ok?: boolean; error?: string };
     if (selectionUi.error || !selectionUi.ok) {
       throw new Error(selectionUi.error || 'selection editor tests failed');
+    }
+
+    native.newEmptyScene();
+    native.setPaused(true);
+    await sleep(80);
+    const coupleA = native.spawnBody({ shape: 1, kind: 0, x: -1.8, y: 3.2, halfWidth: 0.35, halfHeight: 0.3 });
+    const coupleB = native.spawnBody({ shape: 0, kind: 0, x: 1.8, y: 3.2, radius: 0.4 });
+    const beltA = native.spawnBody({ shape: 0, kind: 0, x: -1.8, y: 6.2, radius: 0.45 });
+    const beltB = native.spawnBody({ shape: 0, kind: 0, x: 1.8, y: 6.2, radius: 0.7 });
+    if (coupleA <= 0 || coupleB <= 0 || beltA <= 0 || beltB <= 0) {
+      throw new Error('transmission editor spawn failed');
+    }
+    const transmissionUi = (await execute(`
+      (async () => {
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const clickTitle = (title) => {
+          const button = document.querySelector('button[title="' + title + '"]');
+          if (!(button instanceof HTMLElement)) throw new Error('missing ' + title);
+          button.click();
+        };
+        const fittedCamera = async () => {
+          for (let i = 0; i < 20; i += 1) {
+            const camera = window.physimDebug?.camera?.();
+            const canvas = document.querySelector('canvas');
+            if (camera && canvas) return { camera, rect: canvas.getBoundingClientRect() };
+            await sleep(40);
+          }
+          throw new Error('camera missing');
+        };
+        const toClient = (wx, wy, camera, rect) => ({
+          x: rect.left + rect.width * 0.5 + (wx - camera.x) * camera.pixelsPerMeter,
+          y: rect.top + rect.height * 0.5 - (wy - camera.y) * camera.pixelsPerMeter,
+        });
+        const pointer = (type, x, y, mods = {}) => {
+          const canvas = document.querySelector('canvas');
+          canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0, buttons: type === 'pointerdown' ? 1 : 0, shiftKey: !!mods.shift, ctrlKey: !!mods.ctrl }));
+        };
+        const clickWorld = async (wx, wy, mods = {}) => {
+          const fitted = await fittedCamera();
+          const point = toClient(wx, wy, fitted.camera, fitted.rect);
+          pointer('pointerdown', point.x, point.y, mods);
+          pointer('pointerup', point.x, point.y, mods);
+          await sleep(90);
+        };
+        for (let wait = 0; wait < 40 && (window.physimDebug?.sceneInfo?.().bodies ?? 0) < 4; wait += 1) {
+          await sleep(50);
+        }
+        const coupleButton = document.querySelector('button[title="Муфта"]');
+        const beltButton = document.querySelector('button[title="Ременная передача"]');
+        if (!(coupleButton instanceof HTMLButtonElement) || !(beltButton instanceof HTMLButtonElement)) return { error: 'transmission buttons missing' };
+        if (!coupleButton.disabled || !beltButton.disabled) return { error: 'transmission buttons enabled without selection' };
+        clickTitle('Перетаскивание');
+        await clickWorld(-1.8, 3.2);
+        await clickWorld(1.8, 3.2, { ctrl: true });
+        await sleep(160);
+        if (coupleButton.disabled) return { error: 'coupling button stayed disabled for two bodies' };
+        if (!beltButton.disabled) return { error: 'belt button enabled for a box' };
+        coupleButton.click();
+        await sleep(160);
+        let capture = await window.physim.captureScene();
+        const coupling = (capture.joints || []).find((joint) => joint.kind === 5);
+        if (!coupling) return { error: 'coupling was not created from selection' };
+        const ids = [coupling.bodyA, coupling.bodyB].sort((a, b) => a - b);
+        if (ids[0] !== ${coupleA} || ids[1] !== ${coupleB}) return { error: 'coupling connected the wrong bodies' };
+        await clickWorld(-1.8, 3.2);
+        await clickWorld(1.8, 3.2, { ctrl: true });
+        await sleep(160);
+        coupleButton.click();
+        await sleep(80);
+        capture = await window.physim.captureScene();
+        if ((capture.joints || []).filter((joint) => joint.kind === 5).length !== 1) return { error: 'duplicate coupling created' };
+
+        await clickWorld(-1.8, 6.2);
+        await clickWorld(1.8, 6.2, { ctrl: true });
+        await sleep(160);
+        if (beltButton.disabled) return { error: 'belt button stayed disabled for two circles' };
+        beltButton.click();
+        await sleep(160);
+        capture = await window.physim.captureScene();
+        const createdBelt = (capture.joints || []).find((joint) => joint.kind === 6);
+        if (!createdBelt) return { error: 'belt was not created from selection' };
+        const selected = window.physimDebug?.selection?.();
+        if (!selected || !(selected.joints || []).includes(createdBelt.id)) return { error: 'created belt was not selected' };
+        return { ok: true };
+      })()
+    `)) as { ok?: boolean; error?: string };
+    if (transmissionUi.error || !transmissionUi.ok) {
+      throw new Error(transmissionUi.error || 'transmission editor tests failed');
     }
 
     native.newEmptyScene();
@@ -806,7 +912,7 @@ export async function runEditorTest(
         const area = bodyA.halfWidth * bodyA.halfHeight * 4;
         if (Math.abs(afterDensity.mass - 3.5 * area) > 2e-3) return { error: 'mass was not recomputed from density' };
         const massField = materialWindows[0].querySelector('[data-field="mass"] input[type="number"]');
-        if (!(massField instanceof HTMLInputElement) || Math.abs(Number(massField.value) - afterDensity.mass) > 0.05) {
+        if (!(massField instanceof HTMLInputElement) || Math.abs(Number(massField.value) - afterDensity.mass) > 0.06) {
           return { error: 'mass field did not follow density' };
         }
 
@@ -856,11 +962,14 @@ export async function runEditorTest(
         firstDensity.dispatchEvent(new Event('change', { bubbles: true }));
         firstDensity.blur();
         await sleep(200);
+        const syncedBody = (await window.physim.captureScene()).bodies.find((body) => body.id === bodyA.id);
         const synced = windowsOf('Материал', bodyA.id).map((dialog) => {
           const input = dialog.querySelector('[data-field="density"] input[type="number"]');
-          return input instanceof HTMLInputElement ? Number(input.value) : NaN;
+          return input instanceof HTMLInputElement ? input.value : '';
         });
-        if (synced.some((value) => Math.abs(value - 1.25) > 0.02)) return { error: 'material windows did not sync' };
+        if (!syncedBody || Math.abs(syncedBody.density - 1.25) > 1e-4 || synced.length !== 2 || synced[0] !== synced[1] || synced[0] !== '1.3') {
+          return { error: 'material windows did not sync' };
+        }
 
         const pointB = toClient(bodyB.x, bodyB.y);
         canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: pointB.x, clientY: pointB.y, button: 0, pointerId: 1 }));
@@ -916,6 +1025,221 @@ export async function runEditorTest(
     `)) as { ok?: boolean; error?: string };
     if (dialogs.error || !dialogs.ok) {
       throw new Error(dialogs.error || 'dialog tests failed');
+    }
+
+    native.newEmptyScene();
+    native.setPaused(true);
+    await sleep(40);
+    const liveId = native.spawnBody({ shape: 0, kind: 0, x: 0, y: 18, radius: 0.7 });
+    const liveMate = native.spawnBody({ shape: 0, kind: 0, x: 3.2, y: 18, radius: 0.55 });
+    if (liveId <= 0 || liveMate <= 0) {
+      throw new Error('live property spawn failed');
+    }
+    const liveUi = (await execute(`
+      (async () => {
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const canvas = document.querySelector('canvas');
+        if (!(canvas instanceof HTMLCanvasElement)) return { error: 'canvas missing' };
+        const clickTitle = (title) => {
+          const button = document.querySelector('button[title="' + title + '"]');
+          if (button instanceof HTMLElement) button.click();
+        };
+        clickTitle('Вписать сцену');
+        clickTitle('Перетаскивание');
+        await sleep(120);
+        const fieldValue = (dialog, field) => {
+          const input = dialog?.querySelector('[data-field="' + field + '"] input[type="number"]');
+          return input instanceof HTMLInputElement ? Number(input.value) : NaN;
+        };
+        const infoValue = (dialog, label) => {
+          const row = [...(dialog?.querySelectorAll('dt') ?? [])].find((item) => (item.textContent || '') === label);
+          return row?.nextElementSibling?.textContent || '';
+        };
+        const openBodyMenu = async (id) => {
+          const capture = await window.physim.captureScene();
+          const body = capture.bodies.find((item) => item.id === id);
+          if (!body) throw new Error('live body missing');
+          const rect = canvas.getBoundingClientRect();
+          const camera = window.physimDebug?.camera?.() ?? { x: 0, y: 30, pixelsPerMeter: 10 };
+          const point = {
+            x: rect.left + (body.x - camera.x) * camera.pixelsPerMeter + rect.width * 0.5,
+            y: rect.top + rect.height * 0.5 - (body.y - camera.y) * camera.pixelsPerMeter,
+          };
+          canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: point.x, clientY: point.y, button: 2 }));
+          await sleep(60);
+        };
+        const choose = async (label) => {
+          const item = [...document.querySelectorAll('.menu-item')].find((button) => (button.textContent || '').includes(label));
+          if (!(item instanceof HTMLElement)) throw new Error('missing ' + label);
+          item.click();
+          await sleep(80);
+        };
+        await openBodyMenu(${liveId});
+        await choose('Скорости');
+        await openBodyMenu(${liveId});
+        await choose('Информация');
+        const velocity = [...document.querySelectorAll('.float-dialog')].find((dialog) => (dialog.textContent || '').includes('Скорости'));
+        const info = [...document.querySelectorAll('.float-dialog')].find((dialog) => (dialog.textContent || '').includes('Информация'));
+        if (!(velocity instanceof HTMLElement) || !(info instanceof HTMLElement)) return { error: 'live dialogs missing' };
+        const vy0 = fieldValue(velocity, 'vy');
+        await window.physim.setPaused(false);
+        await sleep(700);
+        const vy1 = fieldValue(velocity, 'vy');
+        const infoVy = infoValue(info, 'Vy');
+        if (!(vy1 < vy0 - 0.4) || !infoVy.includes('-')) return { error: 'live velocity windows stayed frozen: ' + vy0 + ' -> ' + vy1 + ' / ' + infoVy };
+        await window.physim.setPaused(true);
+        await sleep(200);
+        const pausedVy = fieldValue(velocity, 'vy');
+        await sleep(280);
+        if (Math.abs(fieldValue(velocity, 'vy') - pausedVy) > 1e-3) return { error: 'paused velocity kept changing: ' + pausedVy + ' -> ' + fieldValue(velocity, 'vy') };
+        const vxInput = velocity.querySelector('[data-field="vx"] input[type="number"]');
+        if (!(vxInput instanceof HTMLInputElement)) return { error: 'vx field missing' };
+        vxInput.focus();
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(vxInput, '4.5');
+        vxInput.dispatchEvent(new Event('input', { bubbles: true }));
+        await window.physim.setPaused(false);
+        await sleep(250);
+        if (vxInput.value !== '4.5') return { error: 'snapshot overwrote active velocity input' };
+        vxInput.blur();
+        await sleep(160);
+        await window.physim.setPaused(true);
+        await sleep(80);
+        if (Math.abs(fieldValue(velocity, 'vx') - 4.5) > 0.05) return { error: 'edited vx was not applied: ' + fieldValue(velocity, 'vx') };
+        await window.physim.editorOp({ kind: 'velocity', velocities: [{ id: ${liveId}, vx: 3, vy: 4 }] });
+        await sleep(160);
+        const speedInput = velocity.querySelector('[data-field="speed"] input[type="number"]');
+        if (!(speedInput instanceof HTMLInputElement)) return { error: 'speed field missing' };
+        setter?.call(speedInput, '10');
+        speedInput.dispatchEvent(new Event('input', { bubbles: true }));
+        speedInput.dispatchEvent(new Event('blur', { bubbles: true }));
+        await sleep(180);
+        const afterSpeed = (await window.physim.captureScene()).bodies.find((body) => body.id === ${liveId});
+        if (!afterSpeed || Math.abs(afterSpeed.vx - 6) > 0.15 || Math.abs(afterSpeed.vy - 8) > 0.15) {
+          return { error: 'speed edit used stale components: ' + afterSpeed?.vx + ',' + afterSpeed?.vy };
+        }
+        const stop = [...velocity.querySelectorAll('button')].find((button) => (button.textContent || '').includes('Остановить'));
+        if (!(stop instanceof HTMLElement)) return { error: 'stop button missing' };
+        stop.click();
+        await sleep(160);
+        if (Math.abs(fieldValue(velocity, 'vx')) > 0.05 || Math.abs(fieldValue(velocity, 'vy')) > 0.05) {
+          return { error: 'stop did not clear displayed velocity' };
+        }
+        await window.physim.setPaused(false);
+        await sleep(500);
+        if (!(fieldValue(velocity, 'vy') < -0.3)) return { error: 'body did not resume after stop' };
+        await window.physim.setPaused(true);
+        await window.physim.stepOnce();
+        await sleep(120);
+        await openBodyMenu(${liveMate});
+        await choose('Скорости');
+        const velocityWindows = [...document.querySelectorAll('.float-dialog')].filter((dialog) => (dialog.textContent || '').includes('Скорости'));
+        if (velocityWindows.length < 2) return { error: 'second velocity window missing' };
+        await window.physim.destroyBody(${liveMate});
+        await sleep(220);
+        if ([...document.querySelectorAll('.float-dialog')].some((dialog) => dialog.getAttribute('data-body-id') === String(${liveMate}))) {
+          return { error: 'deleted body left a live window' };
+        }
+        const sample = async () => {
+          const before = await window.physim.getCommandStats();
+          await sleep(500);
+          const after = await window.physim.getCommandStats();
+          const snap = await window.physim.getSnapshot();
+          const bytes = snap instanceof ArrayBuffer ? snap.byteLength : snap.length;
+          return { getFrameMs: after.frameCopyMs - before.frameCopyMs, copies: after.frameCopies - before.frameCopies, bytes };
+        };
+        const opened = await sample();
+        document.querySelectorAll('.float-dialog button').forEach((button) => {
+          if ((button.textContent || '').includes('×') || button.getAttribute('title') === 'Закрыть') button.click();
+        });
+        await sleep(160);
+        const closed = await sample();
+        return { ok: true, opened, closed };
+      })()
+    `)) as { ok?: boolean; error?: string };
+    if (liveUi.error || !liveUi.ok) {
+      throw new Error(liveUi.error || 'live property tests failed');
+    }
+    result.liveWindows = { opened: (liveUi as { opened?: unknown }).opened, closed: (liveUi as { closed?: unknown }).closed };
+
+    native.newEmptyScene();
+    native.setPaused(true);
+    await sleep(40);
+    const motorBody = native.spawnBody({ shape: 0, kind: 0, x: 0, y: 8, radius: 0.8 });
+    const motorJoint = native.createJoint({
+      kind: 'revolute',
+      bodyA: 0,
+      bodyB: motorBody,
+      anchorAx: 0,
+      anchorAy: 8,
+      anchorBx: 0,
+      anchorBy: 8,
+    });
+    if (motorBody <= 0 || motorJoint <= 0 || !native.setJointProperties(motorJoint, { enableMotor: true, motorSpeed: Math.PI, maxMotorForce: 400 })) {
+      throw new Error('motor fixture failed');
+    }
+    await sleep(160);
+    const motorUi = (await execute(`
+      (async () => {
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const canvas = document.querySelector('canvas');
+        if (!(canvas instanceof HTMLCanvasElement)) return { error: 'canvas missing' };
+        const clickTitle = (title) => document.querySelector('button[title="' + title + '"]')?.click();
+        clickTitle('Вписать сцену');
+        await sleep(100);
+        const capture = await window.physim.captureScene();
+        const body = capture.bodies.find((item) => item.id === ${motorBody});
+        if (!body) return { error: 'motor body missing' };
+        const rect = canvas.getBoundingClientRect();
+        const camera = window.physimDebug?.camera?.() ?? { x: 0, y: 30, pixelsPerMeter: 10 };
+        const point = {
+          x: rect.left + (body.x - camera.x) * camera.pixelsPerMeter + rect.width * 0.5,
+          y: rect.top + rect.height * 0.5 - (body.y - camera.y) * camera.pixelsPerMeter,
+        };
+        canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: point.x, clientY: point.y, button: 2 }));
+        await sleep(60);
+        const labels = [...document.querySelectorAll('.menu-item')].map((button) => (button.textContent || '').trim());
+        const props = [...document.querySelectorAll('.menu-item')].find((button) => (button.textContent || '').includes('Свойства'));
+        if (!(props instanceof HTMLElement)) return { error: 'joint properties missing: ' + labels.join('|') + ' sel=' + JSON.stringify(window.physimDebug?.selection?.()) };
+        props.click();
+        await sleep(80);
+        const dialog = document.querySelector('.float-dialog[data-window-id="joint-props"]');
+        const speed = dialog?.querySelector('[data-field="speed"] input[type="number"]');
+        const force = dialog?.querySelector('[data-field="force"] input[type="number"]');
+        if (!(speed instanceof HTMLInputElement) || !(force instanceof HTMLInputElement)) return { error: 'motor fields missing: ' + (dialog?.textContent || 'no dialog') };
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(speed, '-1500');
+        speed.dispatchEvent(new Event('input', { bubbles: true }));
+        speed.dispatchEvent(new Event('blur', { bubbles: true }));
+        setter?.call(force, '12000');
+        force.dispatchEvent(new Event('input', { bubbles: true }));
+        force.dispatchEvent(new Event('blur', { bubbles: true }));
+        await sleep(180);
+        const saved = (await window.physim.captureScene()).joints?.find((joint) => joint.id === ${motorJoint});
+        if (!saved || saved.motorSpeed > -100 || saved.motorSpeed < -200 || saved.maxMotorForce < 11000) {
+          return { error: 'extended motor range was rejected: ' + saved?.motorSpeed + ' / ' + saved?.maxMotorForce };
+        }
+        const reverse = [...(dialog?.querySelectorAll('button') ?? [])].find((button) => (button.textContent || '').includes('Обратное направление'));
+        reverse?.click();
+        await sleep(120);
+        await window.physim.setPaused(false);
+        await sleep(700);
+        const actual = dialog?.textContent || '';
+        if (!actual.includes('Фактическая относительная скорость')) return { error: 'actual motor speed missing' };
+        const rpm = Number((actual.match(/Фактическая относительная скорость: (-?[0-9.]+)/) || [])[1]);
+        if (!Number.isFinite(rpm) || Math.abs(rpm) < 1) return { error: 'actual motor speed stayed zero: ' + actual };
+        await window.physim.setPaused(true);
+        const brake = [...(dialog?.querySelectorAll('label') ?? [])].find((label) => (label.textContent || '').includes('Тормоз'));
+        brake?.querySelector('input')?.click();
+        await sleep(160);
+        if (!(dialog?.textContent || '').includes('эффективная цель: 0')) return { error: 'brake target was not shown as zero' };
+        const kept = (await window.physim.captureScene()).joints?.find((joint) => joint.id === ${motorJoint});
+        if (!kept || Math.abs(kept.motorSpeed) < 100) return { error: 'brake overwrote stored motor speed' };
+        return { ok: true };
+      })()
+    `)) as { ok?: boolean; error?: string };
+    if (motorUi.error || !motorUi.ok) {
+      throw new Error(motorUi.error || 'motor ui tests failed');
     }
 
     native.newEmptyScene();
@@ -1073,6 +1397,185 @@ export async function runEditorTest(
         if (document.querySelector('.float-dialog[data-body-id]:not([data-body-id=""])') || document.querySelector('.menu')) {
           return { error: 'scene replace left dialogs or menu open' };
         }
+
+        await window.physim.setPaused(true);
+        const clickTitle = (title) => {
+          const button = document.querySelector('button[title="' + title + '"]');
+          if (button instanceof HTMLElement) button.click();
+        };
+        const pointer = (type, x, y, mods = {}) => {
+          canvas.dispatchEvent(new PointerEvent(type, {
+            bubbles: true, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 1, pointerType: 'mouse',
+            shiftKey: Boolean(mods.shift), ctrlKey: Boolean(mods.ctrl),
+          }));
+        };
+        const drag = async (x0, y0, x1, y1) => {
+          pointer('pointerdown', x0, y0);
+          await sleep(30);
+          pointer('pointermove', x1, y1);
+          await sleep(30);
+          pointer('pointerup', x1, y1);
+          await sleep(120);
+        };
+        const bodyCount = async () => {
+          const snap = await window.physim.getSnapshot();
+          return new DataView(snap instanceof ArrayBuffer ? snap : snap.buffer).getUint32(16, true);
+        };
+        const firstBody = async () => {
+          const snap = await window.physim.getSnapshot();
+          const view = new DataView(snap instanceof ArrayBuffer ? snap : snap.buffer);
+          if (view.getUint32(16, true) < 1) return null;
+          return { id: view.getUint32(132, true), x: view.getFloat32(136, true), y: view.getFloat32(140, true) };
+        };
+        const fittedCamera = async () => {
+          clickTitle('Вписать сцену');
+          await sleep(80);
+          for (let wait = 0; wait < 20 && !window.physimDebug?.camera; wait += 1) {
+            await sleep(25);
+          }
+          const rect = canvas.getBoundingClientRect();
+          const camera = window.physimDebug?.camera?.() ?? { x: 0, y: 30, pixelsPerMeter: 10 };
+          return { rect, camera };
+        };
+        const toClient = (wx, wy, camera, rect) => ({
+          x: rect.left + (wx - camera.x) * camera.pixelsPerMeter + rect.width * 0.5,
+          y: rect.top + rect.height * 0.5 - (wy - camera.y) * camera.pixelsPerMeter,
+        });
+        clickTitle('Круг');
+        let fitted = await fittedCamera();
+        let center = toClient(fitted.camera.x, fitted.camera.y, fitted.camera, fitted.rect);
+        await drag(center.x, center.y, center.x + 36, center.y);
+        let circleBody = await firstBody();
+        if (!circleBody) return { error: 'm22 circle missing' };
+        const clickCircle = async (tool) => {
+          clickTitle(tool);
+          fitted = await fittedCamera();
+          const pose = (await window.physim.captureScene()).bodies.find((item) => item.id === circleBody.id);
+          const point = toClient(pose.x, pose.y, fitted.camera, fitted.rect);
+          pointer('pointerdown', point.x, point.y);
+          pointer('pointerup', point.x, point.y);
+          await sleep(60);
+          return window.physimDebug?.selection?.().bodies ?? [];
+        };
+        for (const tool of ['Круг', 'Прямоугольник', 'Перемещение', 'Вращение', 'Перетаскивание']) {
+          const selected = await clickCircle(tool);
+          if (!selected.includes(circleBody.id)) return { error: tool + ' click did not select' };
+        }
+        clickTitle('Круг');
+        fitted = await fittedCamera();
+        const empty = toClient(fitted.camera.x + 8, fitted.camera.y + 6, fitted.camera, fitted.rect);
+        pointer('pointerdown', empty.x, empty.y);
+        pointer('pointerup', empty.x, empty.y);
+        await sleep(60);
+        if ((await bodyCount()) !== 1) return { error: 'short circle click created a body' };
+        if ((window.physimDebug?.selection?.().bodies ?? []).length !== 0) return { error: 'empty circle click kept selection' };
+        const poseBeforeClick = (await window.physim.captureScene()).bodies.find((item) => item.id === circleBody.id);
+        clickTitle('Перетаскивание');
+        fitted = await fittedCamera();
+        const dragPoint = toClient(poseBeforeClick.x, poseBeforeClick.y, fitted.camera, fitted.rect);
+        pointer('pointerdown', dragPoint.x, dragPoint.y);
+        pointer('pointerup', dragPoint.x, dragPoint.y);
+        await sleep(80);
+        const poseAfterClick = (await window.physim.captureScene()).bodies.find((item) => item.id === circleBody.id);
+        if (!poseAfterClick || Math.hypot(poseAfterClick.x - poseBeforeClick.x, poseAfterClick.y - poseBeforeClick.y) > 0.02) {
+          return { error: 'short drag click moved the body' };
+        }
+        const secondId = await window.physim.spawnBody({ shape: 0, kind: 0, x: poseBeforeClick.x + 10, y: poseBeforeClick.y, radius: 2.2 });
+        if (!secondId) return { error: 'second circle missing' };
+        for (let wait = 0; wait < 20 && (window.physimDebug?.sceneInfo?.().bodies ?? 0) < 2; wait += 1) {
+          await sleep(40);
+        }
+        clickTitle('Перемещение');
+        fitted = await fittedCamera();
+        const liveFirst = (await window.physim.captureScene()).bodies.find((item) => item.id === circleBody.id);
+        const firstPoint = toClient(liveFirst.x, liveFirst.y, fitted.camera, fitted.rect);
+        pointer('pointerdown', firstPoint.x, firstPoint.y);
+        pointer('pointerup', firstPoint.x, firstPoint.y);
+        await sleep(40);
+        const secondPose = (await window.physim.captureScene()).bodies.find((item) => item.id === secondId);
+        const secondPoint = toClient(secondPose.x, secondPose.y, fitted.camera, fitted.rect);
+        pointer('pointerdown', secondPoint.x, secondPoint.y, { shift: true });
+        pointer('pointerup', secondPoint.x, secondPoint.y, { shift: true });
+        await sleep(60);
+        const grouped = window.physimDebug?.selection?.().bodies ?? [];
+        if (!grouped.includes(circleBody.id) || !grouped.includes(secondId)) return { error: 'shift click did not add the second body' };
+        pointer('pointerdown', secondPoint.x, secondPoint.y, { ctrl: true });
+        pointer('pointerup', secondPoint.x, secondPoint.y, { ctrl: true });
+        await sleep(60);
+        const withoutSecond = window.physimDebug?.selection?.().bodies ?? [];
+        if (!withoutSecond.includes(circleBody.id) || withoutSecond.includes(secondId)) return { error: 'ctrl click did not remove the second body' };
+        pointer('pointerdown', secondPoint.x, secondPoint.y, { ctrl: true });
+        pointer('pointerup', secondPoint.x, secondPoint.y, { ctrl: true });
+        await sleep(60);
+        const regrouped = window.physimDebug?.selection?.().bodies ?? [];
+        if (!regrouped.includes(circleBody.id) || !regrouped.includes(secondId)) return { error: 'ctrl click did not add the second body' };
+        await window.physim.destroyBody(secondId);
+        await sleep(80);
+        const boxId = await window.physim.spawnBody({ shape: 1, kind: 0, x: poseBeforeClick.x + 10, y: poseBeforeClick.y, halfWidth: 1.2, halfHeight: 1.2 });
+        if (!boxId) return { error: 'box for circle menu missing' };
+        for (let wait = 0; wait < 20 && (window.physimDebug?.sceneInfo?.().bodies ?? 0) < 2; wait += 1) {
+          await sleep(40);
+        }
+        fitted = await fittedCamera();
+        const boxPose = (await window.physim.captureScene()).bodies.find((item) => item.id === boxId);
+        const boxPoint = toClient(boxPose.x, boxPose.y, fitted.camera, fitted.rect);
+        clickTitle('Перемещение');
+        pointer('pointerdown', boxPoint.x, boxPoint.y);
+        pointer('pointerup', boxPoint.x, boxPoint.y);
+        await sleep(40);
+        canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: boxPoint.x, clientY: boxPoint.y, button: 2 }));
+        await sleep(80);
+        if (!(window.physimDebug?.selection?.().bodies ?? []).includes(boxId)) return { error: 'rectangle click did not select' };
+        const boxCircleItem = [...document.querySelectorAll('.menu-item')].find((button) => (button.textContent || '').includes('Круг') && !(button.textContent || '').includes('Прямоугольник'));
+        if (boxCircleItem) return { error: 'circle menu appeared for a rectangle' };
+        window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, code: 'Escape', key: 'Escape' }));
+        await sleep(40);
+        await window.physim.destroyBody(boxId);
+        await sleep(80);
+
+        const hingePose = (await window.physim.captureScene()).bodies.find((item) => item.id === circleBody.id);
+        const hinge = await window.physim.createJoint({
+          kind: 'revolute',
+          bodyA: 0,
+          bodyB: circleBody.id,
+          anchorAx: hingePose.x,
+          anchorAy: hingePose.y,
+          anchorBx: hingePose.x,
+          anchorBy: hingePose.y,
+        });
+        if (!hinge) return { error: 'm22 world hinge missing' };
+        clickTitle('Перемещение');
+        fitted = await fittedCamera();
+        center = toClient(hingePose.x, hingePose.y, fitted.camera, fitted.rect);
+        await drag(center.x, center.y, center.x + 30, center.y);
+        const movedCapture = await window.physim.captureScene();
+        const movedBody = movedCapture.bodies.find((item) => item.id === circleBody.id);
+        const movedJoint = (movedCapture.joints || []).find((item) => item.id === hinge);
+        if (!movedBody || !movedJoint || Math.abs(movedJoint.localAnchorAx - movedBody.x) > 0.05 || Math.abs(movedJoint.localAnchorAy - movedBody.y) > 0.05) {
+          return { error: 'paused move left the world hinge behind' };
+        }
+
+        const movedPoint = toClient(movedBody.x, movedBody.y, fitted.camera, fitted.rect);
+        canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: movedPoint.x, clientY: movedPoint.y, button: 2 }));
+        await sleep(80);
+        const circleItem = [...document.querySelectorAll('.menu-item')].find((button) => (button.textContent || '').includes('Круг') && !(button.textContent || '').includes('Прямоугольник'));
+        if (!(circleItem instanceof HTMLElement)) return { error: 'circle menu missing' };
+        circleItem.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+        circleItem.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, pointerType: 'mouse' }));
+        circleItem.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+        await sleep(120);
+        const circleDialog = [...document.querySelectorAll('.float-dialog')].find((dialog) => (dialog.querySelector('strong')?.textContent || '').trim() === 'Круг');
+        if (!circleDialog) return { error: 'circle dialog missing' };
+        const radiusInput = circleDialog.querySelector('[data-field="radius"] input');
+        if (!(radiusInput instanceof HTMLInputElement) || /\\.\\d{2,}/.test(radiusInput.value)) {
+          return { error: 'radius display has extra decimals' };
+        }
+        if (!await window.physim.setBodyCircle(circleBody.id, { radius: 0.23757 })) return { error: 'radius patch failed' };
+        await sleep(80);
+        const shown = circleDialog.querySelector('[data-field="radius"] input');
+        if (!(shown instanceof HTMLInputElement) || shown.value !== '0.2') return { error: 'radius did not format to one decimal' };
+        const stored = (await window.physim.captureScene()).bodies.find((item) => item.id === circleBody.id);
+        if (!stored || Math.abs(stored.radius - 0.23757) > 1e-5) return { error: 'display rounding rewrote radius' };
         return { ok: true };
       })()
     `)) as { ok?: boolean; error?: string };

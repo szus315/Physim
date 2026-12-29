@@ -6,6 +6,7 @@ import { Checkbox } from './Checkbox';
 import { ColorPicker } from './ColorPicker';
 import { PropertyField } from './PropertyField';
 import { hexToRgb, rgbToHex } from './bodyArea';
+import { formatUiNumber, formatUiReadonly } from './formatNumber';
 
 const UNLIMITED = 1e20;
 
@@ -23,6 +24,12 @@ export function jointDialogTitle(joint: StaticJoint): string {
   if (kind === 'wheel') {
     return 'Подвеска';
   }
+  if (kind === 'coupling') {
+    return 'Муфта';
+  }
+  if (kind === 'belt') {
+    return 'Ременная передача';
+  }
   return 'Шарнир';
 }
 
@@ -30,6 +37,9 @@ export function JointDialogBody({
   joint,
   currentLength,
   stiffnessNm,
+  beltInfo,
+  actualRpm,
+  targetRpm,
   commonOnly = false,
   groupCount = 1,
   onPatch,
@@ -37,6 +47,16 @@ export function JointDialogBody({
   joint: StaticJoint;
   currentLength?: number;
   stiffnessNm?: number | null;
+  actualRpm?: number | null;
+  targetRpm?: number | null;
+  beltInfo?: {
+    radiusA: number;
+    radiusB: number;
+    ratio: number;
+    omegaA: number;
+    omegaB: number;
+    slip: number;
+  } | null;
   commonOnly?: boolean;
   groupCount?: number;
   onPatch: (patch: JointPatch) => void;
@@ -77,8 +97,8 @@ export function JointDialogBody({
           <PropertyField label="Длина покоя" unit="м" value={joint.restLength} min={0.05} sliderMax={10} field="restLength" onChange={(restLength) => onPatch({ restLength })} />
           {currentLength !== undefined ? (
             <p className="hint">
-              Текущая длина {currentLength.toFixed(3)} м · {currentLength >= joint.restLength ? 'растяжение' : 'сжатие'}{' '}
-              {Math.abs(currentLength - joint.restLength).toFixed(3)} м
+              Текущая длина {formatUiReadonly(currentLength)} м · {currentLength >= joint.restLength ? 'растяжение' : 'сжатие'}{' '}
+              {formatUiReadonly(Math.abs(currentLength - joint.restLength))} м
             </p>
           ) : null}
           <Checkbox checked={joint.enableSpring} onChange={(enableSpring) => onPatch({ enableSpring })}>
@@ -96,6 +116,8 @@ export function JointDialogBody({
                     min={0}
                     sliderMax={Math.max(200, stiffnessNm * 2)}
                     field="stiffnessNm"
+                    step={1}
+                    integer
                     onChange={(next) => onPatch({ stiffnessNm: next })}
                   />
                   <p className="hint">Н/м зависит от текущей эффективной массы вдоль оси и меняется вместе с массой и точками крепления. Сохраняется частота.</p>
@@ -114,8 +136,8 @@ export function JointDialogBody({
               </Checkbox>
               {springLimited ? (
                 <>
-                  <PropertyField label="Мин. сила пружины" unit="Н" value={joint.lowerSpringForce} sliderMin={-800} sliderMax={0} field="lowerSpringForce" onChange={(lowerSpringForce) => onPatch({ lowerSpringForce })} />
-                  <PropertyField label="Макс. сила пружины" unit="Н" value={joint.upperSpringForce} sliderMin={0} sliderMax={800} field="upperSpringForce" onChange={(upperSpringForce) => onPatch({ upperSpringForce })} />
+                  <PropertyField label="Мин. сила пружины" unit="Н" value={joint.lowerSpringForce} sliderMin={-800} sliderMax={0} step={1} integer field="lowerSpringForce" onChange={(lowerSpringForce) => onPatch({ lowerSpringForce })} />
+                  <PropertyField label="Макс. сила пружины" unit="Н" value={joint.upperSpringForce} sliderMin={0} sliderMax={800} step={1} integer field="upperSpringForce" onChange={(upperSpringForce) => onPatch({ upperSpringForce })} />
                 </>
               ) : null}
               <Checkbox checked={joint.enableLimit} onChange={(enableLimit) => onPatch({ enableLimit })}>
@@ -133,13 +155,37 @@ export function JointDialogBody({
               {joint.enableMotor ? (
                 <>
                   <PropertyField label="Скорость" unit="м/с" value={joint.motorSpeed} sliderMin={-8} sliderMax={8} field="motorSpeed" onChange={(motorSpeed) => onPatch({ motorSpeed })} />
-                  <PropertyField label="Макс. сила мотора" unit="Н" value={joint.maxMotorForce} min={0} sliderMax={400} field="maxForce" onChange={(maxMotorForce) => onPatch({ maxMotorForce })} />
+                  <PropertyField label="Макс. сила мотора" unit="Н" value={joint.maxMotorForce} min={0} sliderMax={400} step={1} integer field="maxForce" onChange={(maxMotorForce) => onPatch({ maxMotorForce })} />
                 </>
               ) : null}
             </>
           ) : (
             <p className="hint">Жёсткая тяга: ограничение, привод и сила пружины отключены решателем.</p>
           )}
+        </>
+      ) : null}
+      {!commonOnly && (kind === 'coupling' || kind === 'belt') ? (
+        <>
+          <Checkbox checked={joint.enableMotor} onChange={(enableMotor) => onPatch({ enableMotor })}>
+            Передача включена
+          </Checkbox>
+          <PropertyField
+            label={kind === 'coupling' ? 'Макс. момент' : 'Макс. сила'}
+            unit={kind === 'coupling' ? 'Н·м' : 'Н'}
+            value={joint.maxMotorForce}
+            min={0}
+            sliderMax={400}
+            step={1}
+            integer
+            field="transmissionLimit"
+            onChange={(maxMotorForce) => onPatch({ maxMotorForce })}
+          />
+          {kind === 'belt' && beltInfo ? (
+            <p className="hint">
+              Радиусы {formatUiReadonly(beltInfo.radiusA)} / {formatUiReadonly(beltInfo.radiusB)} м · отношение {formatUiReadonly(beltInfo.ratio)} · ω{' '}
+              {formatUiReadonly(beltInfo.omegaA)} / {formatUiReadonly(beltInfo.omegaB)} рад/с · скольжение {formatUiReadonly(beltInfo.slip)} м/с
+            </p>
+          ) : null}
         </>
       ) : null}
       {!commonOnly && (kind === 'revolute' || kind === 'prismatic' || kind === 'wheel') ? (
@@ -183,8 +229,10 @@ export function JointDialogBody({
                 label="Скорость"
                 unit={angularMotor ? 'об/мин' : 'м/с'}
                 value={angularMotor ? radToRpm(joint.motorSpeed) : joint.motorSpeed}
-                sliderMin={angularMotor ? -240 : -8}
-                sliderMax={angularMotor ? 240 : 8}
+                sliderMin={angularMotor ? -1000 : -8}
+                sliderMax={angularMotor ? 1000 : 8}
+                step={angularMotor ? 1 : 0.1}
+                integer={angularMotor}
                 field="speed"
                 onChange={(value) => onPatch({ motorSpeed: angularMotor ? rpmToRad(value) : value })}
               />
@@ -193,13 +241,21 @@ export function JointDialogBody({
                 unit={angularMotor ? 'Н·м' : 'Н'}
                 value={joint.maxMotorForce}
                 min={0}
-                sliderMax={400}
+                sliderMax={angularMotor ? 10000 : 400}
+                step={1}
+                integer
                 field="force"
                 onChange={(maxMotorForce) => onPatch({ maxMotorForce })}
               />
               <button type="button" onClick={() => onPatch({ motorSpeed: -joint.motorSpeed })}>
                 Обратное направление
               </button>
+              {angularMotor && actualRpm !== null && actualRpm !== undefined ? (
+                <p className="hint">
+                  Фактическая относительная скорость: {formatUiNumber(actualRpm, true)} об/мин
+                  {targetRpm !== null && targetRpm !== undefined ? ` · эффективная цель: ${formatUiNumber(targetRpm, true)} об/мин` : ''}
+                </p>
+              ) : null}
             </>
           ) : null}
           {kind !== 'wheel' ? (

@@ -49,7 +49,7 @@ std::vector<std::uint8_t> encodeStaticScene(
     appendBytes(out, &body.color.r, 1);
     appendBytes(out, &body.color.g, 1);
     appendBytes(out, &body.color.b, 1);
-    const std::uint8_t pad = 0;
+    const std::uint8_t pad = body.limitRotation ? 1 : 0;
     appendBytes(out, &pad, 1);
     appendBytes(out, &body.radius, sizeof(float));
     appendBytes(out, &body.halfWidth, sizeof(float));

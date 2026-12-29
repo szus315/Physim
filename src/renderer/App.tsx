@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { type JointPatch, type SimulationUiParams } from './commands/SimulationCommands';
 import { TOOL_HINTS, type BodyKindUi, type EditorTool } from './editor/types';
 import { findBody } from './editor/hitTest';
+import { buildBodyPoseIndex } from './editor/jointPose';
+import { radToRpm } from './editor/jointUnits';
 import { bodyArea, materialMass } from './ui/bodyArea';
-import type { SnapshotHeader, StaticBody, StaticJoint } from './protocol';
+import type { DynamicBody, SnapshotHeader, StaticBody, StaticJoint } from './protocol';
 
 import { SandboxRuntime, type SandboxHudState } from './runtime/SandboxRuntime';
 import { SessionController, type SessionView } from './session/SessionController';
@@ -13,9 +15,11 @@ import { IconButton } from './ui/IconButton';
 import { Icons } from './ui/icons';
 import { Menu, MenuItem, MenuSeparator, Submenu } from './ui/Menu';
 import { NumericInput } from './ui/NumericInput';
+import { formatUiNumber, formatUiReadonly } from './ui/formatNumber';
 import {
   AppearanceDialogBody,
   InfoDialogBody,
+  CircleDialogBody,
   MaterialDialogBody,
   objectDialogTitle,
   TextDialogBody,
@@ -54,25 +58,6 @@ interface ObjectWindow {
   x: number;
   y: number;
   z: number;
-}
-
-interface CaptureBody {
-  id: number;
-  kind: number;
-  shape: number;
-  x: number;
-  y: number;
-  angle: number;
-  vx: number;
-  vy: number;
-  omega: number;
-  mass: number;
-  density: number;
-}
-
-interface CaptureScene {
-  bodies: CaptureBody[];
-  joints?: Array<{ id: number; bodyA: number; bodyB: number }>;
 }
 
 const defaultSystemDialogs: Record<'settings' | 'profiler', SystemDialogState> = {
@@ -136,8 +121,15 @@ export function App() {
     collapsed: boolean;
     currentLength?: number;
     stiffnessNm?: number | null;
+    beltInfo?: {
+      radiusA: number;
+      radiusB: number;
+      ratio: number;
+      omegaA: number;
+      omegaB: number;
+      slip: number;
+    } | null;
   } | null>(null);
-  const [capture, setCapture] = useState<CaptureScene | null>(null);
   const [showJoints, setShowJoints] = useState(true);
   const [systemDialogs, setSystemDialogs] = useState(defaultSystemDialogs);
   const [windows, setWindows] = useState<ObjectWindow[]>([]);
@@ -151,6 +143,7 @@ export function App() {
     paused: false,
     selected: null,
     pixelsPerMeter: 42,
+    selectionKey: '',
   });
   const paused = hud.paused;
 
@@ -328,6 +321,16 @@ export function App() {
   const speedPct = header ? header.achievedSpeed * 100 : 0;
   const sessionError = session?.error ?? '';
   const scaleWidth = Math.max(24, Math.min(160, hud.pixelsPerMeter));
+  const poseIndex = runtimeRef.current?.scene.snapshot ? buildBodyPoseIndex(runtimeRef.current.scene.snapshot) : null;
+  const poseOf = (id: number): DynamicBody | null => {
+    if (!poseIndex) {
+      return null;
+    }
+    if (id === 0) {
+      return { id: 0, x: 0, y: 0, angle: 0, flags: 4, vx: 0, vy: 0, omega: 0 };
+    }
+    return poseIndex.get(id) ?? null;
+  };
   const liveJoint = jointWindow ? runtimeRef.current?.scene.staticJoints.find((joint) => joint.id === jointWindow.ids[0]) : undefined;
   const liveJoints = jointWindow
     ? jointWindow.ids
@@ -378,9 +381,6 @@ export function App() {
     const bodyIds = editor && editor.selectedBodies.length > 0 ? [...editor.selectedBodies] : [bodyId];
     const jointIds = editor ? [...editor.selectedJoints] : [];
     const sceneEpoch = runtimeRef.current?.scene.sceneEpoch ?? 0;
-    if (kind === 'velocity' || kind === 'info') {
-      void window.physim.captureScene().then((value) => setCapture(value as CaptureScene));
-    }
     setWindows((current) => {
       const kept = attached ? current.filter((item) => !item.attached) : current;
       const offset = (kept.length % 5) * 18;
@@ -450,6 +450,42 @@ export function App() {
   const convertBlocked = selectedBodyModels.some((body) => body.shape === 2) || selectedBodies.some((id) =>
     (runtimeRef.current?.scene.staticJoints ?? []).some((joint) => joint.bodyA === id || joint.bodyB === id),
   );
+  const transmissionReady =
+    selectedJoints.length === 0 &&
+    selectedBodies.length === 2 &&
+    selectedBodyModels.length === 2 &&
+    selectedBodyModels.some((body) => body.kind === 0);
+  const canCreateCoupling = transmissionReady;
+  const canCreateBelt = transmissionReady && selectedBodyModels.every((body) => body.shape === 0 && body.radius > 0);
+  const createTransmission = async (kind: 'coupling' | 'belt'): Promise<void> => {
+    if ((kind === 'coupling' && !canCreateCoupling) || (kind === 'belt' && !canCreateBelt)) {
+      return;
+    }
+    const scene = runtimeRef.current?.scene;
+    const poseA = scene ? findBody(scene, selectedBodies[0]) : null;
+    const poseB = scene ? findBody(scene, selectedBodies[1]) : null;
+    if (!poseA || !poseB) {
+      return;
+    }
+    const created = await runEditor({
+      kind: 'createJoints',
+      joints: [
+        {
+          kind,
+          bodyA: selectedBodies[0],
+          bodyB: selectedBodies[1],
+          anchorAx: poseA.pose.x,
+          anchorAy: poseA.pose.y,
+          anchorBx: poseB.pose.x,
+          anchorBy: poseB.pose.y,
+          collideConnected: true,
+        },
+      ],
+    });
+    if (created[0]) {
+      runtimeRef.current?.editor.setSelection([], [created[0]]);
+    }
+  };
 
   const runEditor = async (op: Parameters<NonNullable<typeof runtimeRef.current>['commands']['editorOp']>[0]): Promise<number[]> => {
     const result = await runtimeRef.current?.commands.editorOp(op);
@@ -476,6 +512,36 @@ export function App() {
                 ...current,
                 currentLength: props?.currentLength,
                 stiffnessNm: props && props.stiffnessNm && props.stiffnessNm > 0 ? props.stiffnessNm : null,
+              }
+            : current,
+        );
+      });
+    }
+    if (first && first.kind === 6 && ids.length === 1) {
+      void window.physim.getJointProperties(first.id).then((value) => {
+        const props = value as {
+          radiusA?: number;
+          radiusB?: number;
+          ratio?: number;
+          omegaA?: number;
+          omegaB?: number;
+          slip?: number;
+        } | null;
+        setJointWindow((current) =>
+          current
+            ? {
+                ...current,
+                beltInfo:
+                  props && props.radiusA !== undefined && props.radiusB !== undefined
+                    ? {
+                        radiusA: props.radiusA,
+                        radiusB: props.radiusB,
+                        ratio: props.ratio ?? 0,
+                        omegaA: props.omegaA ?? 0,
+                        omegaB: props.omegaB ?? 0,
+                        slip: props.slip ?? 0,
+                      }
+                    : null,
               }
             : current,
         );
@@ -570,6 +636,12 @@ export function App() {
         </IconButton>
         <IconButton title="Подвеска" active={tool === 'suspension'} onClick={() => chooseTool('suspension')}>
           {Icons.suspension}
+        </IconButton>
+        <IconButton title="Муфта" disabled={!canCreateCoupling} onClick={() => void createTransmission('coupling')}>
+          {Icons.coupling}
+        </IconButton>
+        <IconButton title="Ременная передача" disabled={!canCreateBelt} onClick={() => void createTransmission('belt')}>
+          {Icons.belt}
         </IconButton>
         <div className="rule" />
         <IconButton
@@ -694,7 +766,7 @@ export function App() {
           onHoverIdle={closeAttachedDialogs}
           onHoverPlain={closeAttachedDialogs}
           onHoverAttach={(attachId, item) => {
-            if (attachId === 'appearance' || attachId === 'text' || attachId === 'material') {
+            if (attachId === 'appearance' || attachId === 'text' || attachId === 'material' || attachId === 'circle') {
               attachCategory(attachId, item);
             }
           }}
@@ -728,6 +800,11 @@ export function App() {
           <MenuItem icon="▧" attachId="material">
             Материал
           </MenuItem>
+          {selectedBodyModels.length > 0 && selectedBodyModels.every((body) => body.shape === 0) ? (
+            <MenuItem icon="○" attachId="circle">
+              Круг
+            </MenuItem>
+          ) : null}
           <MenuItem
             onSelect={() => {
               if (!menu) {
@@ -747,6 +824,12 @@ export function App() {
             }}
           >
             Информация
+          </MenuItem>
+          <MenuItem disabled={!canCreateCoupling} onSelect={() => void createTransmission('coupling')}>
+            Муфта
+          </MenuItem>
+          <MenuItem disabled={!canCreateBelt} onSelect={() => void createTransmission('belt')}>
+            Ременная передача
           </MenuItem>
           <MenuSeparator />
           <Submenu icon="◇" label="Геометрия">
@@ -932,6 +1015,7 @@ export function App() {
             min={0.1}
             max={10000}
             step={1}
+            integer
             onChange={(width) => setNewSceneDraft((current) => ({ ...current, width }))}
           />
           <span className="unit">м</span>
@@ -943,6 +1027,7 @@ export function App() {
             min={0.1}
             max={10000}
             step={1}
+            integer
             onChange={(height) => setNewSceneDraft((current) => ({ ...current, height }))}
           />
           <span className="unit">м</span>
@@ -994,6 +1079,7 @@ export function App() {
             min={30}
             max={1000}
             step={10}
+            integer
             onChange={(physicsHz) => setParams({ ...params, physicsHz })}
           />
           <span className="unit">Гц</span>
@@ -1011,7 +1097,7 @@ export function App() {
         </div>
         <div className="field">
           <label>Подшаги</label>
-          <NumericInput value={params.substeps} min={1} max={16} step={1} onChange={(substeps) => setParams({ ...params, substeps })} />
+          <NumericInput value={params.substeps} min={1} max={16} step={1} integer onChange={(substeps) => setParams({ ...params, substeps })} />
         </div>
         <div className="field">
           <label>Гравитация</label>
@@ -1019,7 +1105,7 @@ export function App() {
             value={params.gravity}
             min={0}
             max={40}
-            step={0.01}
+            step={0.1}
             onChange={(gravity) => setParams({ ...params, gravity })}
           />
         </div>
@@ -1053,6 +1139,7 @@ export function App() {
             min={5}
             max={600}
             step={5}
+            integer
             onChange={(value) => {
               if (sessionRef.current) {
                 void sessionRef.current.setAutosaveInterval(value, setSession);
@@ -1089,23 +1176,23 @@ export function App() {
         <dl className="stats">
           <div>
             <dt>FPS</dt>
-            <dd>{hud.fps.toFixed(0)}</dd>
+            <dd>{formatUiNumber(hud.fps, true)}</dd>
           </div>
           <div>
             <dt>Кадр</dt>
-            <dd>{hud.frameMs.toFixed(1)} мс</dd>
+            <dd>{formatUiNumber(hud.frameMs)} мс</dd>
           </div>
           <div>
             <dt>Шаг физики</dt>
-            <dd>{header ? `${header.stepMs.toFixed(2)} мс` : '—'}</dd>
+            <dd>{header ? `${formatUiNumber(header.stepMs)} мс` : '—'}</dd>
           </div>
           <div>
             <dt>Скорость</dt>
-            <dd>{header ? `${speedPct.toFixed(0)}%` : '—'}</dd>
+            <dd>{header ? `${formatUiNumber(speedPct, true)}%` : '—'}</dd>
           </div>
           <div>
             <dt>Частота</dt>
-            <dd>{header ? `${header.achievedHz.toFixed(0)} Гц` : '—'}</dd>
+            <dd>{header ? `${formatUiNumber(header.achievedHz, true)} Гц` : '—'}</dd>
           </div>
           <div>
             <dt>Контакты</dt>
@@ -1140,6 +1227,25 @@ export function App() {
             joint={liveJoint}
             currentLength={jointWindow.currentLength}
             stiffnessNm={jointWindow.stiffnessNm}
+            beltInfo={jointWindow.beltInfo}
+            actualRpm={(() => {
+              if (!liveJoint || (liveJoint.kind !== 0 && liveJoint.kind !== 4) || liveJoints.length !== 1) {
+                return null;
+              }
+              const poseA = poseOf(liveJoint.bodyA);
+              const poseB = poseOf(liveJoint.bodyB);
+              if (!poseA || !poseB) {
+                return null;
+              }
+              return radToRpm(poseB.omega - poseA.omega);
+            })()}
+            targetRpm={
+              liveJoint && (liveJoint.kind === 0 || liveJoint.kind === 4) && liveJoints.length === 1
+                ? liveJoint.brake
+                  ? 0
+                  : radToRpm(liveJoint.motorSpeed)
+                : null
+            }
             commonOnly={jointCommonOnly}
             groupCount={liveJoints.length}
             onPatch={(patch: JointPatch) => {
@@ -1165,6 +1271,36 @@ export function App() {
                   );
                 });
               }
+              if (liveJoint.kind === 6 && liveJoints.length === 1) {
+                void window.physim.getJointProperties(liveJoint.id).then((value) => {
+                  const props = value as {
+                    radiusA?: number;
+                    radiusB?: number;
+                    ratio?: number;
+                    omegaA?: number;
+                    omegaB?: number;
+                    slip?: number;
+                  } | null;
+                  setJointWindow((current) =>
+                    current
+                      ? {
+                          ...current,
+                          beltInfo:
+                            props && props.radiusA !== undefined && props.radiusB !== undefined
+                              ? {
+                                  radiusA: props.radiusA,
+                                  radiusB: props.radiusB,
+                                  ratio: props.ratio ?? 0,
+                                  omegaA: props.omegaA ?? 0,
+                                  omegaB: props.omegaB ?? 0,
+                                  slip: props.slip ?? 0,
+                                }
+                              : null,
+                        }
+                      : current,
+                  );
+                });
+              }
             }}
           />
         </FloatingDialog>
@@ -1177,6 +1313,9 @@ export function App() {
           return null;
         }
         if (item.kind === 'text' && (!body || bodies.some((entry) => entry.shape !== 1))) {
+          return null;
+        }
+        if (item.kind === 'circle' && (!body || bodies.some((entry) => entry.shape !== 0))) {
           return null;
         }
         return (
@@ -1231,6 +1370,22 @@ export function App() {
                 onChange={(text) => applyAppearance(item.bodyIds.filter((id) => bodyOf(id)?.shape === 1), { text })}
               />
             ) : null}
+            {item.kind === 'circle' && body ? (
+              <CircleDialogBody
+                body={body}
+                group={bodies.length > 1}
+                mixedRadius={bodies.some((entry) => Math.abs(entry.radius - body.radius) > 1e-5)}
+                mixedLimit={bodies.some((entry) => entry.limitRotation !== body.limitRotation)}
+                physicsHz={header?.physicsHz ?? params.physicsHz}
+                onPatch={(patch) => {
+                  if (item.bodyIds.length === 1) {
+                    void runtimeRef.current?.commands.setBodyCircle(body.id, patch);
+                    return;
+                  }
+                  void runtimeRef.current?.commands.editorOp({ kind: 'circle', bodyIds: item.bodyIds, circle: patch });
+                }}
+              />
+            ) : null}
             {item.kind === 'material' && body ? (
               <MaterialDialogBody
                 body={body}
@@ -1248,53 +1403,62 @@ export function App() {
                 onAppearance={(color) => applyAppearance(item.bodyIds, { color })}
               />
             ) : null}
-            {item.kind === 'velocity' ? (
+            {item.kind === 'velocity' ? (() => {
+              const poses = item.bodyIds.map((id) => poseOf(id));
+              const primary = poses[0];
+              if (!primary || poses.some((pose) => !pose)) {
+                return null;
+              }
+              const mixed = (read: (pose: DynamicBody) => number): boolean =>
+                poses.some((pose) => pose && Math.abs(read(pose) - read(primary)) > 1e-4);
+              return (
               <VelocityDialogBody
-                vx={capture?.bodies.find((entry) => entry.id === item.bodyIds[0])?.vx ?? 0}
-                vy={capture?.bodies.find((entry) => entry.id === item.bodyIds[0])?.vy ?? 0}
-                omega={capture?.bodies.find((entry) => entry.id === item.bodyIds[0])?.omega ?? 0}
-                mixedVx={Boolean(capture && item.bodyIds.some((id) => Math.abs((capture.bodies.find((entry) => entry.id === id)?.vx ?? 0) - (capture.bodies.find((entry) => entry.id === item.bodyIds[0])?.vx ?? 0)) > 1e-4))}
-                mixedVy={Boolean(capture && item.bodyIds.some((id) => Math.abs((capture.bodies.find((entry) => entry.id === id)?.vy ?? 0) - (capture.bodies.find((entry) => entry.id === item.bodyIds[0])?.vy ?? 0)) > 1e-4))}
-                mixedOmega={Boolean(capture && item.bodyIds.some((id) => Math.abs((capture.bodies.find((entry) => entry.id === id)?.omega ?? 0) - (capture.bodies.find((entry) => entry.id === item.bodyIds[0])?.omega ?? 0)) > 1e-4))}
+                vx={primary.vx}
+                vy={primary.vy}
+                omega={primary.omega}
+                mixedVx={mixed((pose) => pose.vx)}
+                mixedVy={mixed((pose) => pose.vy)}
+                mixedOmega={mixed((pose) => pose.omega)}
                 onPatch={(patch) => {
-                  void runtimeRef.current?.commands
-                    .editorOp({
-                      kind: 'velocity',
-                      velocities: item.bodyIds.map((id) => ({ id, ...patch })),
-                    })
-                    .then(() => window.physim.captureScene().then((value) => setCapture(value as CaptureScene)));
+                  void runtimeRef.current?.commands.editorOp({
+                    kind: 'velocity',
+                    velocities: item.bodyIds.map((id) => ({ id, ...patch })),
+                  });
                 }}
                 onStop={() => {
-                  void runtimeRef.current?.commands
-                    .editorOp({
-                      kind: 'velocity',
-                      velocities: item.bodyIds.map((id) => ({ id, vx: 0, vy: 0, omega: 0 })),
-                    })
-                    .then(() => window.physim.captureScene().then((value) => setCapture(value as CaptureScene)));
+                  void runtimeRef.current?.commands.editorOp({
+                    kind: 'velocity',
+                    velocities: item.bodyIds.map((id) => ({ id, vx: 0, vy: 0, omega: 0 })),
+                  });
                 }}
               />
-            ) : null}
+              );
+            })() : null}
             {item.kind === 'info' ? (
               <InfoDialogBody
                 lines={(() => {
                   const joints = runtimeRef.current?.scene.staticJoints ?? [];
                   if (item.bodyIds.filter((id) => id > 0).length <= 1 && item.jointIds.length <= 1 && body) {
-                    const captured = capture?.bodies.find((entry) => entry.id === body.id);
-                    const pose = runtimeRef.current ? findBody(runtimeRef.current.scene, body.id) : null;
+                    const pose = poseOf(body.id);
                     const jointCount = joints.filter((joint) => joint.bodyA === body.id || joint.bodyB === body.id).length;
-                    return [
+                    const lines = [
                       { label: 'Тип', value: body.kind === 1 ? 'static' : 'dynamic' },
                       { label: 'Форма', value: body.shape === 0 ? 'круг' : body.shape === 1 ? 'прямоугольник' : 'многоугольник' },
-                      { label: 'Площадь', value: `${bodyArea(body).toFixed(3)} м²` },
-                      { label: 'Масса', value: `${materialMass(body).toFixed(3)} кг` },
-                      { label: 'X', value: `${(pose?.pose.x ?? captured?.x ?? 0).toFixed(3)} м` },
-                      { label: 'Y', value: `${(pose?.pose.y ?? captured?.y ?? 0).toFixed(3)} м` },
-                      { label: 'Угол', value: `${(((pose?.pose.angle ?? captured?.angle ?? 0) * 180) / Math.PI).toFixed(1)}°` },
-                      { label: 'Vx', value: `${(captured?.vx ?? 0).toFixed(3)} м/с` },
-                      { label: 'Vy', value: `${(captured?.vy ?? 0).toFixed(3)} м/с` },
-                      { label: 'ω', value: `${(captured?.omega ?? 0).toFixed(3)} рад/с` },
-                      { label: 'Соединения', value: String(jointCount) },
+                      { label: 'Площадь', value: `${formatUiReadonly(bodyArea(body))} м²` },
+                      { label: 'Масса', value: `${formatUiReadonly(materialMass(body))} кг` },
                     ];
+                    if (pose) {
+                      lines.push(
+                        { label: 'X', value: `${formatUiReadonly(pose.x)} м` },
+                        { label: 'Y', value: `${formatUiReadonly(pose.y)} м` },
+                        { label: 'Угол', value: `${formatUiReadonly((pose.angle * 180) / Math.PI)}°` },
+                        { label: 'Vx', value: `${formatUiReadonly(pose.vx)} м/с` },
+                        { label: 'Vy', value: `${formatUiReadonly(pose.vy)} м/с` },
+                        { label: 'ω', value: `${formatUiReadonly(pose.omega)} рад/с` },
+                      );
+                    }
+                    lines.push({ label: 'Соединения', value: String(jointCount) });
+                    return lines;
                   }
                   if (item.jointIds.length > 0 && item.bodyIds.filter((id) => id > 0).length === 0) {
                     const joint = runtimeRef.current?.scene.staticJoints.find((entry) => entry.id === item.jointIds[0]);
@@ -1314,8 +1478,8 @@ export function App() {
                   return [
                     { label: 'Тела', value: String(bodies.length) },
                     { label: 'Соединения', value: String(item.jointIds.length) },
-                    { label: 'Площадь', value: `${area.toFixed(3)} м²` },
-                    { label: 'Масса', value: `${mass.toFixed(3)} кг` },
+                    { label: 'Площадь', value: `${formatUiReadonly(area)} м²` },
+                    { label: 'Масса', value: `${formatUiReadonly(mass)} кг` },
                   ];
                 })()}
               />

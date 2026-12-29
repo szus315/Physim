@@ -231,6 +231,37 @@ Napi::Value SetBodyMaterial(const Napi::CallbackInfo& info) {
   return Napi::Boolean::New(info.Env(), sim().setBodyMaterial(id, patch, epochArg(info, 2)));
 }
 
+bool circlePatchFromJs(const Napi::Value& value, physim::CirclePatch& patch) {
+  if (!value.IsObject()) {
+    return false;
+  }
+  const Napi::Object obj = value.As<Napi::Object>();
+  if (obj.Has("radius")) {
+    if (!obj.Get("radius").IsNumber()) {
+      return false;
+    }
+    patch.hasRadius = true;
+    patch.radius = obj.Get("radius").As<Napi::Number>().FloatValue();
+  }
+  if (obj.Has("limitRotation")) {
+    if (!obj.Get("limitRotation").IsBoolean()) {
+      return false;
+    }
+    patch.hasLimitRotation = true;
+    patch.limitRotation = obj.Get("limitRotation").As<Napi::Boolean>().Value();
+  }
+  return patch.hasRadius || patch.hasLimitRotation;
+}
+
+Napi::Value SetBodyCircle(const Napi::CallbackInfo& info) {
+  std::uint32_t id = 0;
+  physim::CirclePatch patch;
+  if (!readUint32(info[0], id) || info.Length() < 2 || !circlePatchFromJs(info[1], patch)) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  return Napi::Boolean::New(info.Env(), sim().setBodyCircle(id, patch, epochArg(info, 2)));
+}
+
 Napi::Value SetBodyAppearance(const Napi::CallbackInfo& info) {
   std::uint32_t id = 0;
   physim::AppearancePatch patch;
@@ -281,6 +312,12 @@ Napi::Object propertyUpdateToJs(Napi::Env env, const physim::BodyPropertyUpdate&
   }
   if (update.appearance.hasText) {
     out.Set("text", update.appearance.text);
+  }
+  if (update.circle.hasRadius) {
+    out.Set("radius", update.circle.radius);
+  }
+  if (update.circle.hasLimitRotation) {
+    out.Set("limitRotation", update.circle.limitRotation);
   }
   return out;
 }
@@ -461,6 +498,7 @@ Napi::Object captureToJs(Napi::Env env, const physim::SceneCapture& capture) {
     item.Set("linearDamping", body.linearDamping);
     item.Set("angularDamping", body.angularDamping);
     item.Set("awake", body.awake);
+    item.Set("limitRotation", body.desc.limitRotation);
     bodies.Set(i, item);
   }
   root.Set("bodies", bodies);
@@ -649,6 +687,10 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
         !numberField(item, "angularDamping", 0.0f, body.angularDamping)) {
       return false;
     }
+    body.desc.limitRotation = boolField(item, "limitRotation", true);
+    if (body.desc.shape != physim::ShapeKind::Circle) {
+      body.desc.limitRotation = true;
+    }
     if (item.Has("vertices") && item.Get("vertices").IsArray()) {
       const Napi::Array vertices = item.Get("vertices").As<Napi::Array>();
       for (std::uint32_t v = 0; v < vertices.Length(); ++v) {
@@ -679,7 +721,7 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
       const Napi::Object item = joints.Get(i).As<Napi::Object>();
       physim::JointRecord joint;
       std::uint32_t kind = 0;
-      if (!readUint32(item.Get("id"), joint.id) || joint.id == 0 || !readUint32(item.Get("kind"), kind) || kind > 4) {
+      if (!readUint32(item.Get("id"), joint.id) || joint.id == 0 || !readUint32(item.Get("kind"), kind) || kind > 6) {
         return false;
       }
       joint.kind = static_cast<physim::JointKind>(kind);
@@ -750,10 +792,14 @@ bool jointCreateFromJs(const Napi::Value& value, physim::JointCreateDesc& desc) 
       kind = 3;
     } else if (name == "wheel") {
       kind = 4;
+    } else if (name == "coupling") {
+      kind = 5;
+    } else if (name == "belt") {
+      kind = 6;
     } else {
       return false;
     }
-  } else if (!readUint32(obj.Get("kind"), kind) || kind > 4) {
+  } else if (!readUint32(obj.Get("kind"), kind) || kind > 6) {
     return false;
   }
   desc.kind = static_cast<physim::JointKind>(kind);
@@ -945,6 +991,29 @@ Napi::Value GetJointProperties(const Napi::CallbackInfo& info) {
     item.Set("currentLength", currentLength);
     item.Set("stiffnessNm", stiffnessNm);
   }
+  if (joint.kind == physim::JointKind::Belt) {
+    const physim::SceneCapture capture = sim().captureScene();
+    float radiusA = 0.0f;
+    float radiusB = 0.0f;
+    float omegaA = 0.0f;
+    float omegaB = 0.0f;
+    for (const physim::SceneBodyRecord& body : capture.bodies) {
+      if (body.desc.id == joint.bodyA) {
+        radiusA = body.desc.radius;
+        omegaA = body.omega;
+      }
+      if (body.desc.id == joint.bodyB) {
+        radiusB = body.desc.radius;
+        omegaB = body.omega;
+      }
+    }
+    item.Set("radiusA", radiusA);
+    item.Set("radiusB", radiusB);
+    item.Set("ratio", radiusB > 1.0e-6f ? radiusA / radiusB : 0.0f);
+    item.Set("omegaA", omegaA);
+    item.Set("omegaB", omegaB);
+    item.Set("slip", radiusA * omegaA - radiusB * omegaB);
+  }
   return item;
 }
 
@@ -1003,6 +1072,8 @@ Napi::Value EditorOp(const Napi::CallbackInfo& info) {
     op.kind = physim::EditorOpKind::Appearance;
   } else if (kind == "joints") {
     op.kind = physim::EditorOpKind::Joints;
+  } else if (kind == "circle") {
+    op.kind = physim::EditorOpKind::Circle;
   } else {
     return out;
   }
@@ -1075,6 +1146,18 @@ Napi::Value EditorOp(const Napi::CallbackInfo& info) {
         }
         edit.hasOmega = true;
       }
+      if (item.Has("speed")) {
+        if (!readFiniteFloat(item.Get("speed"), edit.speed) || edit.speed < 0.0f) {
+          return out;
+        }
+        edit.hasSpeed = true;
+      }
+      if (item.Has("heading")) {
+        if (!readFiniteFloat(item.Get("heading"), edit.heading)) {
+          return out;
+        }
+        edit.hasHeading = true;
+      }
       op.velocities.push_back(edit);
     }
   }
@@ -1095,6 +1178,9 @@ Napi::Value EditorOp(const Napi::CallbackInfo& info) {
     return out;
   }
   if (obj.Has("appearance") && !appearancePatchFromJs(obj.Get("appearance"), op.appearance)) {
+    return out;
+  }
+  if (obj.Has("circle") && !circlePatchFromJs(obj.Get("circle"), op.circle)) {
     return out;
   }
   const physim::EditorOpResult result = sim().editorOp(op, epochArg(info, 1));
@@ -1166,6 +1252,7 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("setBodyKind", Napi::Function::New(env, SetBodyKind));
   exports.Set("setBodyMaterial", Napi::Function::New(env, SetBodyMaterial));
   exports.Set("setBodyAppearance", Napi::Function::New(env, SetBodyAppearance));
+  exports.Set("setBodyCircle", Napi::Function::New(env, SetBodyCircle));
   exports.Set("createJoint", Napi::Function::New(env, CreateJoint));
   exports.Set("destroyJoint", Napi::Function::New(env, DestroyJoint));
   exports.Set("setJointProperties", Napi::Function::New(env, SetJointProperties));

@@ -5,11 +5,31 @@
       "bodies": 1,
       "operation": "density",
       "sample": {
+        "fps": 164.8351648351649,
+        "frameMs": 6.066666666666664,
+        "p95": 6.2000000000000455,
+        "p99": 6.2000000000000455,
+        "commandMs": 7.5,
+        "ipcCalls": 34,
+        "commandsSent": 40,
+        "commandsExecuted": 40,
+        "rebuilds": 0,
+        "generationDelta": 0,
+        "achievedHz": 0,
+        "droppedStepsInterval": 0,
+        "backlogSteps": 0,
+        "getFrameMs": 0.03420000000000012
+      }
+    },
+    {
+      "bodies": 1,
+      "operation": "mass",
+      "sample": {
         "fps": 164.78190630048465,
         "frameMs": 6.068627450980392,
         "p95": 6.2000000000000455,
-        "p99": 6.400000000000091,
-        "commandMs": 5.599999904632568,
+        "p99": 6.2999999999999545,
+        "commandMs": 6.5,
         "ipcCalls": 34,
         "commandsSent": 40,
         "commandsExecuted": 40,
@@ -18,18 +38,18 @@
         "achievedHz": 0,
         "droppedStepsInterval": 0,
         "backlogSteps": 0,
-        "getFrameMs": 0.027399999999999924
+        "getFrameMs": 0.035999999999999976
       }
     },
     {
       "bodies": 1,
-      "operation": "mass",
+      "operation": "friction-restitution",
       "sample": {
-        "fps": 164.85328058028358,
-        "frameMs": 6.065999999999999,
+        "fps": 164.88845780795347,
+        "frameMs": 6.06470588235294,
         "p95": 6.2000000000000455,
-        "p99": 6.300000000000182,
-        "commandMs": 4.799999952316284,
+        "p99": 6.299999999999727,
+        "commandMs": 9,
         "ipcCalls": 34,
         "commandsSent": 40,
         "commandsExecuted": 40,
@@ -38,118 +58,18 @@
         "achievedHz": 0,
         "droppedStepsInterval": 0,
         "backlogSteps": 0,
-        "getFrameMs": 0.03090000000000001
-      }
-    },
-    {
-      "bodies": 1,
-      "operation": "friction-restitution",
-      "sample": {
-        "fps": 164.90765171503966,
-        "frameMs": 6.0639999999999965,
-        "p95": 6.199999999999818,
-        "p99": 6.300000000000182,
-        "commandMs": 5,
-        "ipcCalls": 34,
-        "commandsSent": 40,
-        "commandsExecuted": 40,
-        "rebuilds": 0,
-        "generationDelta": 0,
-        "achievedHz": 0,
-        "droppedStepsInterval": 0,
-        "backlogSteps": 0,
-        "getFrameMs": 0.0242
+        "getFrameMs": 0.03700000000000009
       }
     },
     {
       "bodies": 1,
       "operation": "color",
       "sample": {
-        "fps": 164.8532805802837,
-        "frameMs": 6.0659999999999945,
-        "p95": 6.300000000000182,
-        "p99": 6.300000000000182,
-        "commandMs": 4.799999952316284,
-        "ipcCalls": 34,
-        "commandsSent": 40,
-        "commandsExecuted": 40,
-        "rebuilds": 0,
-        "generationDelta": 0,
-        "achievedHz": 0,
-        "droppedStepsInterval": 0,
-        "backlogSteps": 0,
-        "getFrameMs": 0.023800000000000265
-      }
-    },
-    {
-      "bodies": 1,
-      "operation": "text",
-      "sample": {
-        "fps": 164.79894528675013,
-        "frameMs": 6.068000000000001,
+        "fps": 164.8177496038035,
+        "frameMs": 6.0673076923076925,
         "p95": 6.200000000000273,
         "p99": 6.300000000000182,
-        "commandMs": 2.8999998569488525,
-        "ipcCalls": 33,
-        "commandsSent": 24,
-        "commandsExecuted": 24,
-        "rebuilds": 0,
-        "generationDelta": 0,
-        "achievedHz": 0,
-        "droppedStepsInterval": 0,
-        "backlogSteps": 0,
-        "getFrameMs": 0.026000000000000023
-      }
-    },
-    {
-      "bodies": 1,
-      "operation": "move-rotate",
-      "sample": {
-        "fps": 164.88845780795336,
-        "frameMs": 6.0647058823529445,
-        "p95": 6.199999999999818,
-        "p99": 6.200000000000273,
-        "commandMs": 5.8999998569488525,
-        "ipcCalls": 35,
-        "commandsSent": 41,
-        "commandsExecuted": 41,
-        "rebuilds": 0,
-        "generationDelta": 0,
-        "achievedHz": 0,
-        "droppedStepsInterval": 0,
-        "backlogSteps": 0,
-        "getFrameMs": 0.02499999999999991
-      }
-    },
-    {
-      "bodies": 1,
-      "operation": "drag",
-      "sample": {
-        "fps": 164.83516483516476,
-        "frameMs": 6.066666666666669,
-        "p95": 6.200000000000273,
-        "p99": 6.400000000000091,
-        "commandMs": 227.60000014305115,
-        "ipcCalls": 70,
-        "commandsSent": 4,
-        "commandsExecuted": 4,
-        "rebuilds": 0,
-        "generationDelta": 0,
-        "achievedHz": 0,
-        "droppedStepsInterval": 0,
-        "backlogSteps": 0,
-        "getFrameMs": 0.07160000000000005
-      }
-    },
-    {
-      "bodies": 100,
-      "operation": "density",
-      "sample": {
-        "fps": 164.83516483516456,
-        "frameMs": 6.066666666666677,
-        "p95": 6.199999999999818,
-        "p99": 6.300000000000182,
-        "commandMs": 6.400000095367432,
+        "commandMs": 8.900000095367432,
         "ipcCalls": 35,
         "commandsSent": 40,
         "commandsExecuted": 40,
@@ -158,79 +78,19 @@
         "achievedHz": 0,
         "droppedStepsInterval": 0,
         "backlogSteps": 0,
-        "getFrameMs": 0.029200000000000226
+        "getFrameMs": 0.0399000000000001
       }
     },
     {
-      "bodies": 100,
-      "operation": "mass",
-      "sample": {
-        "fps": 164.83516483516456,
-        "frameMs": 6.066666666666677,
-        "p95": 6.200000000000728,
-        "p99": 6.300000000000182,
-        "commandMs": 5.299999952316284,
-        "ipcCalls": 34,
-        "commandsSent": 40,
-        "commandsExecuted": 40,
-        "rebuilds": 0,
-        "generationDelta": 0,
-        "achievedHz": 0,
-        "droppedStepsInterval": 0,
-        "backlogSteps": 0,
-        "getFrameMs": 0.025600000000000067
-      }
-    },
-    {
-      "bodies": 100,
-      "operation": "friction-restitution",
-      "sample": {
-        "fps": 164.83516483516505,
-        "frameMs": 6.066666666666659,
-        "p95": 6.199999999999818,
-        "p99": 6.300000000000182,
-        "commandMs": 5.299999952316284,
-        "ipcCalls": 34,
-        "commandsSent": 40,
-        "commandsExecuted": 40,
-        "rebuilds": 0,
-        "generationDelta": 0,
-        "achievedHz": 0,
-        "droppedStepsInterval": 0,
-        "backlogSteps": 0,
-        "getFrameMs": 0.022400000000000198
-      }
-    },
-    {
-      "bodies": 100,
-      "operation": "color",
-      "sample": {
-        "fps": 164.79894528675038,
-        "frameMs": 6.0679999999999925,
-        "p95": 6.199999999999818,
-        "p99": 6.300000000000182,
-        "commandMs": 4.5,
-        "ipcCalls": 33,
-        "commandsSent": 40,
-        "commandsExecuted": 40,
-        "rebuilds": 0,
-        "generationDelta": 0,
-        "achievedHz": 0,
-        "droppedStepsInterval": 0,
-        "backlogSteps": 0,
-        "getFrameMs": 0.0240999999999999
-      }
-    },
-    {
-      "bodies": 100,
+      "bodies": 1,
       "operation": "text",
       "sample": {
-        "fps": 164.79894528674987,
-        "frameMs": 6.068000000000011,
+        "fps": 164.8177496038035,
+        "frameMs": 6.0673076923076925,
         "p95": 6.199999999999818,
-        "p99": 6.200000000000728,
-        "commandMs": 2.9000000953674316,
-        "ipcCalls": 33,
+        "p99": 6.299999999999727,
+        "commandMs": 14.099999904632568,
+        "ipcCalls": 36,
         "commandsSent": 24,
         "commandsExecuted": 24,
         "rebuilds": 0,
@@ -238,19 +98,19 @@
         "achievedHz": 0,
         "droppedStepsInterval": 0,
         "backlogSteps": 0,
-        "getFrameMs": 0.025100000000000122
+        "getFrameMs": 0.0344000000000001
       }
     },
     {
-      "bodies": 100,
+      "bodies": 1,
       "operation": "move-rotate",
       "sample": {
-        "fps": 164.83516483516505,
-        "frameMs": 6.066666666666659,
-        "p95": 6.100000000000364,
-        "p99": 6.300000000000182,
-        "commandMs": 5.400000095367432,
-        "ipcCalls": 34,
+        "fps": 164.7286821705427,
+        "frameMs": 6.070588235294116,
+        "p95": 6.200000000000273,
+        "p99": 6.299999999999727,
+        "commandMs": 6.799999952316284,
+        "ipcCalls": 35,
         "commandsSent": 41,
         "commandsExecuted": 41,
         "rebuilds": 0,
@@ -258,18 +118,18 @@
         "achievedHz": 0,
         "droppedStepsInterval": 0,
         "backlogSteps": 0,
-        "getFrameMs": 0.028899999999999926
+        "getFrameMs": 0.030400000000000427
       }
     },
     {
-      "bodies": 100,
+      "bodies": 1,
       "operation": "drag",
       "sample": {
-        "fps": 164.78429920385102,
-        "frameMs": 6.068539325842701,
+        "fps": 164.86640136441164,
+        "frameMs": 6.065517241379308,
         "p95": 6.199999999999818,
-        "p99": 6.5,
-        "commandMs": 235.90000009536743,
+        "p99": 6.300000000000182,
+        "commandMs": 230.59999990463257,
         "ipcCalls": 71,
         "commandsSent": 4,
         "commandsExecuted": 4,
@@ -278,18 +138,38 @@
         "achievedHz": 0,
         "droppedStepsInterval": 0,
         "backlogSteps": 0,
-        "getFrameMs": 0.11980000000000013
+        "getFrameMs": 0.08279999999999987
       }
     },
     {
-      "bodies": 1000,
+      "bodies": 100,
       "operation": "density",
+      "sample": {
+        "fps": 164.7819063004849,
+        "frameMs": 6.068627450980383,
+        "p95": 6.199999999999818,
+        "p99": 6.300000000000182,
+        "commandMs": 5.8999998569488525,
+        "ipcCalls": 35,
+        "commandsSent": 40,
+        "commandsExecuted": 40,
+        "rebuilds": 0,
+        "generationDelta": 0,
+        "achievedHz": 0,
+        "droppedStepsInterval": 0,
+        "backlogSteps": 0,
+        "getFrameMs": 0.03269999999999984
+      }
+    },
+    {
+      "bodies": 100,
+      "operation": "mass",
       "sample": {
         "fps": 164.83516483516505,
         "frameMs": 6.066666666666659,
-        "p95": 6.200000000000728,
-        "p99": 6.399999999999636,
-        "commandMs": 7,
+        "p95": 6.199999999999818,
+        "p99": 6.199999999999818,
+        "commandMs": 6.799999952316284,
         "ipcCalls": 34,
         "commandsSent": 40,
         "commandsExecuted": 40,
@@ -298,38 +178,18 @@
         "achievedHz": 0,
         "droppedStepsInterval": 0,
         "backlogSteps": 0,
-        "getFrameMs": 0.031399999999999983
+        "getFrameMs": 0.03230000000000044
       }
     },
     {
-      "bodies": 1000,
-      "operation": "mass",
-      "sample": {
-        "fps": 164.83516483516456,
-        "frameMs": 6.066666666666677,
-        "p95": 6.300000000000182,
-        "p99": 6.300000000000182,
-        "commandMs": 6.6000001430511475,
-        "ipcCalls": 34,
-        "commandsSent": 40,
-        "commandsExecuted": 40,
-        "rebuilds": 0,
-        "generationDelta": 0,
-        "achievedHz": 0,
-        "droppedStepsInterval": 0,
-        "backlogSteps": 0,
-        "getFrameMs": 0.021599999999998065
-      }
-    },
-    {
-      "bodies": 1000,
+      "bodies": 100,
       "operation": "friction-restitution",
       "sample": {
-        "fps": 164.85328058028347,
-        "frameMs": 6.066000000000003,
+        "fps": 164.78190630048465,
+        "frameMs": 6.068627450980392,
         "p95": 6.200000000000728,
-        "p99": 6.300000000000182,
-        "commandMs": 4.599999904632568,
+        "p99": 6.399999999999636,
+        "commandMs": 6.200000047683716,
         "ipcCalls": 34,
         "commandsSent": 40,
         "commandsExecuted": 40,
@@ -338,38 +198,38 @@
         "achievedHz": 0,
         "droppedStepsInterval": 0,
         "backlogSteps": 0,
-        "getFrameMs": 0.021099999999998342
+        "getFrameMs": 0.031000000000000583
       }
     },
     {
-      "bodies": 1000,
+      "bodies": 100,
       "operation": "color",
+      "sample": {
+        "fps": 164.79894528674987,
+        "frameMs": 6.068000000000011,
+        "p95": 6.199999999999818,
+        "p99": 6.300000000000182,
+        "commandMs": 4.3999998569488525,
+        "ipcCalls": 34,
+        "commandsSent": 40,
+        "commandsExecuted": 40,
+        "rebuilds": 0,
+        "generationDelta": 0,
+        "achievedHz": 0,
+        "droppedStepsInterval": 0,
+        "backlogSteps": 0,
+        "getFrameMs": 0.027100000000000568
+      }
+    },
+    {
+      "bodies": 100,
+      "operation": "text",
       "sample": {
         "fps": 164.79894528675038,
         "frameMs": 6.0679999999999925,
-        "p95": 6.200000000000728,
-        "p99": 6.300000000000182,
-        "commandMs": 4.5,
-        "ipcCalls": 33,
-        "commandsSent": 40,
-        "commandsExecuted": 40,
-        "rebuilds": 0,
-        "generationDelta": 0,
-        "achievedHz": 0,
-        "droppedStepsInterval": 0,
-        "backlogSteps": 0,
-        "getFrameMs": 0.023899999999998478
-      }
-    },
-    {
-      "bodies": 1000,
-      "operation": "text",
-      "sample": {
-        "fps": 164.85328058028395,
-        "frameMs": 6.065999999999986,
-        "p95": 6.199999999998909,
-        "p99": 6.200000000000728,
-        "commandMs": 3.0999999046325684,
+        "p95": 6.199999999999818,
+        "p99": 7.100000000000364,
+        "commandMs": 2.8000001907348633,
         "ipcCalls": 34,
         "commandsSent": 24,
         "commandsExecuted": 24,
@@ -378,18 +238,18 @@
         "achievedHz": 0,
         "droppedStepsInterval": 0,
         "backlogSteps": 0,
-        "getFrameMs": 0.0356999999999994
+        "getFrameMs": 0.028800000000000492
       }
     },
     {
-      "bodies": 1000,
+      "bodies": 100,
       "operation": "move-rotate",
       "sample": {
-        "fps": 164.83516483516505,
-        "frameMs": 6.066666666666659,
-        "p95": 6.200000000000728,
-        "p99": 6.200000000000728,
-        "commandMs": 8.200000047683716,
+        "fps": 164.90765171503966,
+        "frameMs": 6.0639999999999965,
+        "p95": 6.399999999999636,
+        "p99": 6.599999999999454,
+        "commandMs": 5.5,
         "ipcCalls": 34,
         "commandsSent": 41,
         "commandsExecuted": 41,
@@ -398,19 +258,19 @@
         "achievedHz": 0,
         "droppedStepsInterval": 0,
         "backlogSteps": 0,
-        "getFrameMs": 0.048100000000000476
+        "getFrameMs": 0.027800000000000602
       }
     },
     {
-      "bodies": 1000,
+      "bodies": 100,
       "operation": "drag",
       "sample": {
-        "fps": 164.8148148148148,
-        "frameMs": 6.067415730337078,
-        "p95": 6.200000000000728,
-        "p99": 6.300000000001091,
-        "commandMs": 236,
-        "ipcCalls": 72,
+        "fps": 164.82487357182976,
+        "frameMs": 6.067045454545461,
+        "p95": 6.300000000000182,
+        "p99": 6.5,
+        "commandMs": 230.29999995231628,
+        "ipcCalls": 71,
         "commandsSent": 4,
         "commandsExecuted": 4,
         "rebuilds": 0,
@@ -418,99 +278,99 @@
         "achievedHz": 0,
         "droppedStepsInterval": 0,
         "backlogSteps": 0,
-        "getFrameMs": 0.1287999999999978
+        "getFrameMs": 0.10329999999999573
       }
     },
     {
-      "bodies": 5000,
+      "bodies": 1000,
       "operation": "density",
+      "sample": {
+        "fps": 164.88845780795336,
+        "frameMs": 6.0647058823529445,
+        "p95": 6.199999999999818,
+        "p99": 6.199999999999818,
+        "commandMs": 7.1000001430511475,
+        "ipcCalls": 34,
+        "commandsSent": 40,
+        "commandsExecuted": 40,
+        "rebuilds": 0,
+        "generationDelta": 0,
+        "achievedHz": 0,
+        "droppedStepsInterval": 0,
+        "backlogSteps": 0,
+        "getFrameMs": 0.03749999999999809
+      }
+    },
+    {
+      "bodies": 1000,
+      "operation": "mass",
+      "sample": {
+        "fps": 164.83516483516505,
+        "frameMs": 6.066666666666659,
+        "p95": 6.200000000000728,
+        "p99": 6.299999999999272,
+        "commandMs": 7.199999809265137,
+        "ipcCalls": 34,
+        "commandsSent": 40,
+        "commandsExecuted": 40,
+        "rebuilds": 0,
+        "generationDelta": 0,
+        "achievedHz": 0,
+        "droppedStepsInterval": 0,
+        "backlogSteps": 0,
+        "getFrameMs": 0.031099999999998573
+      }
+    },
+    {
+      "bodies": 1000,
+      "operation": "friction-restitution",
+      "sample": {
+        "fps": 164.88845780795384,
+        "frameMs": 6.064705882352927,
+        "p95": 6.199999999999818,
+        "p99": 6.199999999999818,
+        "commandMs": 10,
+        "ipcCalls": 35,
+        "commandsSent": 40,
+        "commandsExecuted": 40,
+        "rebuilds": 0,
+        "generationDelta": 0,
+        "achievedHz": 0,
+        "droppedStepsInterval": 0,
+        "backlogSteps": 0,
+        "getFrameMs": 0.035399999999998766
+      }
+    },
+    {
+      "bodies": 1000,
+      "operation": "color",
+      "sample": {
+        "fps": 164.8177496038035,
+        "frameMs": 6.0673076923076925,
+        "p95": 6.199999999999818,
+        "p99": 6.199999999999818,
+        "commandMs": 12.600000143051147,
+        "ipcCalls": 36,
+        "commandsSent": 40,
+        "commandsExecuted": 40,
+        "rebuilds": 0,
+        "generationDelta": 0,
+        "achievedHz": 0,
+        "droppedStepsInterval": 0,
+        "backlogSteps": 0,
+        "getFrameMs": 0.034299999999997555
+      }
+    },
+    {
+      "bodies": 1000,
+      "operation": "text",
       "sample": {
         "fps": 164.85328058028296,
         "frameMs": 6.066000000000022,
-        "p95": 6.299999999999272,
-        "p99": 6.399999999999636,
-        "commandMs": 4.700000047683716,
-        "ipcCalls": 34,
-        "commandsSent": 40,
-        "commandsExecuted": 40,
-        "rebuilds": 0,
-        "generationDelta": 0,
-        "achievedHz": 0,
-        "droppedStepsInterval": 0,
-        "backlogSteps": 0,
-        "getFrameMs": 0.04079999999999795
-      }
-    },
-    {
-      "bodies": 5000,
-      "operation": "mass",
-      "sample": {
-        "fps": 164.85328058028395,
-        "frameMs": 6.065999999999986,
-        "p95": 6.200000000000728,
-        "p99": 6.299999999999272,
-        "commandMs": 4.8999998569488525,
-        "ipcCalls": 34,
-        "commandsSent": 40,
-        "commandsExecuted": 40,
-        "rebuilds": 0,
-        "generationDelta": 0,
-        "achievedHz": 0,
-        "droppedStepsInterval": 0,
-        "backlogSteps": 0,
-        "getFrameMs": 0.027199999999998115
-      }
-    },
-    {
-      "bodies": 5000,
-      "operation": "friction-restitution",
-      "sample": {
-        "fps": 164.82031883274774,
-        "frameMs": 6.067213114754105,
-        "p95": 6.199999999998909,
-        "p99": 6.399999999999636,
-        "commandMs": 66.59999990463257,
-        "ipcCalls": 43,
-        "commandsSent": 40,
-        "commandsExecuted": 40,
-        "rebuilds": 0,
-        "generationDelta": 0,
-        "achievedHz": 0,
-        "droppedStepsInterval": 0,
-        "backlogSteps": 0,
-        "getFrameMs": 0.04539999999999833
-      }
-    },
-    {
-      "bodies": 5000,
-      "operation": "color",
-      "sample": {
-        "fps": 164.78555304740408,
-        "frameMs": 6.068493150684931,
-        "p95": 6.200000000000728,
-        "p99": 6.299999999999272,
-        "commandMs": 141.20000004768372,
-        "ipcCalls": 51,
-        "commandsSent": 40,
-        "commandsExecuted": 40,
-        "rebuilds": 0,
-        "generationDelta": 0,
-        "achievedHz": 0,
-        "droppedStepsInterval": 0,
-        "backlogSteps": 0,
-        "getFrameMs": 0.06849999999999867
-      }
-    },
-    {
-      "bodies": 5000,
-      "operation": "text",
-      "sample": {
-        "fps": 164.85328058028395,
-        "frameMs": 6.065999999999986,
-        "p95": 6.200000000000728,
-        "p99": 6.299999999999272,
+        "p95": 6.199999999999818,
+        "p99": 6.200000000000728,
         "commandMs": 3,
-        "ipcCalls": 34,
+        "ipcCalls": 33,
         "commandsSent": 24,
         "commandsExecuted": 24,
         "rebuilds": 0,
@@ -518,17 +378,17 @@
         "achievedHz": 0,
         "droppedStepsInterval": 0,
         "backlogSteps": 0,
-        "getFrameMs": 0.03209999999999891
+        "getFrameMs": 0.034099999999999575
       }
     },
     {
-      "bodies": 5000,
+      "bodies": 1000,
       "operation": "move-rotate",
       "sample": {
-        "fps": 164.88845780795288,
-        "frameMs": 6.064705882352962,
+        "fps": 164.8177496038035,
+        "frameMs": 6.0673076923076925,
         "p95": 6.200000000000728,
-        "p99": 6.299999999999272,
+        "p99": 6.399999999999636,
         "commandMs": 8.299999952316284,
         "ipcCalls": 35,
         "commandsSent": 41,
@@ -538,19 +398,19 @@
         "achievedHz": 0,
         "droppedStepsInterval": 0,
         "backlogSteps": 0,
-        "getFrameMs": 0.05999999999999983
+        "getFrameMs": 0.04139999999999855
       }
     },
     {
-      "bodies": 5000,
+      "bodies": 1000,
       "operation": "drag",
       "sample": {
-        "fps": 164.86640136441136,
-        "frameMs": 6.065517241379319,
+        "fps": 164.82487357183004,
+        "frameMs": 6.06704545454545,
         "p95": 6.200000000000728,
-        "p99": 6.299999999999272,
-        "commandMs": 230.79999995231628,
-        "ipcCalls": 71,
+        "p99": 6.200000000000728,
+        "commandMs": 234.09999990463257,
+        "ipcCalls": 72,
         "commandsSent": 4,
         "commandsExecuted": 4,
         "rebuilds": 0,
@@ -558,7 +418,147 @@
         "achievedHz": 0,
         "droppedStepsInterval": 0,
         "backlogSteps": 0,
-        "getFrameMs": 0.2715000000000001
+        "getFrameMs": 0.1817000000000002
+      }
+    },
+    {
+      "bodies": 5000,
+      "operation": "density",
+      "sample": {
+        "fps": 164.86810551558827,
+        "frameMs": 6.065454545454519,
+        "p95": 6.200000000000728,
+        "p99": 6.300000000001091,
+        "commandMs": 34.09999990463257,
+        "ipcCalls": 37,
+        "commandsSent": 40,
+        "commandsExecuted": 40,
+        "rebuilds": 0,
+        "generationDelta": 0,
+        "achievedHz": 0,
+        "droppedStepsInterval": 0,
+        "backlogSteps": 0,
+        "getFrameMs": 0.06559999999999855
+      }
+    },
+    {
+      "bodies": 5000,
+      "operation": "mass",
+      "sample": {
+        "fps": 164.80446927374302,
+        "frameMs": 6.067796610169491,
+        "p95": 6.200000000000728,
+        "p99": 6.399999999999636,
+        "commandMs": 53.59999990463257,
+        "ipcCalls": 40,
+        "commandsSent": 40,
+        "commandsExecuted": 40,
+        "rebuilds": 0,
+        "generationDelta": 0,
+        "achievedHz": 0,
+        "droppedStepsInterval": 0,
+        "backlogSteps": 0,
+        "getFrameMs": 0.05599999999999983
+      }
+    },
+    {
+      "bodies": 5000,
+      "operation": "friction-restitution",
+      "sample": {
+        "fps": 164.89091831557556,
+        "frameMs": 6.064615384615395,
+        "p95": 6.200000000000728,
+        "p99": 6.399999999999636,
+        "commandMs": 90.29999995231628,
+        "ipcCalls": 48,
+        "commandsSent": 40,
+        "commandsExecuted": 40,
+        "rebuilds": 0,
+        "generationDelta": 0,
+        "achievedHz": 0,
+        "droppedStepsInterval": 0,
+        "backlogSteps": 0,
+        "getFrameMs": 0.05969999999999942
+      }
+    },
+    {
+      "bodies": 5000,
+      "operation": "color",
+      "sample": {
+        "fps": 164.90765171503918,
+        "frameMs": 6.064000000000014,
+        "p95": 6.200000000000728,
+        "p99": 6.299999999999272,
+        "commandMs": 4.599999904632568,
+        "ipcCalls": 34,
+        "commandsSent": 40,
+        "commandsExecuted": 40,
+        "rebuilds": 0,
+        "generationDelta": 0,
+        "achievedHz": 0,
+        "droppedStepsInterval": 0,
+        "backlogSteps": 0,
+        "getFrameMs": 0.027400000000001867
+      }
+    },
+    {
+      "bodies": 5000,
+      "operation": "text",
+      "sample": {
+        "fps": 164.85328058028296,
+        "frameMs": 6.066000000000022,
+        "p95": 6.300000000001091,
+        "p99": 6.300000000001091,
+        "commandMs": 3,
+        "ipcCalls": 33,
+        "commandsSent": 24,
+        "commandsExecuted": 24,
+        "rebuilds": 0,
+        "generationDelta": 0,
+        "achievedHz": 0,
+        "droppedStepsInterval": 0,
+        "backlogSteps": 0,
+        "getFrameMs": 0.03130000000000033
+      }
+    },
+    {
+      "bodies": 5000,
+      "operation": "move-rotate",
+      "sample": {
+        "fps": 164.83516483516505,
+        "frameMs": 6.066666666666659,
+        "p95": 6.399999999999636,
+        "p99": 6.399999999999636,
+        "commandMs": 10.5,
+        "ipcCalls": 35,
+        "commandsSent": 41,
+        "commandsExecuted": 33,
+        "rebuilds": 0,
+        "generationDelta": 0,
+        "achievedHz": 0,
+        "droppedStepsInterval": 0,
+        "backlogSteps": 0,
+        "getFrameMs": 0.09409999999999918
+      }
+    },
+    {
+      "bodies": 5000,
+      "operation": "drag",
+      "sample": {
+        "fps": 164.89556614144396,
+        "frameMs": 6.064444444444437,
+        "p95": 6.299999999999272,
+        "p99": 6.600000000002183,
+        "commandMs": 243.09999990463257,
+        "ipcCalls": 73,
+        "commandsSent": 4,
+        "commandsExecuted": 4,
+        "rebuilds": 0,
+        "generationDelta": 0,
+        "achievedHz": 0,
+        "droppedStepsInterval": 0,
+        "backlogSteps": 0,
+        "getFrameMs": 0.7628999999999988
       }
     }
   ]

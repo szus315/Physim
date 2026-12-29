@@ -1,0 +1,85 @@
+{
+  "ok": true,
+  "results": [
+    {
+      "scenario": "empty-paused",
+      "bodies": 0,
+      "sample": {
+        "fps": 164.85225505443236,
+        "frameMs": 6.066037735849056,
+        "p95": 6.200000000000273,
+        "p99": 6.300000000000182,
+        "snapshotHz": 3.7220843672456576,
+        "frameCopies": 266,
+        "getFrameMs": 0.3168999999999984,
+        "achievedHz": 0,
+        "droppedStepsInterval": 0,
+        "backlogSteps": 0,
+        "cpuPercent": 1.9230769230769231,
+        "gpuCpuPercent": 0.616528273177746,
+        "rendererCpuPercent": 7.560221354166666,
+        "rafSamples": 265
+      }
+    },
+    {
+      "scenario": "large-paused",
+      "bodies": 5000,
+      "sample": {
+        "fps": 164.8351648351648,
+        "frameMs": 6.066666666666668,
+        "p95": 6.200000000000728,
+        "p99": 6.300000000001091,
+        "snapshotHz": 3.7197768133911966,
+        "frameCopies": 266,
+        "getFrameMs": 0.32329999999998815,
+        "achievedHz": 0,
+        "droppedStepsInterval": 0,
+        "backlogSteps": 0,
+        "cpuPercent": 0,
+        "gpuCpuPercent": 0.16961347074500877,
+        "rendererCpuPercent": 0,
+        "rafSamples": 264
+      }
+    },
+    {
+      "scenario": "active-sim",
+      "bodies": 1000,
+      "sample": {
+        "fps": 164.8351648351648,
+        "frameMs": 6.066666666666668,
+        "p95": 6.200000000000728,
+        "p99": 6.300000000001091,
+        "snapshotHz": 155.51425030978933,
+        "frameCopies": 266,
+        "getFrameMs": 1.3003000000000002,
+        "achievedHz": 320.77020263671875,
+        "droppedStepsInterval": 0,
+        "backlogSteps": 0,
+        "cpuPercent": 7.744733581164807,
+        "gpuCpuPercent": 0.6776815268363334,
+        "rendererCpuPercent": 0,
+        "rafSamples": 264
+      }
+    },
+    {
+      "scenario": "editing",
+      "bodies": 100,
+      "sample": {
+        "fps": 164.81458359345743,
+        "frameMs": 6.06742424242424,
+        "p95": 6.200000000000728,
+        "p99": 6.300000000001091,
+        "snapshotHz": 3.7151702786377707,
+        "frameCopies": 266,
+        "getFrameMs": 0.29540000000000655,
+        "achievedHz": 0,
+        "droppedStepsInterval": 0,
+        "backlogSteps": 0,
+        "cpuPercent": 0,
+        "gpuCpuPercent": 0.29061148785476104,
+        "rendererCpuPercent": 0,
+        "rafSamples": 264
+      }
+    }
+  ]
+}

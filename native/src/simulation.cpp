@@ -133,6 +133,17 @@ bool Simulation::coalesceCommand(Command& pending, const Command& incoming) {
     }
     return true;
   }
+  if (pending.type == CommandType::SetBodyCircle && pending.bodyId == incoming.bodyId) {
+    if (incoming.circle.hasRadius) {
+      pending.circle.hasRadius = true;
+      pending.circle.radius = incoming.circle.radius;
+    }
+    if (incoming.circle.hasLimitRotation) {
+      pending.circle.hasLimitRotation = true;
+      pending.circle.limitRotation = incoming.circle.limitRotation;
+    }
+    return true;
+  }
   if (pending.type == CommandType::SetBodyAppearance && pending.bodyId == incoming.bodyId) {
     if (incoming.appearance.hasColor) {
       pending.appearance.hasColor = true;
@@ -399,7 +410,18 @@ EditorOpResult Simulation::applyEditorOp(const EditorOp& op) {
     case EditorOpKind::Velocity:
       result.ok = true;
       for (const BodyVelocityEdit& edit : op.velocities) {
-        if (!world_->setBodyVelocity(edit.id, edit.hasVx, edit.vx, edit.hasVy, edit.vy, edit.hasOmega, edit.omega)) {
+        if (!world_->setBodyVelocity(
+                edit.id,
+                edit.hasVx,
+                edit.vx,
+                edit.hasVy,
+                edit.vy,
+                edit.hasOmega,
+                edit.omega,
+                edit.hasSpeed,
+                edit.speed,
+                edit.hasHeading,
+                edit.heading)) {
           result.ok = false;
           break;
         }
@@ -447,6 +469,18 @@ EditorOpResult Simulation::applyEditorOp(const EditorOp& op) {
         }
       }
       break;
+    case EditorOpKind::Circle:
+      result.ok = !op.bodyIds.empty();
+      result.changed = false;
+      for (std::uint32_t id : op.bodyIds) {
+        bool changed = false;
+        if (!world_->setBodyCircle(id, op.circle, changed)) {
+          result.ok = false;
+          break;
+        }
+        result.changed = result.changed || changed;
+      }
+      break;
   }
   return result;
 }
@@ -463,6 +497,9 @@ EditorOpResult Simulation::editorOp(const EditorOp& op, std::uint32_t sceneEpoch
     if (request->result.ok) {
       if (op.kind == EditorOpKind::Velocity || op.kind == EditorOpKind::Transform) {
         publishSnapshot(0.0f);
+        if (op.kind == EditorOpKind::Transform) {
+          publishMovedJointFrames();
+        }
       } else if (op.kind == EditorOpKind::Material) {
         for (std::uint32_t id : op.bodyIds) {
           publishPropertyUpdate(id, &op.material, nullptr);
@@ -470,6 +507,12 @@ EditorOpResult Simulation::editorOp(const EditorOp& op, std::uint32_t sceneEpoch
       } else if (op.kind == EditorOpKind::Appearance) {
         for (std::uint32_t id : op.bodyIds) {
           publishPropertyUpdate(id, nullptr, &op.appearance);
+        }
+      } else if (op.kind == EditorOpKind::Circle) {
+        if (request->result.changed) {
+          for (std::uint32_t id : op.bodyIds) {
+            publishPropertyUpdate(id, nullptr, nullptr, &op.circle);
+          }
         }
       } else if (op.kind == EditorOpKind::Joints) {
         for (std::uint32_t id : op.jointPatchIds) {
@@ -693,6 +736,7 @@ bool Simulation::setBodyTransform(std::uint32_t id, float x, float y, float angl
     const bool ok = world_->setBodyTransform(id, x, y, angle);
     if (ok) {
       publishSnapshot(0.0f);
+      publishMovedJointFrames();
     }
     return ok;
   }
@@ -729,6 +773,27 @@ bool Simulation::setBodyKind(std::uint32_t id, BodyKind kind, std::uint32_t scen
   std::unique_lock<std::mutex> lock(request->mutex);
   request->cv.wait(lock, [&]() { return request->done; });
   return request->ok;
+}
+
+bool Simulation::setBodyCircle(std::uint32_t id, const CirclePatch& patch, std::uint32_t sceneEpoch) {
+  if ((!patch.hasRadius && !patch.hasLimitRotation) || !epochMatches(sceneEpoch)) {
+    return false;
+  }
+  if (!running_.load()) {
+    bool changed = false;
+    const bool ok = world_->setBodyCircle(id, patch, changed);
+    if (ok && changed) {
+      publishPropertyUpdate(id, nullptr, nullptr, &patch);
+    }
+    return ok;
+  }
+  Command command;
+  command.type = CommandType::SetBodyCircle;
+  command.bodyId = id;
+  command.circle = patch;
+  command.sceneEpoch = sceneEpoch;
+  enqueue(std::move(command));
+  return true;
 }
 
 bool Simulation::setBodyMaterial(std::uint32_t id, const MaterialPatch& patch, std::uint32_t sceneEpoch) {
@@ -909,7 +974,8 @@ Simulation::FrameCopy Simulation::copyFrame(
       frame.staticBytes = latestStaticBytes_;
       frame.hasStatic = true;
     }
-  } else if (propertyRevision_ != knownPropertyRevision) {
+  }
+  if (propertyRevision_ != knownPropertyRevision) {
     frame.propertyUpdates.reserve(propertyUpdates_.size());
     for (const auto& entry : propertyUpdates_) {
       frame.propertyUpdates.push_back(entry.second);
@@ -972,7 +1038,14 @@ void Simulation::publishStaticScene(bool replaceScene) {
   snapshotDirty_ = false;
 }
 
-void Simulation::publishPropertyUpdate(std::uint32_t id, const MaterialPatch* material, const AppearancePatch* appearance) {
+void Simulation::publishMovedJointFrames() {
+  for (std::uint32_t id : world_->lastJointFrameUpdates()) {
+    publishJointUpdate(id);
+  }
+}
+
+void Simulation::publishPropertyUpdate(std::uint32_t id, const MaterialPatch* material, const AppearancePatch* appearance,
+                                       const CirclePatch* circle) {
   const BodyStaticDesc* body = world_->findStaticBody(id);
   if (!body) {
     return;
@@ -1006,6 +1079,16 @@ void Simulation::publishPropertyUpdate(std::uint32_t id, const MaterialPatch* ma
     if (appearance->hasText) {
       update.appearance.hasText = true;
       update.appearance.text = body->text;
+    }
+  }
+  if (circle) {
+    if (circle->hasRadius) {
+      update.circle.hasRadius = true;
+      update.circle.radius = body->radius;
+    }
+    if (circle->hasLimitRotation) {
+      update.circle.hasLimitRotation = true;
+      update.circle.limitRotation = body->limitRotation;
     }
   }
   propertyRevision_ += 1;
@@ -1372,6 +1455,7 @@ void Simulation::processCommands() {
         if (!visualActive() && epochMatches(command.sceneEpoch)) {
           world_->setBodyTransform(command.bodyId, command.x, command.y, command.angle);
           snapshotDirty_ = true;
+          publishMovedJointFrames();
         }
         break;
       case CommandType::SetBodyKind:
@@ -1392,6 +1476,14 @@ void Simulation::processCommands() {
           bool changed = false;
           if (world_->setBodyMaterial(command.bodyId, command.material, changed) && changed) {
             publishPropertyUpdate(command.bodyId, &command.material, nullptr);
+          }
+        }
+        break;
+      case CommandType::SetBodyCircle:
+        if (!visualActive() && epochMatches(command.sceneEpoch)) {
+          bool changed = false;
+          if (world_->setBodyCircle(command.bodyId, command.circle, changed) && changed) {
+            publishPropertyUpdate(command.bodyId, nullptr, nullptr, &command.circle);
           }
         }
         break;
@@ -1447,6 +1539,9 @@ void Simulation::processCommands() {
           if (command.editorRequest->result.ok) {
             if (command.editorRequest->op.kind == EditorOpKind::Velocity || command.editorRequest->op.kind == EditorOpKind::Transform) {
               publishSnapshot(0.0f);
+              if (command.editorRequest->op.kind == EditorOpKind::Transform) {
+                publishMovedJointFrames();
+              }
             } else if (command.editorRequest->op.kind == EditorOpKind::Joints) {
               for (std::uint32_t id : command.editorRequest->op.jointPatchIds) {
                 publishJointUpdate(id);
@@ -1458,6 +1553,12 @@ void Simulation::processCommands() {
             } else if (command.editorRequest->op.kind == EditorOpKind::Appearance) {
               for (std::uint32_t id : command.editorRequest->op.bodyIds) {
                 publishPropertyUpdate(id, nullptr, &command.editorRequest->op.appearance);
+              }
+            } else if (command.editorRequest->op.kind == EditorOpKind::Circle) {
+              if (command.editorRequest->result.changed) {
+                for (std::uint32_t id : command.editorRequest->op.bodyIds) {
+                  publishPropertyUpdate(id, nullptr, nullptr, &command.editorRequest->op.circle);
+                }
               }
             } else {
               publishStaticScene();
@@ -1503,6 +1604,9 @@ Snapshot Simulation::buildSnapshot(float stepMs) {
     snapshot.bodies[i].y = states[i].y;
     snapshot.bodies[i].angle = states[i].angle;
     snapshot.bodies[i].flags = states[i].flags;
+    snapshot.bodies[i].vx = states[i].vx;
+    snapshot.bodies[i].vy = states[i].vy;
+    snapshot.bodies[i].omega = states[i].omega;
   }
 
   const DragState drag = world_->dragState();
