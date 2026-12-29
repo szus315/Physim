@@ -2,7 +2,7 @@ import { Application, Container, Graphics, Rectangle } from 'pixi.js';
 import type { Camera } from '../camera';
 import { physicsLocalToWorld, worldContainerScale } from '../coords';
 import type { EditorOverlayState } from '../editor/types';
-import { jointWorldPose } from '../editor/jointPose';
+import { buildBodyPoseIndex, jointRgb, jointWorldPose, springCoilCount } from '../editor/jointPose';
 import type { Snapshot, StaticBody, StaticJoint } from '../protocol';
 import { ShapeBatch } from './shapeBatch';
 
@@ -158,10 +158,12 @@ export class PixiWebglRenderer {
     const preview = editor?.preview;
     const previewKey = preview
       ? preview.kind === 'joint'
-        ? `joint:${preview.jointKind}:${preview.ax}:${preview.ay}:${preview.bx}:${preview.by}:${preview.axisX}:${preview.axisY}`
-        : `${preview.kind}:${preview.x}:${preview.y}:${preview.kind === 'circle' ? preview.radius : `${preview.halfWidth}:${preview.halfHeight}`}`
+        ? `joint:${preview.jointKind}:${preview.ax}:${preview.ay}:${preview.bx}:${preview.by}:${preview.axisX}:${preview.axisY}:${preview.restLength}`
+        : preview.kind === 'marquee'
+          ? `marquee:${preview.x0}:${preview.y0}:${preview.x1}:${preview.y1}`
+          : `${preview.kind}:${preview.x}:${preview.y}:${preview.kind === 'circle' ? preview.radius : `${preview.halfWidth}:${preview.halfHeight}`}`
       : '';
-    return `${editor?.selectedId ?? ''}:${editor?.selectedJointId ?? ''}:${editor?.showJoints === false ? 0 : 1}:${editor?.joints.length ?? 0}:${previewKey}:${snapshot?.header.dragActive ? 1 : 0}:${snapshot?.header.grabX ?? 0}:${snapshot?.header.grabY ?? 0}:${snapshot?.header.cursorX ?? 0}:${snapshot?.header.cursorY ?? 0}`;
+    return `${(editor?.selectedBodies ?? []).join(',')}:${(editor?.selectedJoints ?? []).join(',')}:${editor?.showJoints === false ? 0 : 1}:${editor?.joints.length ?? 0}:${previewKey}:${snapshot?.header.dragActive ? 1 : 0}:${snapshot?.header.grabX ?? 0}:${snapshot?.header.grabY ?? 0}:${snapshot?.header.cursorX ?? 0}:${snapshot?.header.cursorY ?? 0}`;
   }
 
   destroy(): void {
@@ -377,19 +379,38 @@ export class PixiWebglRenderer {
     if (!editor) {
       return;
     }
+    const poses = buildBodyPoseIndex(snapshot);
     if (editor.showJoints !== false) {
-      this.drawJoints(camera, snapshot, editor.joints ?? [], editor.selectedJointId ?? null);
+      this.drawJoints(camera, snapshot, editor.joints ?? [], editor.selectedJoints ?? [], poses);
     }
-    if (editor.selectedId !== null) {
-      const desc = staticBodies.find((body) => body.id === editor.selectedId);
-      const pose = snapshot.bodies.find((body) => body.id === editor.selectedId);
+    for (const id of editor.selectedBodies ?? []) {
+      const desc = staticBodies.find((body) => body.id === id);
+      const pose = poses.get(id);
       if (desc && pose) {
         this.strokeBody(camera, desc, pose.x, pose.y, pose.angle, 0xe7f2ff, 2.4);
+      }
+    }
+    if (editor.preview?.kind === 'joint') {
+      for (const id of editor.preview.highlightIds) {
+        const desc = staticBodies.find((body) => body.id === id);
+        const pose = poses.get(id);
+        if (desc && pose) {
+          this.strokeBody(camera, desc, pose.x, pose.y, pose.angle, 0x9fd0ff, 1.6);
+        }
       }
     }
     if (editor.preview) {
       if (editor.preview.kind === 'circle') {
         this.strokeCircle(camera, editor.preview.x, editor.preview.y, editor.preview.radius);
+      } else if (editor.preview.kind === 'marquee') {
+        const a = camera.worldToScreen(editor.preview.x0, editor.preview.y0, this.cssWidth, this.cssHeight);
+        const b = camera.worldToScreen(editor.preview.x1, editor.preview.y1, this.cssWidth, this.cssHeight);
+        const x = Math.min(a.x, b.x);
+        const y = Math.min(a.y, b.y);
+        this.overlay.rect(x, y, Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+        this.overlay.fill({ color: 0x8ec0ea, alpha: 0.12 });
+        this.overlay.setStrokeStyle({ width: 1.2, color: 0xd7e7f7, alpha: 0.9 });
+        this.overlay.stroke();
       } else if (editor.preview.kind === 'joint') {
         this.strokeJoint(
           camera,
@@ -401,7 +422,12 @@ export class PixiWebglRenderer {
           editor.preview.axisX,
           editor.preview.axisY,
           true,
-          editor.preview.jointKind === 'distance',
+          editor.preview.spring,
+          editor.preview.restLength,
+          0xd7e7f7,
+          1.6,
+          false,
+          false,
         );
       } else if (editor.preview.kind === 'box') {
         this.strokeBody(
@@ -438,9 +464,16 @@ export class PixiWebglRenderer {
     }
   }
 
-  private drawJoints(camera: Camera, snapshot: Snapshot, joints: StaticJoint[], selectedJointId: number | null): void {
+  private drawJoints(
+    camera: Camera,
+    snapshot: Snapshot,
+    joints: StaticJoint[],
+    selectedJoints: number[],
+    poses: ReturnType<typeof buildBodyPoseIndex>,
+  ): void {
+    const selected = new Set(selectedJoints);
     for (const joint of joints) {
-      const pose = jointWorldPose(joint, snapshot);
+      const pose = jointWorldPose(joint, snapshot, poses);
       if (!pose) {
         continue;
       }
@@ -454,8 +487,13 @@ export class PixiWebglRenderer {
         pose.by,
         pose.axisX,
         pose.axisY,
-        joint.id === selectedJointId,
-        joint.kind === 2 && joint.enableSpring,
+        selected.has(joint.id),
+        (joint.kind === 2 && joint.enableSpring) || (joint.kind === 4 && joint.enableSpring),
+        joint.restLength,
+        jointRgb(joint),
+        joint.displayWidth,
+        joint.enableMotor,
+        joint.brake,
       );
     }
   }
@@ -471,28 +509,20 @@ export class PixiWebglRenderer {
     axisY: number,
     selected: boolean,
     spring: boolean,
+    restLength: number,
+    baseColor: number,
+    displayWidth: number,
+    motor: boolean,
+    brake: boolean,
   ): void {
     const a = camera.worldToScreen(ax, ay, this.cssWidth, this.cssHeight);
     const b = camera.worldToScreen(bx, by, this.cssWidth, this.cssHeight);
-    const color = selected ? 0xffe08a : 0xd7e7f7;
-    const width = selected ? 2.4 : 1.6;
+    const color = baseColor;
+    const width = Math.max(1.2, displayWidth);
     this.overlay.setStrokeStyle({ width, color, alpha: 0.95 });
     if (kind === 'distance' || kind === 'wheel') {
-      if (spring || kind === 'wheel') {
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const length = Math.hypot(dx, dy) || 1;
-        const nx = -dy / length;
-        const ny = dx / length;
-        this.overlay.moveTo(a.x, a.y);
-        const coils = 7;
-        for (let i = 1; i < coils; i += 1) {
-          const t = i / coils;
-          const offset = (i % 2 === 0 ? 1 : -1) * 6;
-          this.overlay.lineTo(a.x + dx * t + nx * offset, a.y + dy * t + ny * offset);
-        }
-        this.overlay.lineTo(b.x, b.y);
-        this.overlay.stroke();
+      if (spring) {
+        this.strokeSpring(camera, ax, ay, bx, by, restLength, color, width);
       } else {
         this.overlay.moveTo(a.x, a.y);
         this.overlay.lineTo(b.x, b.y);
@@ -501,21 +531,85 @@ export class PixiWebglRenderer {
     }
     if (kind === 'prismatic' || kind === 'wheel') {
       const axisEnd = camera.worldToScreen(ax + axisX * 0.8, ay + axisY * 0.8, this.cssWidth, this.cssHeight);
-      this.overlay.setStrokeStyle({ width, color, alpha: 0.8 });
+      this.overlay.setStrokeStyle({ width, color, alpha: 0.85 });
       this.overlay.moveTo(a.x, a.y);
       this.overlay.lineTo(axisEnd.x, axisEnd.y);
       this.overlay.stroke();
+      this.overlay.circle(axisEnd.x, axisEnd.y, 2.4);
+      this.overlay.stroke();
     }
-    const marker = kind === 'weld' ? 4.5 : 6;
-    this.overlay.circle((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, selected ? marker + 1.5 : marker);
-    this.overlay.setStrokeStyle({ width, color, alpha: 0.95 });
-    this.overlay.stroke();
+    if (kind === 'revolute') {
+      const mx = (a.x + b.x) * 0.5;
+      const my = (a.y + b.y) * 0.5;
+      this.overlay.circle(mx, my, selected ? 7 : 5.5);
+      this.overlay.setStrokeStyle({ width, color, alpha: 0.95 });
+      this.overlay.stroke();
+      this.overlay.circle(mx, my, 1.8);
+      this.overlay.fill({ color });
+      if (motor || brake) {
+        this.overlay.circle(mx, my, selected ? 10 : 8.5);
+        this.overlay.setStrokeStyle({ width: 1.4, color: brake ? 0xff9b7a : 0x8ee0a8, alpha: 0.95 });
+        this.overlay.stroke();
+      }
+    } else if (kind === 'weld') {
+      const mx = (a.x + b.x) * 0.5;
+      const my = (a.y + b.y) * 0.5;
+      this.overlay.rect(mx - 4.5, my - 4.5, 9, 9);
+      this.overlay.setStrokeStyle({ width, color, alpha: 0.95 });
+      this.overlay.stroke();
+    }
     if (kind === 'distance' || kind === 'prismatic' || kind === 'wheel') {
       this.overlay.circle(a.x, a.y, 3.2);
       this.overlay.stroke();
       this.overlay.circle(b.x, b.y, 3.2);
       this.overlay.stroke();
     }
+    if (selected) {
+      this.overlay.circle((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, 11);
+      this.overlay.setStrokeStyle({ width: 1.2, color: 0xffe08a, alpha: 0.7 });
+      this.overlay.stroke();
+    }
+  }
+
+  private strokeSpring(
+    camera: Camera,
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    restLength: number,
+    color: number,
+    width: number,
+  ): void {
+    const a = camera.worldToScreen(ax, ay, this.cssWidth, this.cssHeight);
+    const b = camera.worldToScreen(bx, by, this.cssWidth, this.cssHeight);
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const length = Math.hypot(dx, dy);
+    if (!Number.isFinite(length) || length < 1) {
+      this.overlay.circle(a.x, a.y, 3);
+      this.overlay.stroke();
+      return;
+    }
+    const nx = -dy / length;
+    const ny = dx / length;
+    const coils = springCoilCount(restLength);
+    const ampWorld = Math.min(0.12, Math.max(0.05, restLength * 0.08));
+    const amp = Math.max(4, Math.min(14, ampWorld * camera.pixelsPerMeter));
+    const lead = Math.min(10, length * 0.12);
+    const ux = dx / length;
+    const uy = dy / length;
+    this.overlay.setStrokeStyle({ width, color, alpha: 0.95 });
+    this.overlay.moveTo(a.x, a.y);
+    this.overlay.lineTo(a.x + ux * lead, a.y + uy * lead);
+    for (let i = 1; i <= coils; i += 1) {
+      const t = lead / length + ((length - 2 * lead) / length) * (i / (coils + 1));
+      const offset = (i % 2 === 0 ? 1 : -1) * amp;
+      this.overlay.lineTo(a.x + dx * t + nx * offset, a.y + dy * t + ny * offset);
+    }
+    this.overlay.lineTo(b.x - ux * lead, b.y - uy * lead);
+    this.overlay.lineTo(b.x, b.y);
+    this.overlay.stroke();
   }
 
   private strokeCircle(camera: Camera, x: number, y: number, radius: number): void {

@@ -49,6 +49,7 @@ interface NativeLike {
   createJoint: (desc: Record<string, unknown>) => number;
   destroyJoint: (id: number) => boolean;
   setJointProperties: (id: number, patch: Record<string, unknown>) => boolean;
+  editorOp: (op: Record<string, unknown>) => { ok: boolean; createdIds: number[] };
 }
 
 function sleep(ms: number): Promise<void> {
@@ -441,6 +442,44 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     if (!restoredJoints.joints || restoredJoints.joints.length !== 1 || restoredJoints.joints[0]?.kind !== 0) {
       throw new Error('joint scene restore failed');
     }
+    if (Math.abs((restoredJoints.joints[0]?.motorSpeed ?? 0) - 2) > 1e-5) {
+      throw new Error('saved motor speed changed on restore');
+    }
+    if (!native.setJointProperties(restoredJoints.joints[0].id, { brake: true, maxMotorForce: 55, displayWidth: 2.2, color: { r: 10, g: 20, b: 30 } })) {
+      throw new Error('m1.1 joint patch failed');
+    }
+    const patchedJoint = (native.captureScene() as unknown as NativeSceneCapture).joints?.[0];
+    if (!patchedJoint?.brake || Math.abs((patchedJoint.maxMotorForce ?? 0) - 55) > 1e-4 || Math.abs((patchedJoint.motorSpeed ?? 0) - 2) > 1e-5) {
+      throw new Error('brake patch lost neighboring motor fields');
+    }
+    const m11Doc = documentFromCapture(native.captureScene() as unknown as NativeSceneCapture, { id: 'joints-m11', name: 'Joints M11', camera: { x: 0, y: 6, pixelsPerMeter: 42 } });
+    const m11Path = path.join(userData, 'joints-m11.physcene');
+    fs.writeFileSync(m11Path, serializeScene(m11Doc));
+    const openedM11 = await session.openFile(m11Path);
+    if (!openedM11.ok) {
+      throw new Error(openedM11.error || 'm1.1 joint scene failed to open');
+    }
+    const restoredM11 = (native.captureScene() as unknown as NativeSceneCapture).joints?.[0];
+    if (!restoredM11?.brake || restoredM11.colorR !== 10 || Math.abs((restoredM11.displayWidth ?? 0) - 2.2) > 1e-4) {
+      throw new Error('m1.1 joint fields were not restored');
+    }
+    const legacyJoint = cloneDocument(jointDoc);
+    const legacyJointRecord = legacyJoint.joints[0] as unknown as Record<string, unknown>;
+    delete legacyJointRecord.brake;
+    delete legacyJointRecord.lowerSpringForce;
+    delete legacyJointRecord.upperSpringForce;
+    delete legacyJointRecord.color;
+    delete legacyJointRecord.displayWidth;
+    const legacyJointPath = path.join(userData, 'legacy-joint-fields.physcene');
+    fs.writeFileSync(legacyJointPath, serializeScene(legacyJoint));
+    const openedLegacyJoint = await session.openFile(legacyJointPath);
+    if (!openedLegacyJoint.ok) {
+      throw new Error(openedLegacyJoint.error || 'legacy joint fields failed');
+    }
+    const restoredLegacyJoint = (native.captureScene() as unknown as NativeSceneCapture).joints?.[0];
+    if (!restoredLegacyJoint || restoredLegacyJoint.brake || Math.abs((restoredLegacyJoint.motorSpeed ?? 0) - 2) > 1e-5) {
+      throw new Error('legacy joint defaults changed saved motor');
+    }
     native.newEmptyScene();
     native.setPaused(true);
     await sleep(40);
@@ -513,6 +552,25 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     const afterBodyDelete = native.captureScene() as unknown as NativeSceneCapture;
     if (afterBodyDelete.bodies.length !== 1 || (afterBodyDelete.joints?.length ?? 0) !== 0) {
       throw new Error('deleting a body left its joints');
+    }
+
+    native.newEmptyScene();
+    native.setPaused(true);
+    await sleep(40);
+    const cloneA = native.spawnBody({ shape: 1, kind: 0, x: -1, y: 2, halfWidth: 0.3, halfHeight: 0.3 });
+    const cloneB = native.spawnBody({ shape: 1, kind: 0, x: 1, y: 2, halfWidth: 0.3, halfHeight: 0.3 });
+    const cloneJoint = native.createJoint({ kind: 'weld', bodyA: cloneA, bodyB: cloneB, anchorAx: 0, anchorAy: 2, anchorBx: 0, anchorBy: 2 });
+    if (cloneA <= 0 || cloneB <= 0 || cloneJoint <= 0) {
+      throw new Error('clone fixture failed');
+    }
+    const cloned = native.editorOp({ kind: 'clone', bodyIds: [cloneA, cloneB], dx: 0.4, dy: 0.3 });
+    if (!cloned.ok || cloned.createdIds.length !== 2) {
+      throw new Error('editor clone failed');
+    }
+    const afterClone = native.captureScene() as unknown as NativeSceneCapture;
+    const cloneJoints = (afterClone.joints ?? []).filter((joint) => cloned.createdIds.includes(joint.bodyA) && cloned.createdIds.includes(joint.bodyB));
+    if (cloneJoints.length !== 1) {
+      throw new Error('clone did not copy the internal joint');
     }
 
     result.ok = true;

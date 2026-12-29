@@ -88,6 +88,9 @@ std::vector<std::uint8_t> encodeStaticScene(
     if (joint.enableSpring) {
       flags |= 8u;
     }
+    if (joint.brake) {
+      flags |= 16u;
+    }
     appendBytes(out, &id, sizeof(id));
     appendBytes(out, &kind, 1);
     appendBytes(out, &flags, 1);
@@ -113,6 +116,14 @@ std::vector<std::uint8_t> encodeStaticScene(
     appendBytes(out, &joint.angularHertz, sizeof(float));
     appendBytes(out, &joint.angularDampingRatio, sizeof(float));
     appendBytes(out, &joint.target, sizeof(float));
+    appendBytes(out, &joint.lowerSpringForce, sizeof(float));
+    appendBytes(out, &joint.upperSpringForce, sizeof(float));
+    appendBytes(out, &joint.color.r, 1);
+    appendBytes(out, &joint.color.g, 1);
+    appendBytes(out, &joint.color.b, 1);
+    const std::uint8_t colorPad = 0;
+    appendBytes(out, &colorPad, 1);
+    appendBytes(out, &joint.displayWidth, sizeof(float));
   }
   return out;
 }

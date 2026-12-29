@@ -1,7 +1,6 @@
 import type { StaticJoint } from '../protocol';
 
 export type EditorTool =
-  | 'select'
   | 'drag'
   | 'move'
   | 'rotate'
@@ -40,13 +39,24 @@ export interface PreviewJoint {
   by: number;
   axisX: number;
   axisY: number;
+  restLength: number;
+  spring: boolean;
+  highlightIds: number[];
 }
 
-export type EditorPreview = PreviewCircle | PreviewBox | PreviewJoint | null;
+export interface PreviewMarquee {
+  kind: 'marquee';
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export type EditorPreview = PreviewCircle | PreviewBox | PreviewJoint | PreviewMarquee | null;
 
 export interface EditorOverlayState {
-  selectedId: number | null;
-  selectedJointId: number | null;
+  selectedBodies: number[];
+  selectedJoints: number[];
   preview: EditorPreview;
   previewLabel: string;
   joints: StaticJoint[];
@@ -54,18 +64,17 @@ export interface EditorOverlayState {
 }
 
 export const TOOL_HINTS: Record<EditorTool, string> = {
-  select: 'Выделение · ПКМ — свойства',
-  drag: 'Физическое перетаскивание',
-  move: 'Перемещение · только в паузе',
-  rotate: 'Вращение · только в паузе',
+  drag: 'Выделение и перетаскивание · Ctrl/Shift — группа · рамка на пустом месте',
+  move: 'Перемещение группы · только в паузе',
+  rotate: 'Поворот группы вокруг центра · только в паузе',
   box: 'Прямоугольник · потяните мышью',
   circle: 'Круг · потяните мышью',
   delete: 'Удаление · клик по объекту',
-  hinge: 'Шарнир · тело, затем тело или мир',
-  weld: 'Склейка · тело, затем тело или мир',
-  spring: 'Пружина · две точки крепления',
-  guide: 'Направляющая · точки и ось',
-  suspension: 'Подвеска · точки и ось',
+  hinge: 'Шарнир · один клик по телу или пересечению',
+  weld: 'Склейка · один клик по телу или пересечению',
+  spring: 'Пружина · две точки, можно начать с мира',
+  guide: 'Направляющая · две точки, затем ось',
+  suspension: 'Подвеска · две точки, затем ось',
 };
 
 export function isJointTool(tool: EditorTool): boolean {

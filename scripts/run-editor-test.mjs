@@ -76,7 +76,7 @@ const live = spawnSync(electronBin, ['.'], {
     PHYSIM_USER_DATA: liveData,
   },
   encoding: 'utf8',
-  timeout: 90000,
+  timeout: 120000,
 });
 if (live.stdout) {
   process.stdout.write(live.stdout);

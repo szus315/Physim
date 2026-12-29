@@ -52,6 +52,35 @@ export interface JointPatch {
   angularHertz?: number;
   angularDampingRatio?: number;
   target?: number;
+  brake?: boolean;
+  lowerSpringForce?: number;
+  upperSpringForce?: number;
+  stiffnessNm?: number;
+  color?: { r: number; g: number; b: number };
+  displayWidth?: number;
+}
+
+export interface EditorOpRequest {
+  kind: 'destroy' | 'clone' | 'transform' | 'velocity' | 'bodyKind' | 'convert' | 'flip' | 'createJoints' | 'material' | 'appearance' | 'joints';
+  bodyIds?: number[];
+  jointIds?: number[];
+  jointPatchIds?: number[];
+  transforms?: Array<{ id: number; x: number; y: number; angle: number }>;
+  velocities?: Array<{ id: number; vx?: number; vy?: number; omega?: number }>;
+  joints?: JointCreateDesc[];
+  jointPatch?: JointPatch;
+  material?: MaterialPatch;
+  appearance?: AppearancePatch;
+  bodyKind?: number;
+  shape?: number;
+  dx?: number;
+  dy?: number;
+  horizontal?: boolean;
+}
+
+export interface EditorOpResult {
+  ok: boolean;
+  createdIds: number[];
 }
 
 // All physics mutations go through this command facade. The renderer, React state
@@ -134,5 +163,9 @@ export class SimulationCommands {
 
   setJointProperties(id: number, patch: JointPatch): Promise<boolean> {
     return window.physim.setJointProperties(id, patch, this.sceneEpoch);
+  }
+
+  editorOp(op: EditorOpRequest): Promise<EditorOpResult> {
+    return window.physim.editorOp({ ...op }, this.sceneEpoch);
   }
 }

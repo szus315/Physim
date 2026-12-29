@@ -83,6 +83,11 @@ export interface SceneJointDocument {
   angularHertz: number;
   angularDampingRatio: number;
   target: number;
+  brake: boolean;
+  lowerSpringForce: number;
+  upperSpringForce: number;
+  color: { r: number; g: number; b: number };
+  displayWidth: number;
 }
 
 export interface SceneDocument {
@@ -158,6 +163,13 @@ export interface NativeSceneCapture {
     angularHertz: number;
     angularDampingRatio: number;
     target: number;
+    brake?: boolean;
+    lowerSpringForce?: number;
+    upperSpringForce?: number;
+    colorR?: number;
+    colorG?: number;
+    colorB?: number;
+    displayWidth?: number;
   }>;
 }
 
@@ -165,6 +177,16 @@ export const DEFAULT_CAMERA: SceneCamera = { x: 0, y: 6.4, pixelsPerMeter: 42 };
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
+}
+
+function readJointColor(value: unknown): { r: number; g: number; b: number } {
+  if (!value || typeof value !== 'object') {
+    return { r: 215, g: 231, b: 247 };
+  }
+  const color = value as { r?: unknown; g?: unknown; b?: unknown };
+  const channel = (part: unknown, fallback: number) =>
+    typeof part === 'number' && Number.isFinite(part) ? Math.max(0, Math.min(255, Math.round(part))) : fallback;
+  return { r: channel(color.r, 215), g: channel(color.g, 231), b: channel(color.b, 247) };
 }
 
 function isByte(value: unknown): value is number {
@@ -300,6 +322,11 @@ export function documentFromCapture(
       angularHertz: joint.angularHertz,
       angularDampingRatio: joint.angularDampingRatio,
       target: joint.target,
+      brake: Boolean(joint.brake),
+      lowerSpringForce: joint.lowerSpringForce ?? -1e30,
+      upperSpringForce: joint.upperSpringForce ?? 1e30,
+      color: { r: joint.colorR ?? 215, g: joint.colorG ?? 231, b: joint.colorB ?? 247 },
+      displayWidth: joint.displayWidth ?? 1.6,
     })),
     materials: [],
     scripts: [],
@@ -368,6 +395,13 @@ export function captureFromDocument(document: SceneDocument): NativeSceneCapture
       angularHertz: joint.angularHertz,
       angularDampingRatio: joint.angularDampingRatio,
       target: joint.target,
+      brake: joint.brake,
+      lowerSpringForce: joint.lowerSpringForce,
+      upperSpringForce: joint.upperSpringForce,
+      colorR: joint.color.r,
+      colorG: joint.color.g,
+      colorB: joint.color.b,
+      displayWidth: joint.displayWidth,
     })),
   };
 }
@@ -646,6 +680,15 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
           errors.push(`Соединение ${joint.id}: поле ${key} должно быть конечным числом.`);
         }
       }
+      if (joint.lowerSpringForce !== undefined && !isFiniteNumber(joint.lowerSpringForce)) {
+        errors.push(`Соединение ${joint.id}: поле lowerSpringForce должно быть конечным числом.`);
+      }
+      if (joint.upperSpringForce !== undefined && !isFiniteNumber(joint.upperSpringForce)) {
+        errors.push(`Соединение ${joint.id}: поле upperSpringForce должно быть конечным числом.`);
+      }
+      if (joint.displayWidth !== undefined && !isFiniteNumber(joint.displayWidth)) {
+        errors.push(`Соединение ${joint.id}: поле displayWidth должно быть конечным числом.`);
+      }
       if (isFiniteNumber(joint.lowerLimit) && isFiniteNumber(joint.upperLimit) && joint.lowerLimit > joint.upperLimit) {
         errors.push(`Соединение ${joint.id}: нижний предел больше верхнего.`);
       }
@@ -679,6 +722,11 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
         angularHertz: Number(joint.angularHertz ?? 0),
         angularDampingRatio: Number(joint.angularDampingRatio ?? 0),
         target: Number(joint.target ?? 0),
+        brake: Boolean(joint.brake),
+        lowerSpringForce: Number(joint.lowerSpringForce ?? -1e30),
+        upperSpringForce: Number(joint.upperSpringForce ?? 1e30),
+        color: readJointColor(joint.color),
+        displayWidth: Number(joint.displayWidth ?? 1.6),
       });
     });
   }

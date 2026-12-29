@@ -1,6 +1,6 @@
 export const SNAPSHOT_MAGIC = 0x4d595350;
 export const STATIC_MAGIC = 0x54415453;
-export const STATIC_SCENE_VERSION = 4;
+export const STATIC_SCENE_VERSION = 5;
 export const SNAPSHOT_HEADER_SIZE = 132;
 export const SNAPSHOT_BODY_SIZE = 20;
 
@@ -38,6 +38,11 @@ export interface StaticJoint {
   angularHertz: number;
   angularDampingRatio: number;
   target: number;
+  brake: boolean;
+  lowerSpringForce: number;
+  upperSpringForce: number;
+  color: string;
+  displayWidth: number;
 }
 
 export interface StaticBody {
@@ -182,7 +187,7 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
   const jointCount = view.getUint32(offset, true);
   offset += 4;
   for (let i = 0; i < jointCount; i += 1) {
-    if (offset + 88 > view.byteLength) {
+    if (offset + 104 > view.byteLength) {
       throw new Error('static scene joint is truncated');
     }
     const flags = view.getUint8(offset + 5);
@@ -211,8 +216,13 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
       angularHertz: view.getFloat32(offset + 76, true),
       angularDampingRatio: view.getFloat32(offset + 80, true),
       target: view.getFloat32(offset + 84, true),
+      brake: (flags & 16) !== 0,
+      lowerSpringForce: view.getFloat32(offset + 88, true),
+      upperSpringForce: view.getFloat32(offset + 92, true),
+      color: `rgb(${view.getUint8(offset + 96)}, ${view.getUint8(offset + 97)}, ${view.getUint8(offset + 98)})`,
+      displayWidth: view.getFloat32(offset + 100, true),
     });
-    offset += 88;
+    offset += 104;
   }
   return { generation, bodies, joints };
 }

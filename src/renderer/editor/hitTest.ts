@@ -1,6 +1,6 @@
 import { worldToBodyLocal } from '../coords';
 import type { DynamicBody, Snapshot, StaticBody, StaticJoint } from '../protocol';
-import { jointWorldPose } from './jointPose';
+import { buildBodyPoseIndex, jointWorldPose, springCoilCount, type BodyPoseIndex } from './jointPose';
 
 export interface SceneLookup {
   staticBodies: StaticBody[];
@@ -32,20 +32,25 @@ export function bodyContainsPoint(desc: StaticBody, pose: DynamicBody, worldX: n
   return Math.abs(local.x) <= desc.halfWidth && Math.abs(local.y) <= desc.halfHeight;
 }
 
-export function pickBody(scene: SceneLookup, worldX: number, worldY: number): number | null {
+export function pickBodies(scene: SceneLookup, worldX: number, worldY: number): number[] {
   const snapshot = scene.snapshot;
   if (!snapshot) {
-    return null;
+    return [];
   }
-  const poses = new Map(snapshot.bodies.map((body) => [body.id, body]));
+  const poses = buildBodyPoseIndex(snapshot);
+  const hits: number[] = [];
   for (let i = scene.staticBodies.length - 1; i >= 0; i -= 1) {
     const desc = scene.staticBodies[i];
     const pose = poses.get(desc.id);
     if (pose && bodyContainsPoint(desc, pose, worldX, worldY)) {
-      return desc.id;
+      hits.push(desc.id);
     }
   }
-  return null;
+  return hits;
+}
+
+export function pickBody(scene: SceneLookup, worldX: number, worldY: number): number | null {
+  return pickBodies(scene, worldX, worldY)[0] ?? null;
 }
 
 function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
@@ -59,25 +64,102 @@ function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: n
   return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
 }
 
-export function pickJoint(scene: SceneLookup, worldX: number, worldY: number, pixelsPerMeter: number): number | null {
+function jointHitRadius(pixelsPerMeter: number): number {
+  return 8 / Math.max(pixelsPerMeter, 1);
+}
+
+function springHit(
+  worldX: number,
+  worldY: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  restLength: number,
+  radius: number,
+): boolean {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const length = Math.hypot(dx, dy);
+  if (!(length > 1e-6)) {
+    return Math.hypot(worldX - ax, worldY - ay) <= radius;
+  }
+  const nx = -dy / length;
+  const ny = dx / length;
+  const coils = springCoilCount(restLength);
+  const amp = Math.min(0.12, Math.max(0.05, restLength * 0.08));
+  const lead = Math.min(0.12, length * 0.12);
+  const ux = dx / length;
+  const uy = dy / length;
+  let prevX = ax;
+  let prevY = ay;
+  const firstX = ax + ux * lead;
+  const firstY = ay + uy * lead;
+  if (distanceToSegment(worldX, worldY, prevX, prevY, firstX, firstY) <= radius) {
+    return true;
+  }
+  prevX = firstX;
+  prevY = firstY;
+  for (let i = 1; i <= coils; i += 1) {
+    const t = lead / length + ((length - 2 * lead) / length) * (i / (coils + 1));
+    const offset = (i % 2 === 0 ? 1 : -1) * amp;
+    const x = ax + dx * t + nx * offset;
+    const y = ay + dy * t + ny * offset;
+    if (distanceToSegment(worldX, worldY, prevX, prevY, x, y) <= radius) {
+      return true;
+    }
+    prevX = x;
+    prevY = y;
+  }
+  const endLeadX = bx - ux * lead;
+  const endLeadY = by - uy * lead;
+  if (distanceToSegment(worldX, worldY, prevX, prevY, endLeadX, endLeadY) <= radius) {
+    return true;
+  }
+  return distanceToSegment(worldX, worldY, endLeadX, endLeadY, bx, by) <= radius;
+}
+
+export function pickJoint(
+  scene: SceneLookup,
+  worldX: number,
+  worldY: number,
+  pixelsPerMeter: number,
+  poseIndex?: BodyPoseIndex,
+): number | null {
   const snapshot = scene.snapshot;
   const joints = scene.staticJoints ?? [];
   if (!snapshot || joints.length === 0) {
     return null;
   }
-  const radius = Math.max(0.12, 12 / Math.max(pixelsPerMeter, 1));
+  const index = poseIndex ?? buildBodyPoseIndex(snapshot);
+  const radius = jointHitRadius(pixelsPerMeter);
   for (let i = joints.length - 1; i >= 0; i -= 1) {
     const joint = joints[i];
-    const pose = jointWorldPose(joint, snapshot);
+    const pose = jointWorldPose(joint, snapshot, index);
     if (!pose) {
       continue;
     }
-    const marker = Math.hypot(worldX - (pose.ax + pose.bx) * 0.5, worldY - (pose.ay + pose.by) * 0.5);
-    if (marker <= radius || Math.hypot(worldX - pose.ax, worldY - pose.ay) <= radius || Math.hypot(worldX - pose.bx, worldY - pose.by) <= radius) {
+    if (Math.hypot(worldX - pose.ax, worldY - pose.ay) <= radius || Math.hypot(worldX - pose.bx, worldY - pose.by) <= radius) {
       return joint.id;
     }
-    if (joint.kind === 2 || joint.kind === 3 || joint.kind === 4) {
-      if (distanceToSegment(worldX, worldY, pose.ax, pose.ay, pose.bx, pose.by) <= radius * 0.7) {
+    if (joint.kind === 0 || joint.kind === 1) {
+      const mx = (pose.ax + pose.bx) * 0.5;
+      const my = (pose.ay + pose.by) * 0.5;
+      if (Math.hypot(worldX - mx, worldY - my) <= radius * 1.15) {
+        return joint.id;
+      }
+    }
+    if (joint.kind === 2 && joint.enableSpring) {
+      if (springHit(worldX, worldY, pose.ax, pose.ay, pose.bx, pose.by, joint.restLength, radius)) {
+        return joint.id;
+      }
+    } else if (joint.kind === 2 || joint.kind === 3 || joint.kind === 4) {
+      if (distanceToSegment(worldX, worldY, pose.ax, pose.ay, pose.bx, pose.by) <= radius) {
+        return joint.id;
+      }
+    }
+    if (joint.kind === 3 || joint.kind === 4) {
+      if (distanceToSegment(worldX, worldY, pose.ax, pose.ay, pose.ax + pose.axisX * 0.8, pose.ay + pose.axisY * 0.8) <= radius) {
         return joint.id;
       }
     }
@@ -96,4 +178,49 @@ export function findBody(scene: SceneLookup, id: number): { desc: StaticBody; po
     return null;
   }
   return { desc, pose };
+}
+
+export function bodyIntersectsRect(desc: StaticBody, pose: DynamicBody, minX: number, minY: number, maxX: number, maxY: number): boolean {
+  if (pose.x >= minX && pose.x <= maxX && pose.y >= minY && pose.y <= maxY) {
+    return true;
+  }
+  const corners = [
+    { x: minX, y: minY },
+    { x: maxX, y: minY },
+    { x: maxX, y: maxY },
+    { x: minX, y: maxY },
+  ];
+  if (corners.some((point) => bodyContainsPoint(desc, pose, point.x, point.y))) {
+    return true;
+  }
+  const edgeHits = [
+    { x: Math.max(minX, Math.min(maxX, pose.x)), y: minY },
+    { x: Math.max(minX, Math.min(maxX, pose.x)), y: maxY },
+    { x: minX, y: Math.max(minY, Math.min(maxY, pose.y)) },
+    { x: maxX, y: Math.max(minY, Math.min(maxY, pose.y)) },
+  ];
+  return edgeHits.some((point) => bodyContainsPoint(desc, pose, point.x, point.y));
+}
+
+export function segmentIntersectsRect(ax: number, ay: number, bx: number, by: number, minX: number, minY: number, maxX: number, maxY: number): boolean {
+  const inside = (x: number, y: number) => x >= minX && x <= maxX && y >= minY && y <= maxY;
+  if (inside(ax, ay) || inside(bx, by)) {
+    return true;
+  }
+  const edges = [
+    [minX, minY, maxX, minY],
+    [maxX, minY, maxX, maxY],
+    [maxX, maxY, minX, maxY],
+    [minX, maxY, minX, minY],
+  ];
+  const cross = (x1: number, y1: number, x2: number, y2: number, x3: number, y3: number, x4: number, y4: number) => {
+    const d = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+    if (Math.abs(d) < 1e-8) {
+      return false;
+    }
+    const t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / d;
+    const u = ((x1 - x3) * (y1 - y2) - (y1 - y3) * (x1 - x2)) / d;
+    return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+  };
+  return edges.some((edge) => cross(ax, ay, bx, by, edge[0], edge[1], edge[2], edge[3]));
 }

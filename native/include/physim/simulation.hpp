@@ -1,5 +1,6 @@
 #pragma once
 
+#include "physim/editor_ops.hpp"
 #include "physim/joint.hpp"
 #include "physim/scene_capture.hpp"
 #include "physim/snapshot.hpp"
@@ -57,6 +58,7 @@ class Simulation {
   bool destroyJoint(std::uint32_t id, std::uint32_t sceneEpoch = 0);
   bool setJointProperties(std::uint32_t id, const JointPatch& patch, std::uint32_t sceneEpoch = 0);
   bool jointProperties(std::uint32_t id, JointRecord& out) const;
+  EditorOpResult editorOp(const EditorOp& op, std::uint32_t sceneEpoch = 0);
 
   Snapshot copySnapshot() const;
   std::vector<std::uint8_t> copySnapshotBytes() const;
@@ -116,6 +118,7 @@ class Simulation {
     CreateJoint,
     DestroyJoint,
     SetJointProperties,
+    EditorOp,
   };
 
   struct SceneRequest {
@@ -139,6 +142,15 @@ class Simulation {
     BodyKind kind = BodyKind::Dynamic;
     MaterialPatch material{};
     AppearancePatch appearance{};
+    std::uint32_t sceneEpoch = 0;
+  };
+
+  struct EditorOpRequest {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool done = false;
+    EditorOp op{};
+    EditorOpResult result{};
     std::uint32_t sceneEpoch = 0;
   };
 
@@ -170,6 +182,7 @@ class Simulation {
     std::shared_ptr<SceneRequest> sceneRequest;
     std::shared_ptr<BodyEditRequest> bodyRequest;
     std::shared_ptr<JointEditRequest> jointRequest;
+    std::shared_ptr<EditorOpRequest> editorRequest;
   };
 
   struct VisualState;
@@ -189,6 +202,8 @@ class Simulation {
   void finishSceneRequest(const std::shared_ptr<SceneRequest>& request, bool ok);
   void finishBodyRequest(const std::shared_ptr<BodyEditRequest>& request, bool ok, std::uint32_t bodyId = 0);
   void finishJointRequest(const std::shared_ptr<JointEditRequest>& request, bool ok, std::uint32_t jointId = 0);
+  void finishEditorRequest(const std::shared_ptr<EditorOpRequest>& request, bool ok);
+  EditorOpResult applyEditorOp(const EditorOp& op);
   void publishStaticScene(bool replaceScene = false);
   void publishPropertyUpdate(std::uint32_t id, const MaterialPatch* material, const AppearancePatch* appearance);
   void publishJointUpdate(std::uint32_t id);

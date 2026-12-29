@@ -1,0 +1,65 @@
+#pragma once
+
+#include "physim/joint.hpp"
+#include "physim/types.hpp"
+
+#include <cstdint>
+#include <vector>
+
+namespace physim {
+
+enum class EditorOpKind : std::uint8_t {
+  Destroy = 0,
+  Clone = 1,
+  Transform = 2,
+  Velocity = 3,
+  Kind = 4,
+  Convert = 5,
+  Flip = 6,
+  CreateJoints = 7,
+  Material = 8,
+  Appearance = 9,
+  Joints = 10,
+};
+
+struct BodyTransformEdit {
+  std::uint32_t id = 0;
+  float x = 0.0f;
+  float y = 0.0f;
+  float angle = 0.0f;
+};
+
+struct BodyVelocityEdit {
+  std::uint32_t id = 0;
+  bool hasVx = false;
+  bool hasVy = false;
+  bool hasOmega = false;
+  float vx = 0.0f;
+  float vy = 0.0f;
+  float omega = 0.0f;
+};
+
+struct EditorOp {
+  EditorOpKind kind = EditorOpKind::Destroy;
+  std::vector<std::uint32_t> bodyIds;
+  std::vector<std::uint32_t> jointIds;
+  std::vector<BodyTransformEdit> transforms;
+  std::vector<BodyVelocityEdit> velocities;
+  std::vector<JointCreateDesc> joints;
+  std::vector<std::uint32_t> jointPatchIds;
+  JointPatch jointPatch{};
+  MaterialPatch material{};
+  AppearancePatch appearance{};
+  BodyKind bodyKind = BodyKind::Dynamic;
+  ShapeKind shape = ShapeKind::Circle;
+  float dx = 0.4f;
+  float dy = 0.4f;
+  bool horizontal = true;
+};
+
+struct EditorOpResult {
+  bool ok = false;
+  std::vector<std::uint32_t> createdIds;
+};
+
+}  // namespace physim

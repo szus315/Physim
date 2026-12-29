@@ -1,7 +1,7 @@
 import { Camera } from '../camera';
 import { SimulationCommands } from '../commands/SimulationCommands';
 import { EditorController } from '../editor/EditorController';
-import { findBody, pickBody, pickJoint } from '../editor/hitTest';
+import { findBody } from '../editor/hitTest';
 import type { BodyKindUi, EditorTool } from '../editor/types';
 import { NativePhysicsGateway } from '../gateway/PhysicsGateway';
 import { ViewportInput } from '../input/ViewportInput';
@@ -104,9 +104,15 @@ export class SandboxRuntime {
         void this.editor.deleteSelected();
       },
       onEscape: () => {
-        this.editor.cancelAction();
-        this.editor.select(null);
+        if (this.editor.preview || this.editor.tool !== 'drag') {
+          this.editor.cancelAction();
+        } else {
+          this.editor.clearSelection();
+        }
         sessionHandlers.onContextMenu(-1, -1, 0, 0);
+      },
+      onSelectAll: () => {
+        this.editor.selectAll();
       },
       onContextMenu: sessionHandlers.onContextMenu,
       onPreviewLabel: (text, clientX, clientY) => this.showPreviewLabel(text, clientX, clientY),
@@ -118,8 +124,26 @@ export class SandboxRuntime {
     });
     this.onSceneReplace = sessionHandlers.onSceneReplace ?? null;
     this.input.attach();
-    (window as unknown as { physimDebug?: { rendererStats: () => ReturnType<PixiWebglRenderer['frameStats']> } }).physimDebug = {
+    (window as unknown as {
+      physimDebug?: {
+        rendererStats: () => ReturnType<PixiWebglRenderer['frameStats']>;
+        camera: () => CameraState;
+        sceneInfo: () => { bodies: number; joints: number; snapshotBodies: number; error: string };
+        selection: () => { bodies: number[]; joints: number[] };
+      };
+    }).physimDebug = {
       rendererStats: () => this.renderer.frameStats(),
+      camera: () => this.cameraState(),
+      sceneInfo: () => ({
+        bodies: this.scene.staticBodies.length,
+        joints: this.scene.staticJoints.length,
+        snapshotBodies: this.scene.snapshot?.bodies.length ?? 0,
+        error: this.visualNote,
+      }),
+      selection: () => ({
+        bodies: [...this.editor.selectedBodies],
+        joints: [...this.editor.selectedJoints],
+      }),
     };
     this.running = true;
     requestAnimationFrame(() => {
@@ -153,14 +177,8 @@ export class SandboxRuntime {
 
   selectAt(worldX: number, worldY: number): number | null {
     this.editor.pixelsPerMeter = this.camera.pixelsPerMeter;
-    const jointId = this.editor.showJoints ? pickJoint(this.scene, worldX, worldY, this.camera.pixelsPerMeter) : null;
-    if (jointId !== null) {
-      this.editor.selectJoint(jointId);
-      return null;
-    }
-    const id = pickBody(this.scene, worldX, worldY);
-    this.editor.select(id);
-    return id;
+    this.editor.ensureContextTarget(worldX, worldY);
+    return this.editor.selectedId;
   }
 
   cameraState(): CameraState {
@@ -193,18 +211,13 @@ export class SandboxRuntime {
   }
 
   private selectedView(): SelectedBodyView | null {
+    this.editor.syncMissingSelection();
     if (this.editor.selectedId === null) {
       return null;
     }
     const found = findBody(this.scene, this.editor.selectedId);
     if (!found) {
-      if (!this.scene.staticBodies.some((body) => body.id === this.editor.selectedId)) {
-        this.editor.select(null);
-      }
       return null;
-    }
-    if (this.editor.selectedJointId !== null && !this.scene.staticJoints.some((joint) => joint.id === this.editor.selectedJointId)) {
-      this.editor.selectJoint(null);
     }
     return {
       id: found.desc.id,

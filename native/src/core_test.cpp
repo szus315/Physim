@@ -1,3 +1,4 @@
+#include "physim/joint.hpp"
 #include "physim/physics_world.hpp"
 #include "physim/scene_capture.hpp"
 #include "physim/simulation.hpp"
@@ -8,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <thread>
 #include <vector>
 
@@ -833,6 +835,14 @@ int main() {
   if (hingeId == 0) {
     return fail("revolute create");
   }
+  {
+    SceneCapture justCreated;
+    jointsWorld.captureScene(justCreated);
+    if (justCreated.joints.size() != 1 || std::fabs(justCreated.joints.front().motorSpeed - kDefaultRevoluteMotorSpeed) > 1.0e-5f ||
+        justCreated.joints.front().enableMotor) {
+      return fail("new hinge default speed");
+    }
+  }
   for (int i = 0; i < 240; ++i) {
     jointsWorld.step(1.0f / 320.0f, 4);
   }
@@ -1182,6 +1192,156 @@ int main() {
   reject.createEmpty(params);
   if (reject.loadScene(invalidJoints)) {
     return fail("invalid joint load accepted");
+  }
+
+  SceneBodyRecord patchA = pivot;
+  patchA.desc.id = 12;
+  patchA.x = -6.0f;
+  patchA.y = 8.0f;
+  SceneBodyRecord patchB = bob;
+  patchB.desc.id = 13;
+  patchB.x = -4.4f;
+  patchB.y = 8.0f;
+  if (jointsWorld.spawnBody(patchA) != 12 || jointsWorld.spawnBody(patchB) != 13) {
+    return fail("patch spawn");
+  }
+  JointCreateDesc patchHinge = hinge;
+  patchHinge.bodyA = 12;
+  patchHinge.bodyB = 13;
+  patchHinge.anchorAx = -6.0f;
+  patchHinge.anchorAy = 8.0f;
+  patchHinge.anchorBx = -6.0f;
+  patchHinge.anchorBy = 8.0f;
+  const std::uint32_t brakeJointId = jointsWorld.createJoint(patchHinge);
+  if (brakeJointId == 0) {
+    return fail("patch hinge create");
+  }
+  JointPatch motorKeep;
+  motorKeep.hasEnableMotor = true;
+  motorKeep.enableMotor = true;
+  motorKeep.hasMotorSpeed = true;
+  motorKeep.motorSpeed = 2.5f;
+  motorKeep.hasMaxMotorForce = true;
+  motorKeep.maxMotorForce = 40.0f;
+  bool motorKeepChanged = false;
+  if (!jointsWorld.setJointProperties(brakeJointId, motorKeep, motorKeepChanged) || !motorKeepChanged) {
+    return fail("motor keep patch");
+  }
+
+  SceneCapture createdDefaults;
+  jointsWorld.captureScene(createdDefaults);
+  const JointRecord* createdHinge = nullptr;
+  for (const JointRecord& joint : createdDefaults.joints) {
+    if (joint.id == brakeJointId) {
+      createdHinge = &joint;
+    }
+  }
+  if (!createdHinge) {
+    return fail("hinge missing before patch tests");
+  }
+
+  JointRecord beforeInvalid = *createdHinge;
+  JointPatch invalidPatch;
+  invalidPatch.hasEnableMotor = true;
+  invalidPatch.enableMotor = false;
+  invalidPatch.hasMotorSpeed = true;
+  invalidPatch.motorSpeed = std::numeric_limits<float>::quiet_NaN();
+  bool invalidChanged = true;
+  if (jointsWorld.setJointProperties(brakeJointId, invalidPatch, invalidChanged) || invalidChanged) {
+    return fail("invalid composite patch accepted");
+  }
+  SceneCapture afterInvalid;
+  jointsWorld.captureScene(afterInvalid);
+  const JointRecord* afterInvalidJoint = nullptr;
+  for (const JointRecord& joint : afterInvalid.joints) {
+    if (joint.id == brakeJointId) {
+      afterInvalidJoint = &joint;
+    }
+  }
+  if (!afterInvalidJoint || afterInvalidJoint->enableMotor != beforeInvalid.enableMotor ||
+      std::fabs(afterInvalidJoint->motorSpeed - beforeInvalid.motorSpeed) > 1.0e-6f) {
+    return fail("invalid composite patch mutated joint");
+  }
+
+  JointPatch sameMotor;
+  sameMotor.hasEnableMotor = true;
+  sameMotor.enableMotor = beforeInvalid.enableMotor;
+  bool sameChanged = true;
+  if (!jointsWorld.setJointProperties(brakeJointId, sameMotor, sameChanged) || sameChanged) {
+    return fail("no-op joint patch published change");
+  }
+
+  JointPatch brakeOn;
+  brakeOn.hasBrake = true;
+  brakeOn.brake = true;
+  brakeOn.hasMaxMotorForce = true;
+  brakeOn.maxMotorForce = 80.0f;
+  bool brakeChanged = false;
+  if (!jointsWorld.setJointProperties(brakeJointId, brakeOn, brakeChanged) || !brakeChanged) {
+    return fail("brake patch");
+  }
+  JointPatch brakeOff;
+  brakeOff.hasBrake = true;
+  brakeOff.brake = false;
+  if (!jointsWorld.setJointProperties(brakeJointId, brakeOff, brakeChanged)) {
+    return fail("brake release");
+  }
+  SceneCapture afterBrake;
+  jointsWorld.captureScene(afterBrake);
+  const JointRecord* released = nullptr;
+  for (const JointRecord& joint : afterBrake.joints) {
+    if (joint.id == brakeJointId) {
+      released = &joint;
+    }
+  }
+  if (!released || released->brake || released->enableMotor != beforeInvalid.enableMotor ||
+      std::fabs(released->motorSpeed - beforeInvalid.motorSpeed) > 1.0e-6f ||
+      std::fabs(released->maxMotorForce - 80.0f) > 1.0e-5f) {
+    return fail("brake release lost motor settings");
+  }
+
+  PhysicsWorld cloneWorld;
+  cloneWorld.createEmpty(params);
+  SceneBodyRecord cloneA = pivot;
+  cloneA.desc.id = 1;
+  SceneBodyRecord cloneB = bob;
+  cloneB.desc.id = 2;
+  SceneBodyRecord cloneC = bob;
+  cloneC.desc.id = 3;
+  cloneC.x = 3.2f;
+  if (cloneWorld.spawnBody(cloneA) != 1 || cloneWorld.spawnBody(cloneB) != 2 || cloneWorld.spawnBody(cloneC) != 3) {
+    return fail("clone spawn");
+  }
+  JointCreateDesc cloneHinge = hinge;
+  cloneHinge.bodyA = 1;
+  cloneHinge.bodyB = 2;
+  JointCreateDesc externalHinge = hinge;
+  externalHinge.bodyA = 2;
+  externalHinge.bodyB = 3;
+  externalHinge.anchorAx = 1.6f;
+  externalHinge.anchorBx = 3.2f;
+  if (cloneWorld.createJoint(cloneHinge) == 0 || cloneWorld.createJoint(externalHinge) == 0) {
+    return fail("clone joints");
+  }
+  std::vector<std::uint32_t> cloned;
+  if (!cloneWorld.cloneBodies({1, 2}, 0.4f, 0.2f, cloned) || cloned.size() != 2) {
+    return fail("clone bodies");
+  }
+  SceneCapture afterClone;
+  cloneWorld.captureScene(afterClone);
+  int internalClones = 0;
+  int externalClones = 0;
+  for (const JointRecord& joint : afterClone.joints) {
+    const bool clonedA = joint.bodyA == cloned[0] || joint.bodyA == cloned[1];
+    const bool clonedB = joint.bodyB == cloned[0] || joint.bodyB == cloned[1];
+    if (clonedA && clonedB) {
+      internalClones += 1;
+    } else if (clonedA || clonedB) {
+      externalClones += 1;
+    }
+  }
+  if (internalClones != 1 || externalClones != 0) {
+    return fail("clone joint topology");
   }
 
   Simulation jointSim;

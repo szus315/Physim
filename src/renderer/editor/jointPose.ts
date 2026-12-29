@@ -1,5 +1,5 @@
 import { physicsLocalToWorld, rotatePoint } from '../coords';
-import type { Snapshot, StaticJoint } from '../protocol';
+import type { DynamicBody, Snapshot, StaticJoint } from '../protocol';
 
 export interface JointWorldPose {
   ax: number;
@@ -10,16 +10,22 @@ export interface JointWorldPose {
   axisY: number;
 }
 
-function bodyPose(snapshot: Snapshot, bodyId: number): { x: number; y: number; angle: number } | null {
+export type BodyPoseIndex = Map<number, DynamicBody>;
+
+export function buildBodyPoseIndex(snapshot: Snapshot): BodyPoseIndex {
+  return new Map(snapshot.bodies.map((body) => [body.id, body]));
+}
+
+function bodyPose(index: BodyPoseIndex, bodyId: number): { x: number; y: number; angle: number } | null {
   if (bodyId === 0) {
     return { x: 0, y: 0, angle: 0 };
   }
-  return snapshot.bodies.find((body) => body.id === bodyId) ?? null;
+  return index.get(bodyId) ?? null;
 }
 
-export function jointWorldPose(joint: StaticJoint, snapshot: Snapshot): JointWorldPose | null {
-  const poseA = bodyPose(snapshot, joint.bodyA);
-  const poseB = bodyPose(snapshot, joint.bodyB);
+export function jointWorldPose(joint: StaticJoint, snapshot: Snapshot, index = buildBodyPoseIndex(snapshot)): JointWorldPose | null {
+  const poseA = bodyPose(index, joint.bodyA);
+  const poseB = bodyPose(index, joint.bodyB);
   if (!poseA || !poseB) {
     return null;
   }
@@ -43,4 +49,17 @@ export function jointKindName(kind: number): 'revolute' | 'weld' | 'distance' | 
     return 'wheel';
   }
   return 'revolute';
+}
+
+export function springCoilCount(restLength: number): number {
+  const coils = Math.round(Math.max(restLength, 0.2) / 0.16);
+  return Math.max(5, Math.min(22, coils));
+}
+
+export function jointRgb(joint: StaticJoint): number {
+  const match = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(joint.color);
+  if (!match) {
+    return 0xd7e7f7;
+  }
+  return (Number(match[1]) << 16) | (Number(match[2]) << 8) | Number(match[3]);
 }

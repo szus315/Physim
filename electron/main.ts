@@ -39,6 +39,7 @@ type NativeAddon = {
   destroyJoint: (id: number, sceneEpoch?: number) => boolean;
   setJointProperties: (id: number, patch: Record<string, unknown>, sceneEpoch?: number) => boolean;
   getJointProperties: (id: number) => unknown;
+  editorOp: (op: Record<string, unknown>, sceneEpoch?: number) => { ok: boolean; createdIds: number[] };
   getSnapshot: () => Buffer;
   getStaticScene: () => Buffer;
   getStaticGeneration: () => number;
@@ -388,7 +389,7 @@ async function runAutotest(): Promise<void> {
       (async () => {
         const canvas = document.querySelector('canvas');
         if (!canvas) return { error: 'no canvas' };
-        const dragTool = document.querySelector('button[title="Физическое перетаскивание"]');
+        const dragTool = document.querySelector('button[title="Перетаскивание"]');
         if (dragTool instanceof HTMLElement) {
           dragTool.click();
         }
@@ -404,12 +405,13 @@ async function runAutotest(): Promise<void> {
         for (const [sx, sy] of samples) {
           const x = rect.left + rect.width * sx;
           const y = rect.top + rect.height * sy;
-          canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, button: 0, pointerId: 1, pointerType: 'mouse' }));
+          canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse' }));
+          canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x + 12, clientY: y, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse' }));
           await new Promise((resolve) => setTimeout(resolve, 60));
           const snap = await window.physim.getSnapshot();
           const view = new DataView(snap instanceof ArrayBuffer ? snap : snap.buffer);
           dragActive = view.getUint32(84, true) !== 0;
-          canvas.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: x, clientY: y, button: 0, pointerId: 1, pointerType: 'mouse' }));
+          canvas.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: x + 12, clientY: y, button: 0, pointerId: 1, pointerType: 'mouse' }));
           await new Promise((resolve) => setTimeout(resolve, 40));
           if (dragActive) break;
         }
@@ -536,6 +538,7 @@ app.whenReady().then(async () => {
         requireNative().setJointProperties(id, patch, sceneEpoch),
     );
     ipcMain.handle('physim:getJointProperties', (_event, id: number) => requireNative().getJointProperties(id));
+    ipcMain.handle('physim:editorOp', (_event, op: Record<string, unknown>, sceneEpoch?: number) => requireNative().editorOp(op, sceneEpoch));
     ipcMain.handle('physim:captureScene', () => requireNative().captureScene());
     ipcMain.on('physim:cameraReply', (_event, camera: SceneCamera) => {
       if (!cameraWaiter) {

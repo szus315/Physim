@@ -6,7 +6,7 @@ import { PropertyField } from './PropertyField';
 import { bodyArea, hexToRgb, rgbToHex } from './bodyArea';
 import { MATERIAL_PRESETS } from './materials';
 
-export type ObjectDialogKind = 'appearance' | 'text' | 'material';
+export type ObjectDialogKind = 'appearance' | 'text' | 'material' | 'velocity' | 'info';
 
 export function objectDialogTitle(kind: ObjectDialogKind): string {
   if (kind === 'material') {
@@ -15,15 +15,29 @@ export function objectDialogTitle(kind: ObjectDialogKind): string {
   if (kind === 'text') {
     return 'Текст';
   }
+  if (kind === 'velocity') {
+    return 'Скорости';
+  }
+  if (kind === 'info') {
+    return 'Информация';
+  }
   return 'Внешний вид';
+}
+
+function mixedHint(mixed: boolean): string {
+  return mixed ? ' · разные значения' : '';
 }
 
 export function AppearanceDialogBody({
   body,
+  mixedColor = false,
+  mixedBorder = false,
   onColor,
   onBorder,
 }: {
   body: StaticBody;
+  mixedColor?: boolean;
+  mixedBorder?: boolean;
   onColor: (color: { r: number; g: number; b: number }) => void;
   onBorder: (showBorder: boolean) => void;
 }) {
@@ -39,7 +53,9 @@ export function AppearanceDialogBody({
 
   return (
     <>
+      {mixedColor ? <p className="hint">Цвет{mixedHint(true)}</p> : null}
       <ColorPicker value={rgbToHex(body.color)} onChange={(hex) => onColor(hexToRgb(hex))} />
+      {mixedBorder ? <p className="hint">Границы{mixedHint(true)}</p> : null}
       <Checkbox
         checked={border}
         onChange={(showBorder) => {
@@ -100,10 +116,18 @@ export function TextDialogBody({
 
 export function MaterialDialogBody({
   body,
+  mixedDensity = false,
+  mixedFriction = false,
+  mixedRestitution = false,
+  group = false,
   onMaterial,
   onAppearance,
 }: {
   body: StaticBody;
+  mixedDensity?: boolean;
+  mixedFriction?: boolean;
+  mixedRestitution?: boolean;
+  group?: boolean;
   onMaterial: (patch: { density?: number; friction?: number; restitution?: number }) => void;
   onAppearance: (color: { r: number; g: number; b: number }) => void;
 }) {
@@ -163,6 +187,7 @@ export function MaterialDialogBody({
           </button>
         ))}
       </div>
+      {mixedDensity ? <p className="hint">Плотность{mixedHint(true)}</p> : null}
       <PropertyField
         field="density"
         label="Плотность"
@@ -179,6 +204,7 @@ export function MaterialDialogBody({
           onMaterial({ density: densityValue });
         }}
       />
+      {group ? null : (
       <PropertyField
         field="mass"
         label="Масса"
@@ -195,6 +221,8 @@ export function MaterialDialogBody({
           onMaterial({ density: densityValue });
         }}
       />
+      )}
+      {mixedFriction ? <p className="hint">Трение{mixedHint(true)}</p> : null}
       <PropertyField
         field="friction"
         label="Трение"
@@ -207,6 +235,7 @@ export function MaterialDialogBody({
           onMaterial({ friction: next });
         }}
       />
+      {mixedRestitution ? <p className="hint">Упругость{mixedHint(true)}</p> : null}
       <PropertyField
         field="restitution"
         label="Упругость"
@@ -226,5 +255,78 @@ export function MaterialDialogBody({
         {body.kind === 1 ? ' Для статического тела показана масса материала; физическая масса Box2D равна 0.' : ''}
       </p>
     </>
+  );
+}
+
+export function VelocityDialogBody({
+  vx,
+  vy,
+  omega,
+  mixedVx = false,
+  mixedVy = false,
+  mixedOmega = false,
+  onPatch,
+  onStop,
+}: {
+  vx: number;
+  vy: number;
+  omega: number;
+  mixedVx?: boolean;
+  mixedVy?: boolean;
+  mixedOmega?: boolean;
+  onPatch: (patch: { vx?: number; vy?: number; omega?: number }) => void;
+  onStop: () => void;
+}) {
+  const magnitude = Math.hypot(vx, vy);
+  const direction = (Math.atan2(vy, vx) * 180) / Math.PI;
+  return (
+    <>
+      {mixedVx ? <p className="hint">Vx{mixedHint(true)}</p> : null}
+      <PropertyField label="Скорость X" unit="м/с" value={vx} sliderMin={-20} sliderMax={20} field="vx" onChange={(next) => onPatch({ vx: next })} />
+      {mixedVy ? <p className="hint">Vy{mixedHint(true)}</p> : null}
+      <PropertyField label="Скорость Y" unit="м/с" value={vy} sliderMin={-20} sliderMax={20} field="vy" onChange={(next) => onPatch({ vy: next })} />
+      <PropertyField
+        label="Модуль"
+        unit="м/с"
+        value={magnitude}
+        min={0}
+        sliderMax={20}
+        field="speed"
+        onChange={(next) => {
+          const angle = Math.atan2(vy, vx);
+          onPatch({ vx: Math.cos(angle) * next, vy: Math.sin(angle) * next });
+        }}
+      />
+      <PropertyField
+        label="Направление"
+        unit="°"
+        value={direction}
+        sliderMin={-180}
+        sliderMax={180}
+        field="heading"
+        onChange={(next) => {
+          const angle = (next * Math.PI) / 180;
+          onPatch({ vx: Math.cos(angle) * magnitude, vy: Math.sin(angle) * magnitude });
+        }}
+      />
+      {mixedOmega ? <p className="hint">ω{mixedHint(true)}</p> : null}
+      <PropertyField label="Угловая скорость" unit="рад/с" value={omega} sliderMin={-20} sliderMax={20} field="omega" onChange={(next) => onPatch({ omega: next })} />
+      <button type="button" onClick={onStop}>
+        Остановить
+      </button>
+    </>
+  );
+}
+
+export function InfoDialogBody({ lines }: { lines: Array<{ label: string; value: string }> }) {
+  return (
+    <dl className="stats">
+      {lines.map((line) => (
+        <div key={line.label}>
+          <dt>{line.label}</dt>
+          <dd>{line.value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }

@@ -8,6 +8,7 @@ import {
   worldToScreen,
 } from './coords';
 import { pickBody } from './editor/hitTest';
+import { springCoilCount } from './editor/jointPose';
 import type { DynamicBody, Snapshot, SnapshotHeader, StaticBody } from './protocol';
 import { PixiWebglRenderer } from './render/PixiWebglRenderer';
 
@@ -480,6 +481,12 @@ async function renderCase(
 
 async function main(): Promise<void> {
   window.__PHYSIM_RENDER_COORDS_TEST__ = { done: false };
+  if (springCoilCount(0.1) !== 5 || springCoilCount(1.6) !== 10 || springCoilCount(8) !== 22) {
+    fail('spring coil count is not derived from rest length');
+  }
+  if (springCoilCount(1.6) !== springCoilCount(1.6)) {
+    fail('spring coil count changed without rest length');
+  }
   const host = document.getElementById('host');
   if (!host) {
     fail('host is missing');

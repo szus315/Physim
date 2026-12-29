@@ -44,6 +44,15 @@ class PhysicsWorld {
   const JointRecord* findJoint(std::uint32_t id) const;
   const std::vector<JointRecord>& joints() const { return joints_; }
   std::uint32_t nextJointId() const;
+  bool destroyMany(const std::vector<std::uint32_t>& bodyIds, const std::vector<std::uint32_t>& jointIds);
+  bool cloneBodies(const std::vector<std::uint32_t>& bodyIds, float dx, float dy, std::vector<std::uint32_t>& createdIds);
+  bool transformBodies(const std::vector<std::uint32_t>& ids, const std::vector<float>& xs, const std::vector<float>& ys, const std::vector<float>& angles);
+  bool setBodyVelocity(std::uint32_t id, bool hasVx, float vx, bool hasVy, float vy, bool hasOmega, float omega);
+  bool setBodiesKind(const std::vector<std::uint32_t>& ids, BodyKind kind);
+  bool convertBodiesShape(const std::vector<std::uint32_t>& ids, ShapeKind shape);
+  bool flipBodies(const std::vector<std::uint32_t>& ids, bool horizontal);
+  bool createJoints(const std::vector<JointCreateDesc>& descs, std::vector<std::uint32_t>& createdIds);
+  float distanceEffectiveMass(const JointRecord& record) const;
 
   void setGravity(float gravityY);
   void setCcd(bool enabled);
@@ -90,6 +99,7 @@ class PhysicsWorld {
   void syncNextJointId();
   std::uint32_t allocateJointId();
   bool createNativeJoint(const JointRecord& record);
+  bool syncNativeJoint(const JointRecord& record);
   bool applyJointPatch(JointRecord& record, const JointPatch& patch, bool& changed);
   struct Impl;
   Impl* impl_ = nullptr;

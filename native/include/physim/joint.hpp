@@ -14,6 +14,13 @@ enum class JointKind : std::uint8_t {
   Wheel = 4,
 };
 
+inline constexpr float kDefaultRevoluteMotorSpeed = 3.14159265358979323846f;  // 30 rpm
+inline constexpr float kUnlimitedSpringForce = 1.0e30f;
+inline constexpr std::uint8_t kDefaultJointColorR = 215;
+inline constexpr std::uint8_t kDefaultJointColorG = 231;
+inline constexpr std::uint8_t kDefaultJointColorB = 247;
+inline constexpr float kDefaultJointDisplayWidth = 1.6f;
+
 struct JointRecord {
   std::uint32_t id = 0;
   JointKind kind = JointKind::Revolute;
@@ -27,6 +34,7 @@ struct JointRecord {
   bool enableLimit = false;
   bool enableMotor = false;
   bool enableSpring = false;
+  bool brake = false;
   float restLength = 1.0f;
   float lowerLimit = 0.0f;
   float upperLimit = 0.0f;
@@ -39,6 +47,10 @@ struct JointRecord {
   float angularHertz = 0.0f;
   float angularDampingRatio = 0.0f;
   float target = 0.0f;
+  float lowerSpringForce = -kUnlimitedSpringForce;
+  float upperSpringForce = kUnlimitedSpringForce;
+  ColorRgb color{kDefaultJointColorR, kDefaultJointColorG, kDefaultJointColorB};
+  float displayWidth = kDefaultJointDisplayWidth;
 };
 
 struct JointCreateDesc {
@@ -59,6 +71,7 @@ struct JointPatch {
   bool hasEnableLimit = false;
   bool hasEnableMotor = false;
   bool hasEnableSpring = false;
+  bool hasBrake = false;
   bool hasRestLength = false;
   bool hasLowerLimit = false;
   bool hasUpperLimit = false;
@@ -71,10 +84,16 @@ struct JointPatch {
   bool hasAngularHertz = false;
   bool hasAngularDampingRatio = false;
   bool hasTarget = false;
+  bool hasLowerSpringForce = false;
+  bool hasUpperSpringForce = false;
+  bool hasStiffnessNm = false;
+  bool hasColor = false;
+  bool hasDisplayWidth = false;
   bool collideConnected = false;
   bool enableLimit = false;
   bool enableMotor = false;
   bool enableSpring = false;
+  bool brake = false;
   float restLength = 1.0f;
   float lowerLimit = 0.0f;
   float upperLimit = 0.0f;
@@ -87,6 +106,11 @@ struct JointPatch {
   float angularHertz = 0.0f;
   float angularDampingRatio = 0.0f;
   float target = 0.0f;
+  float lowerSpringForce = -kUnlimitedSpringForce;
+  float upperSpringForce = kUnlimitedSpringForce;
+  float stiffnessNm = 0.0f;
+  ColorRgb color{kDefaultJointColorR, kDefaultJointColorG, kDefaultJointColorB};
+  float displayWidth = kDefaultJointDisplayWidth;
 };
 
 struct JointPropertyUpdate {
@@ -97,6 +121,14 @@ struct JointPropertyUpdate {
 inline bool jointKindValid(JointKind kind) {
   return kind == JointKind::Revolute || kind == JointKind::Weld || kind == JointKind::Distance || kind == JointKind::Prismatic ||
          kind == JointKind::Wheel;
+}
+
+inline bool jointPatchEmpty(const JointPatch& patch) {
+  return !patch.hasCollideConnected && !patch.hasEnableLimit && !patch.hasEnableMotor && !patch.hasEnableSpring && !patch.hasBrake &&
+         !patch.hasRestLength && !patch.hasLowerLimit && !patch.hasUpperLimit && !patch.hasMotorSpeed && !patch.hasMaxMotorForce &&
+         !patch.hasHertz && !patch.hasDampingRatio && !patch.hasLinearHertz && !patch.hasLinearDampingRatio && !patch.hasAngularHertz &&
+         !patch.hasAngularDampingRatio && !patch.hasTarget && !patch.hasLowerSpringForce && !patch.hasUpperSpringForce &&
+         !patch.hasStiffnessNm && !patch.hasColor && !patch.hasDisplayWidth;
 }
 
 }  // namespace physim

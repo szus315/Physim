@@ -13,6 +13,7 @@ export interface ViewportInputHandlers {
   onSaveSceneAs: () => void;
   onDelete: () => void;
   onEscape: () => void;
+  onSelectAll: () => void;
   onContextMenu: (clientX: number, clientY: number, worldX: number, worldY: number) => void;
   onPreviewLabel: (text: string, clientX: number, clientY: number) => void;
   onResize?: () => void;
@@ -89,7 +90,13 @@ export class ViewportInput {
     }
     if (event.button === 0) {
       const world = this.worldFromEvent(event);
-      this.editor.pointerDown(world.x, world.y);
+      const rect = this.canvas.getBoundingClientRect();
+      this.editor.pointerDown(world.x, world.y, {
+        shift: event.shiftKey,
+        ctrl: event.ctrlKey || event.metaKey,
+        screenX: event.clientX - rect.left,
+        screenY: event.clientY - rect.top,
+      });
     }
   };
 
@@ -101,7 +108,13 @@ export class ViewportInput {
       return;
     }
     const world = this.worldFromEvent(event);
-    this.editor.pointerMove(world.x, world.y);
+    const rect = this.canvas.getBoundingClientRect();
+    this.editor.pointerMove(world.x, world.y, {
+      shift: event.shiftKey,
+      ctrl: event.ctrlKey || event.metaKey,
+      screenX: event.clientX - rect.left,
+      screenY: event.clientY - rect.top,
+    });
     this.handlers.onPreviewLabel(this.editor.previewLabel, event.clientX, event.clientY);
   };
 
@@ -157,6 +170,11 @@ export class ViewportInput {
       if (event.code === 'KeyO') {
         event.preventDefault();
         this.handlers.onOpenScene();
+        return;
+      }
+      if (event.code === 'KeyA') {
+        event.preventDefault();
+        this.handlers.onSelectAll();
         return;
       }
       if (event.code === 'KeyS') {

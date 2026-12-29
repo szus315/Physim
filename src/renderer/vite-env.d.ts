@@ -50,6 +50,13 @@ interface PhysimApi {
       angularHertz: number;
       angularDampingRatio: number;
       target: number;
+      brake?: boolean;
+      lowerSpringForce?: number;
+      upperSpringForce?: number;
+      colorR?: number;
+      colorG?: number;
+      colorB?: number;
+      displayWidth?: number;
     }>;
   }>;
   getSceneEpoch: () => Promise<number>;
@@ -139,9 +146,19 @@ interface PhysimApi {
       angularHertz?: number;
       angularDampingRatio?: number;
       target?: number;
+      brake?: boolean;
+      lowerSpringForce?: number;
+      upperSpringForce?: number;
+      stiffnessNm?: number;
+      color?: { r: number; g: number; b: number };
+      displayWidth?: number;
     },
     sceneEpoch?: number,
   ) => Promise<boolean>;
+  editorOp: (
+    op: Record<string, unknown>,
+    sceneEpoch?: number,
+  ) => Promise<{ ok: boolean; createdIds: number[] }>;
   getJointProperties: (id: number) => Promise<unknown>;
   captureScene: () => Promise<unknown>;
   startVisualSuite: (suite: string, outputRoot: string) => Promise<void>;

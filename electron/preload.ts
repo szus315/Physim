@@ -87,6 +87,8 @@ const api = {
   setJointProperties: (id: number, patch: Record<string, unknown>, sceneEpoch?: number): Promise<boolean> =>
     ipcRenderer.invoke('physim:setJointProperties', id, patch, sceneEpoch),
   getJointProperties: (id: number): Promise<unknown> => ipcRenderer.invoke('physim:getJointProperties', id),
+  editorOp: (op: Record<string, unknown>, sceneEpoch?: number): Promise<{ ok: boolean; createdIds: number[] }> =>
+    ipcRenderer.invoke('physim:editorOp', op, sceneEpoch),
   captureScene: (): Promise<unknown> => ipcRenderer.invoke('physim:captureScene'),
   startVisualSuite: (suite: string, outputRoot: string): Promise<void> =>
     ipcRenderer.invoke('physim:startVisualSuite', suite, outputRoot),
