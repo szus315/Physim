@@ -53,6 +53,7 @@ export class SandboxRuntime {
   private visualStamp = 0;
   private visualNote = '';
   private paused = false;
+  private visualMode = false;
   private onHud: ((state: SandboxHudState) => void) | null = null;
   private onSceneReplace: (() => void) | null = null;
   private previewLabelEl: HTMLElement | null = null;
@@ -74,6 +75,12 @@ export class SandboxRuntime {
     },
   ): Promise<void> {
     this.onHud = onHud;
+    try {
+      const launch = await window.physim.getLaunchMode();
+      this.visualMode = Boolean(launch.visual);
+    } catch {
+      this.visualMode = false;
+    }
     await this.renderer.mount(host);
     this.previewLabelEl = document.createElement('div');
     this.previewLabelEl.className = 'preview-label';
@@ -240,11 +247,12 @@ export class SandboxRuntime {
     }
     this.profiler.beginFrame();
     try {
-      const previousIds = this.scene.staticBodies.map((body) => body.id).join(',');
+      const previousGeneration = this.scene.staticGeneration;
       const previousEpoch = this.scene.sceneEpoch;
       const frame = await this.gateway.loadFrame(
         this.scene.staticGeneration < 0 ? 0 : this.scene.staticGeneration,
         this.scene.propertyRevision,
+        this.scene.snapshot?.header.sequence ?? 0,
       );
       const applied = this.scene.applyFrame(
         frame.snapshot,
@@ -254,7 +262,7 @@ export class SandboxRuntime {
         frame.propertyUpdates,
       );
       const visualNow = performance.now();
-      if (visualNow - this.visualStamp > 120) {
+      if (this.visualMode && visualNow - this.visualStamp > 120) {
         this.visualStamp = visualNow;
         try {
           const visual = JSON.parse(await window.physim.getVisualStatus()) as {
@@ -291,9 +299,9 @@ export class SandboxRuntime {
           this.editor.cancelAction();
           this.onSceneReplace?.();
         }
-        const nextIds = this.scene.staticBodies.map((body) => body.id).join(',');
-        const staticChanged = previousIds !== nextIds || frame.staticScene !== null || frame.propertyUpdates.length > 0;
-        if (previousIds !== nextIds) {
+        const staticChanged =
+          previousGeneration !== this.scene.staticGeneration || frame.staticScene !== null || frame.propertyUpdates.length > 0;
+        if (previousGeneration !== this.scene.staticGeneration) {
           this.fitted = false;
         }
         const snapshot = this.scene.snapshot;

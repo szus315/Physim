@@ -53,14 +53,18 @@ export class SceneModel {
   }
 
   applyFrame(
-    snapshot: Snapshot,
+    snapshot: Snapshot | null,
     staticScene: { generation: number; bodies: StaticBody[] } | null,
     sceneEpoch: number,
     propertyRevision = 0,
     propertyUpdates: BodyPropertyUpdate[] = [],
   ): boolean {
+    const current = snapshot ?? this.snapshot;
+    if (!current) {
+      return false;
+    }
     const nextGeneration = staticScene ? staticScene.generation : this.staticGeneration;
-    if (snapshot.header.staticGeneration !== nextGeneration) {
+    if (current.header.staticGeneration !== nextGeneration) {
       return false;
     }
     if (staticScene) {
@@ -69,7 +73,7 @@ export class SceneModel {
     this.applyPropertyUpdates(propertyUpdates);
     this.propertyRevision = propertyRevision;
     this.sceneEpoch = sceneEpoch;
-    this.snapshot = snapshot;
+    this.snapshot = current;
     return true;
   }
 }

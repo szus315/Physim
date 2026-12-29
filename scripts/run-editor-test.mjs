@@ -51,6 +51,9 @@ if (!model.applyFrame(snap(2), { generation: 2, bodies: [body] }, 5) || model.st
 if (!model.applyFrame(snap(2), null, 5, 3, [{ id: 1, density: 2.5, color: { r: 1, g: 2, b: 3 } }]) || model.staticBodies[0].density !== 2.5 || model.staticBodies[0].color !== 'rgb(1, 2, 3)' || model.propertyRevision !== 3) {
   throw new Error('property update was not applied');
 }
+if (!model.applyFrame(null, null, 5, 4, [{ id: 1, friction: 0.7 }]) || model.staticBodies[0].friction !== 0.7 || model.snapshot.header.staticGeneration !== 2) {
+  throw new Error('omitted snapshot dropped the last consistent frame');
+}
 `,
 ]);
 

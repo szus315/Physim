@@ -34,7 +34,11 @@ interface NativeLike {
     patch: { color?: { r: number; g: number; b: number }; showBorder?: boolean; text?: string },
     sceneEpoch?: number,
   ) => boolean;
-  getFrame: (knownGeneration: number) => { snapshot: Buffer; staticScene: Buffer | null; sceneEpoch: number };
+  getFrame: (
+    knownGeneration: number,
+    knownPropertyRevision?: number,
+    knownSequence?: number,
+  ) => { snapshot: Buffer | null; staticScene: Buffer | null; sceneEpoch: number; snapshotSequence?: number };
   getSceneEpoch: () => number;
   getStaticGeneration: () => number;
   isPaused: () => boolean;
@@ -252,13 +256,23 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     if (!frame.staticScene) {
       throw new Error('frame missing static scene');
     }
-    if (frame.snapshot.readUInt32LE(20) !== frame.staticScene.readUInt32LE(8)) {
+    if (!frame.snapshot || frame.snapshot.readUInt32LE(20) !== frame.staticScene.readUInt32LE(8)) {
       throw new Error('frame static/snapshot generation mismatch');
     }
+    native.setPaused(true);
+    await sleep(50);
     const known = native.getStaticGeneration();
     const sameFrame = native.getFrame(known);
     if (sameFrame.staticScene) {
       throw new Error('unchanged generation resent static scene');
+    }
+    if (!sameFrame.snapshot) {
+      throw new Error('frame without sequence omitted snapshot');
+    }
+    const knownSequence = sameFrame.snapshot.readBigUInt64LE(8);
+    const repeated = native.getFrame(known, undefined, Number(knownSequence));
+    if (repeated.snapshot) {
+      throw new Error('unchanged snapshot was resent');
     }
 
     native.newEmptyScene();
@@ -273,7 +287,7 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
       throw new Error('destroyed body id was reused');
     }
     const afterSpawn = native.getFrame(known);
-    if (!afterSpawn.staticScene || afterSpawn.snapshot.readUInt32LE(20) !== afterSpawn.staticScene.readUInt32LE(8)) {
+    if (!afterSpawn.snapshot || !afterSpawn.staticScene || afterSpawn.snapshot.readUInt32LE(20) !== afterSpawn.staticScene.readUInt32LE(8)) {
       throw new Error('spawn frame generation mismatch');
     }
     for (let i = 0; i < 12; i += 1) {
@@ -281,6 +295,7 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
       const rapidFrame = native.getFrame(0);
       if (
         rapidId <= 0 ||
+        !rapidFrame.snapshot ||
         !rapidFrame.staticScene ||
         rapidFrame.snapshot.readUInt32LE(20) !== rapidFrame.staticScene.readUInt32LE(8)
       ) {

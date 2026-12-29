@@ -14,7 +14,7 @@ interface NativeLike {
     id: number,
     patch: { color?: { r: number; g: number; b: number }; showBorder?: boolean; text?: string },
   ) => boolean;
-  getFrame: (knownGeneration: number) => { snapshot: Buffer; staticScene: Buffer | null; sceneEpoch: number };
+  getFrame: (knownGeneration: number) => { snapshot: Buffer | null; staticScene: Buffer | null; sceneEpoch: number };
   getSceneEpoch: () => number;
   isPaused: () => boolean;
   captureScene: () => {

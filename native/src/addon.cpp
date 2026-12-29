@@ -292,9 +292,17 @@ Napi::Value GetFrame(const Napi::CallbackInfo& info) {
   if (info.Length() > 1 && info[1].IsNumber()) {
     readUint32(info[1], knownRevision);
   }
-  const physim::Simulation::FrameCopy frame = sim().copyFrame(known, knownRevision);
+  std::uint64_t knownSequence = 0;
+  if (info.Length() > 2 && info[2].IsNumber()) {
+    knownSequence = static_cast<std::uint64_t>(info[2].As<Napi::Number>().Int64Value());
+  }
+  const physim::Simulation::FrameCopy frame = sim().copyFrame(known, knownRevision, knownSequence);
   Napi::Object out = Napi::Object::New(info.Env());
-  out.Set("snapshot", bytesToBuffer(info.Env(), frame.snapshotBytes));
+  if (frame.hasSnapshot) {
+    out.Set("snapshot", bytesToBuffer(info.Env(), frame.snapshotBytes));
+  } else {
+    out.Set("snapshot", info.Env().Null());
+  }
   if (frame.hasStatic) {
     out.Set("staticScene", bytesToBuffer(info.Env(), frame.staticBytes));
   } else {
@@ -302,6 +310,7 @@ Napi::Value GetFrame(const Napi::CallbackInfo& info) {
   }
   out.Set("sceneEpoch", frame.sceneEpoch);
   out.Set("propertyRevision", frame.propertyRevision);
+  out.Set("snapshotSequence", Napi::Number::New(info.Env(), static_cast<double>(frame.snapshotSequence)));
   Napi::Array updates = Napi::Array::New(info.Env(), frame.propertyUpdates.size());
   for (std::size_t i = 0; i < frame.propertyUpdates.size(); ++i) {
     updates.Set(i, propertyUpdateToJs(info.Env(), frame.propertyUpdates[i]));

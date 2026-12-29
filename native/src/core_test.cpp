@@ -616,6 +616,33 @@ int main() {
     }
   }
 
+  stage2.setPaused(true);
+  std::this_thread::sleep_for(std::chrono::milliseconds(80));
+  const std::uint64_t pausedSequence = stage2.copySnapshot().header.sequence;
+  std::this_thread::sleep_for(std::chrono::milliseconds(320));
+  const std::uint64_t laterSequence = stage2.copySnapshot().header.sequence;
+  if (laterSequence < pausedSequence || laterSequence - pausedSequence > 4) {
+    stage2.stop();
+    return fail("paused simulation republished unchanged snapshots");
+  }
+  const std::uint32_t idleId = stage2.captureScene().bodies[0].desc.id;
+  if (!stage2.setBodyTransform(idleId, 1.75f, 2.25f, 0.15f)) {
+    stage2.stop();
+    return fail("paused transform");
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(80));
+  const SceneCapture moved = stage2.captureScene();
+  const SceneBodyRecord* movedBody = nullptr;
+  for (const SceneBodyRecord& body : moved.bodies) {
+    if (body.desc.id == idleId) {
+      movedBody = &body;
+    }
+  }
+  if (!movedBody || std::fabs(movedBody->x - 1.75f) > 1.0e-4f || stage2.copySnapshot().header.sequence <= laterSequence) {
+    stage2.stop();
+    return fail("paused editor command was delayed or unpublished");
+  }
+
   stage2.stop();
 
   std::cout << "physim_core_test ok: " << dynamicCount << " dynamic bodies, contacts=" << header->contactCount

@@ -420,7 +420,7 @@ async function renderCase(
   if (camera.pixelsPerMeter <= 0) {
     camera.pixelsPerMeter = 72;
   }
-  renderer.draw(camera, [body], snapshotFor(pose, { staticGeneration: generation, ...header }));
+  renderer.draw(camera, [body], snapshotFor(pose, { sequence: generation, staticGeneration: generation, ...header }));
 }
 
 async function main(): Promise<void> {

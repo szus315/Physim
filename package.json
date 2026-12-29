@@ -20,6 +20,7 @@
     "test:render": "node scripts/run-render-coords-test.mjs",
     "test:editor": "node scripts/run-editor-test.mjs",
     "benchmark:editor": "node scripts/run-editor-perf.mjs",
+    "benchmark:idle": "node scripts/run-idle-perf.mjs",
     "test:autotest": "node scripts/run-autotest.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "sandbox": "npm run dev",

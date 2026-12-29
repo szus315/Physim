@@ -108,6 +108,7 @@ void Simulation::stop() {
   if (!running_.exchange(false)) {
     return;
   }
+  notifySimulation();
   if (thread_.joinable()) {
     thread_.join();
   }
@@ -162,11 +163,29 @@ void Simulation::enqueue(Command command) {
     commandsCoalesced_ += 1;
     commandsEnqueued_ += 1;
     maxQueueSize_ = std::max(maxQueueSize_, static_cast<std::uint32_t>(commands_.size()));
+    wakeFlag_.store(true);
+    notifySimulation();
     return;
   }
   commands_.push_back(std::move(command));
   commandsEnqueued_ += 1;
   maxQueueSize_ = std::max(maxQueueSize_, static_cast<std::uint32_t>(commands_.size()));
+  wakeFlag_.store(true);
+  notifySimulation();
+}
+
+void Simulation::notifySimulation() {
+  {
+    std::lock_guard<std::mutex> lock(waitMutex_);
+  }
+  waitCv_.notify_one();
+}
+
+void Simulation::waitForSimulation(double timeoutSec) {
+  std::unique_lock<std::mutex> lock(waitMutex_);
+  waitCv_.wait_for(lock, std::chrono::duration<double>(std::max(0.0, timeoutSec)), [this]() {
+    return !running_.load() || singleStep_.load() || wakeFlag_.load();
+  });
 }
 
 Simulation::CommandStats Simulation::commandStats() const {
@@ -348,6 +367,8 @@ void Simulation::pointerMove(float x, float y, std::uint32_t sceneEpoch) {
   pointerX_ = x;
   pointerY_ = y;
   pointerDirty_ = true;
+  wakeFlag_.store(true);
+  notifySimulation();
 }
 
 void Simulation::pointerUp(std::uint32_t sceneEpoch) {
@@ -537,17 +558,25 @@ std::uint32_t Simulation::sceneEpoch() const {
   return sceneEpoch_;
 }
 
-Simulation::FrameCopy Simulation::copyFrame(std::uint32_t knownGeneration, std::uint32_t knownPropertyRevision) const {
+Simulation::FrameCopy Simulation::copyFrame(
+    std::uint32_t knownGeneration,
+    std::uint32_t knownPropertyRevision,
+    std::uint64_t knownSequence) const {
   const auto started = Clock::now();
   std::lock_guard<std::mutex> lock(snapshotMutex_);
   FrameCopy frame;
-  frame.snapshotBytes = latestSnapshotBytes_;
   frame.sceneEpoch = sceneEpoch_;
+  frame.snapshotSequence = latestSnapshot_.header.sequence;
   const SnapshotHeader* header =
       latestSnapshotBytes_.size() >= sizeof(SnapshotHeader) ? reinterpret_cast<const SnapshotHeader*>(latestSnapshotBytes_.data())
                                                             : nullptr;
   const std::uint32_t snapshotGeneration = header ? header->staticGeneration : staticGeneration_;
   frame.propertyRevision = propertyRevision_;
+  if (knownSequence != 0 && frame.snapshotSequence == knownSequence) {
+    frame.hasSnapshot = false;
+  } else {
+    frame.snapshotBytes = latestSnapshotBytes_;
+  }
   if (snapshotGeneration != knownGeneration && latestStaticBytes_.size() >= sizeof(StaticHeader)) {
     const auto* staticHeader = reinterpret_cast<const StaticHeader*>(latestStaticBytes_.data());
     if (staticHeader->generation == snapshotGeneration) {
@@ -609,6 +638,7 @@ void Simulation::publishStaticScene(bool replaceScene) {
   snapshot.header.staticGeneration = staticGeneration_;
   latestSnapshot_ = std::move(snapshot);
   latestSnapshotBytes_ = encodeSnapshot(latestSnapshot_);
+  snapshotDirty_ = false;
 }
 
 void Simulation::publishPropertyUpdate(std::uint32_t id, const MaterialPatch* material, const AppearancePatch* appearance) {
@@ -877,10 +907,12 @@ void Simulation::processCommands() {
     switch (command.type) {
       case CommandType::Pause:
         paused_.store(true);
+        snapshotDirty_ = true;
         break;
       case CommandType::Resume:
         paused_.store(false);
         clockPrime_ = true;
+        snapshotDirty_ = true;
         break;
       case CommandType::SingleStep:
         singleStep_.store(true);
@@ -945,17 +977,20 @@ void Simulation::processCommands() {
       case CommandType::SetParams:
         if (!visualActive()) {
           applyParams(command.params, false);
+          snapshotDirty_ = true;
         }
         break;
       case CommandType::PointerDown:
         if (!visualActive() && epochMatches(command.sceneEpoch)) {
           world_->pointerDown(command.x, command.y);
+          snapshotDirty_ = true;
         }
         break;
       case CommandType::PointerUp:
       case CommandType::CancelDrag:
         if (epochMatches(command.sceneEpoch)) {
           world_->pointerUp();
+          snapshotDirty_ = true;
         }
         break;
       case CommandType::StartVisual:
@@ -990,6 +1025,7 @@ void Simulation::processCommands() {
       case CommandType::SetBodyTransform:
         if (!visualActive() && epochMatches(command.sceneEpoch)) {
           world_->setBodyTransform(command.bodyId, command.x, command.y, command.angle);
+          snapshotDirty_ = true;
         }
         break;
       case CommandType::SetBodyKind:
@@ -1036,6 +1072,14 @@ void Simulation::processCommands() {
   }
   if (dirty && !visualActive()) {
     world_->pointerMove(x, y);
+    snapshotDirty_ = true;
+  }
+  {
+    std::lock_guard<std::mutex> lock(commandMutex_);
+    std::lock_guard<std::mutex> pointerLock(pointerMutex_);
+    if (commands_.empty() && !pointerDirty_) {
+      wakeFlag_.store(false);
+    }
   }
 }
 
@@ -1090,6 +1134,7 @@ void Simulation::publishSnapshot(float stepMs) {
   snapshot.header.staticGeneration = staticGeneration_;
   latestSnapshot_ = std::move(snapshot);
   latestSnapshotBytes_ = encodeSnapshot(latestSnapshot_);
+  snapshotDirty_ = false;
 }
 
 void Simulation::threadMain() {
@@ -1123,14 +1168,29 @@ void Simulation::threadMain() {
     }
 
     if (paused && !doSingle && !visualActive()) {
-      achievedHz_ *= 0.9f;
+      const auto now = Clock::now();
+      const double elapsed = secondsSince(lastWall, now);
+      lastWall = now;
+      if (elapsed > 0.0) {
+        achievedHz_ *= std::pow(0.9f, static_cast<float>(elapsed / 0.004));
+        if (achievedHz_ < 0.05f) {
+          achievedHz_ = 0.0f;
+        }
+      }
       achievedSpeed_ = 0.0f;
       lagMs_ = 0.0f;
       backlogSteps_ = 0;
-      publishSnapshot(lastStepMs);
-      std::this_thread::sleep_for(std::chrono::milliseconds(4));
-      lastWall = Clock::now();
+      const double windowWall = secondsSince(windowStart, now);
+      if (snapshotDirty_ || windowWall >= 0.25) {
+        if (windowWall >= 0.25) {
+          droppedStepsInterval_ = droppedInWindow_;
+          droppedInWindow_ = 0;
+          windowStart = now;
+        }
+        publishSnapshot(lastStepMs);
+      }
       accumulator = 0.0;
+      waitForSimulation(0.25);
       continue;
     }
 
@@ -1144,6 +1204,7 @@ void Simulation::threadMain() {
       advanceVisual(dt);
       lastStepMs = static_cast<float>(secondsSince(stepBegin, Clock::now()) * 1000.0);
       steps = 1;
+      snapshotDirty_ = true;
       const double elapsed = secondsSince(stepBegin, Clock::now());
       const double remain = static_cast<double>(dt) - elapsed;
       if (remain > 0.0002) {
@@ -1157,6 +1218,7 @@ void Simulation::threadMain() {
       stepIndex_ += 1;
       lastStepMs = static_cast<float>(secondsSince(stepBegin, Clock::now()) * 1000.0);
       steps = 1;
+      snapshotDirty_ = true;
     } else {
       accumulator += wallDt * static_cast<double>(params_.timeScale);
       const auto stepBegin = Clock::now();
@@ -1170,6 +1232,7 @@ void Simulation::threadMain() {
       }
       if (steps > 0) {
         lastStepMs = static_cast<float>(secondsSince(stepBegin, Clock::now()) * 1000.0 / static_cast<double>(steps));
+        snapshotDirty_ = true;
       }
       if (accumulator > static_cast<double>(kMaxCatchUpSteps) * dt) {
         const double extra = accumulator - static_cast<double>(kMaxCatchUpSteps) * dt;
@@ -1194,8 +1257,10 @@ void Simulation::threadMain() {
       windowStart = Clock::now();
       windowSim = 0.0;
       windowSteps = 0;
+      snapshotDirty_ = true;
     }
 
+    // Running frames still change at physics rate; keep the original publish cadence.
     publishSnapshot(lastStepMs);
 
     if (steps == 0) {

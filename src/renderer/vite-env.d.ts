@@ -7,11 +7,13 @@ interface PhysimApi {
   getFrame: (
     knownGeneration: number,
     knownPropertyRevision?: number,
+    knownSequence?: number,
   ) => Promise<{
-    snapshot: ArrayBuffer | Uint8Array;
+    snapshot: ArrayBuffer | Uint8Array | null;
     staticScene: ArrayBuffer | Uint8Array | null;
     sceneEpoch: number;
     propertyRevision: number;
+    snapshotSequence: number;
     propertyUpdates: Array<{
       id: number;
       density?: number;

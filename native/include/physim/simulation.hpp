@@ -62,10 +62,15 @@ class Simulation {
     std::vector<std::uint8_t> staticBytes;
     std::uint32_t sceneEpoch = 0;
     std::uint32_t propertyRevision = 0;
+    std::uint64_t snapshotSequence = 0;
+    bool hasSnapshot = true;
     bool hasStatic = false;
     std::vector<BodyPropertyUpdate> propertyUpdates;
   };
-  FrameCopy copyFrame(std::uint32_t knownGeneration, std::uint32_t knownPropertyRevision = 0) const;
+  FrameCopy copyFrame(
+      std::uint32_t knownGeneration,
+      std::uint32_t knownPropertyRevision = 0,
+      std::uint64_t knownSequence = 0) const;
   struct CommandStats {
     std::uint32_t enqueued = 0;
     std::uint32_t executed = 0;
@@ -147,6 +152,8 @@ class Simulation {
 
   void threadMain();
   void enqueue(Command command);
+  void notifySimulation();
+  void waitForSimulation(double timeoutSec);
   void processCommands();
   void applyParams(const SimulationParams& params, bool rebuildWorld);
   Snapshot buildSnapshot(float stepMs);
@@ -202,6 +209,10 @@ class Simulation {
   std::atomic<bool> running_{false};
   std::atomic<bool> paused_{false};
   std::atomic<bool> singleStep_{false};
+  std::mutex waitMutex_;
+  std::condition_variable waitCv_;
+  std::atomic<bool> wakeFlag_{false};
+  bool snapshotDirty_ = true;
 
   double simTime_ = 0.0;
   std::uint64_t stepIndex_ = 0;

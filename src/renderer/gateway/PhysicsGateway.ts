@@ -11,10 +11,11 @@ export interface BodyPropertyUpdate {
 }
 
 export interface PhysicsFrame {
-  snapshot: Snapshot;
+  snapshot: Snapshot | null;
   staticScene: { generation: number; bodies: StaticBody[] } | null;
   sceneEpoch: number;
   propertyRevision: number;
+  snapshotSequence: number;
   propertyUpdates: BodyPropertyUpdate[];
 }
 
@@ -33,13 +34,14 @@ export class NativePhysicsGateway {
     return window.physim.getStaticGeneration();
   }
 
-  async loadFrame(knownGeneration: number, knownPropertyRevision = 0): Promise<PhysicsFrame> {
-    const frame = await window.physim.getFrame(knownGeneration, knownPropertyRevision);
+  async loadFrame(knownGeneration: number, knownPropertyRevision = 0, knownSequence = 0): Promise<PhysicsFrame> {
+    const frame = await window.physim.getFrame(knownGeneration, knownPropertyRevision, knownSequence);
     return {
-      snapshot: parseSnapshot(frame.snapshot),
+      snapshot: frame.snapshot ? parseSnapshot(frame.snapshot) : null,
       staticScene: frame.staticScene ? parseStaticScene(frame.staticScene) : null,
       sceneEpoch: frame.sceneEpoch,
       propertyRevision: frame.propertyRevision ?? 0,
+      snapshotSequence: frame.snapshotSequence ?? 0,
       propertyUpdates: frame.propertyUpdates ?? [],
     };
   }

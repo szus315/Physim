@@ -7,11 +7,13 @@ const api = {
   getFrame: (
     knownGeneration: number,
     knownPropertyRevision?: number,
+    knownSequence?: number,
   ): Promise<{
-    snapshot: ArrayBuffer;
+    snapshot: ArrayBuffer | null;
     staticScene: ArrayBuffer | null;
     sceneEpoch: number;
     propertyRevision: number;
+    snapshotSequence: number;
     propertyUpdates: Array<{
       id: number;
       density?: number;
@@ -21,7 +23,7 @@ const api = {
       showBorder?: boolean;
       text?: string;
     }>;
-  }> => ipcRenderer.invoke('physim:getFrame', knownGeneration, knownPropertyRevision),
+  }> => ipcRenderer.invoke('physim:getFrame', knownGeneration, knownPropertyRevision, knownSequence),
   getSceneEpoch: (): Promise<number> => ipcRenderer.invoke('physim:getSceneEpoch'),
   getCommandStats: (): Promise<{
     enqueued: number;

@@ -36,6 +36,10 @@ export class PixiWebglRenderer {
   private rebuildCount = 0;
   private appearanceUpdates = 0;
   private cameraKey = '';
+  private lastSnapshotSequence = -1;
+  private lastOverlayKey = '';
+  private lastDrawWidth = 0;
+  private lastDrawHeight = 0;
   private drawCallCount = 0;
   private hookedGl: WebGL2RenderingContext | WebGLRenderingContext | null = null;
   private originalDrawElements: WebGLRenderingContext['drawElements'] | null = null;
@@ -83,6 +87,7 @@ export class PixiWebglRenderer {
     this.dpr = Math.max(1, window.devicePixelRatio || 1);
     this.app?.renderer.resize(this.cssWidth, this.cssHeight, this.dpr);
     this.cameraKey = '';
+    this.lastOverlayKey = '';
   }
 
   get size(): RendererSize {
@@ -99,9 +104,6 @@ export class PixiWebglRenderer {
   ): void {
     const started = performance.now();
     this.drawCallCount = 0;
-    this.syncCamera(camera);
-    this.shapes.setPixelsPerMeter(camera.pixelsPerMeter);
-    this.syncGrid(camera);
     const bodiesGeneration = staticGeneration ?? snapshot?.header.staticGeneration ?? this.staticGeneration;
     if (snapshot && bodiesGeneration !== snapshot.header.staticGeneration) {
       this.lastTransformMs = performance.now() - started;
@@ -109,18 +111,48 @@ export class PixiWebglRenderer {
       this.lastDrawCalls = this.hookedGl ? this.drawCallCount : null;
       return;
     }
+    const overlayKey = this.overlayKey(snapshot, editor);
+    const snapshotChanged = !snapshot || snapshot.header.sequence !== this.lastSnapshotSequence;
+    const cameraChanged =
+      this.cameraKey !== `${camera.x}:${camera.y}:${camera.pixelsPerMeter}:${this.cssWidth}:${this.cssHeight}`;
+    const overlayChanged = overlayKey !== this.lastOverlayKey;
+    const sizeChanged = this.cssWidth !== this.lastDrawWidth || this.cssHeight !== this.lastDrawHeight;
+    const staticChanged =
+      (propertyRevision !== undefined && propertyRevision !== this.propertyRevision) ||
+      (staticGeneration !== undefined && staticGeneration !== this.staticGeneration);
+    if (!snapshotChanged && !cameraChanged && !overlayChanged && !sizeChanged && !staticChanged && this.structureKey !== '') {
+      this.lastTransformMs = performance.now() - started;
+      return;
+    }
+    this.syncCamera(camera);
+    this.shapes.setPixelsPerMeter(camera.pixelsPerMeter);
+    this.syncGrid(camera);
     if (snapshot) {
       this.syncStaticBodies(staticBodies, snapshot.header.staticGeneration, propertyRevision);
     }
     if (snapshot) {
-      this.syncTransforms(snapshot);
+      if (snapshotChanged || staticChanged) {
+        this.syncTransforms(snapshot);
+      }
       this.syncOverlay(camera, staticBodies, snapshot, editor);
+      this.lastSnapshotSequence = snapshot.header.sequence;
     } else {
       this.overlay.clear();
     }
+    this.lastOverlayKey = overlayKey;
+    this.lastDrawWidth = this.cssWidth;
+    this.lastDrawHeight = this.cssHeight;
     this.lastTransformMs = performance.now() - started;
     this.app?.render();
     this.lastDrawCalls = this.hookedGl ? this.drawCallCount : null;
+  }
+
+  private overlayKey(snapshot: Snapshot | null, editor?: EditorOverlayState): string {
+    const preview = editor?.preview;
+    const previewKey = preview
+      ? `${preview.kind}:${preview.x}:${preview.y}:${preview.kind === 'circle' ? preview.radius : `${preview.halfWidth}:${preview.halfHeight}`}`
+      : '';
+    return `${editor?.selectedId ?? ''}:${previewKey}:${snapshot?.header.dragActive ? 1 : 0}:${snapshot?.header.grabX ?? 0}:${snapshot?.header.grabY ?? 0}:${snapshot?.header.cursorX ?? 0}:${snapshot?.header.cursorY ?? 0}`;
   }
 
   destroy(): void {
