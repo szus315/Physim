@@ -1,4 +1,4 @@
-import { parseSnapshot, parseStaticScene, type Snapshot, type StaticBody } from '../protocol';
+import { parseSnapshot, parseStaticScene, type Snapshot, type StaticBody, type StaticJoint } from '../protocol';
 
 export interface BodyPropertyUpdate {
   id: number;
@@ -12,15 +12,16 @@ export interface BodyPropertyUpdate {
 
 export interface PhysicsFrame {
   snapshot: Snapshot | null;
-  staticScene: { generation: number; bodies: StaticBody[] } | null;
+  staticScene: { generation: number; bodies: StaticBody[]; joints: StaticJoint[] } | null;
   sceneEpoch: number;
   propertyRevision: number;
   snapshotSequence: number;
   propertyUpdates: BodyPropertyUpdate[];
+  jointUpdates: StaticJoint[];
 }
 
 export class NativePhysicsGateway {
-  async loadStaticScene(): Promise<{ generation: number; bodies: StaticBody[] }> {
+  async loadStaticScene(): Promise<{ generation: number; bodies: StaticBody[]; joints: StaticJoint[] }> {
     const buffer = await window.physim.getStaticScene();
     return parseStaticScene(buffer);
   }
@@ -43,6 +44,32 @@ export class NativePhysicsGateway {
       propertyRevision: frame.propertyRevision ?? 0,
       snapshotSequence: frame.snapshotSequence ?? 0,
       propertyUpdates: frame.propertyUpdates ?? [],
+      jointUpdates: (frame.jointUpdates ?? []).map((joint) => ({
+        id: joint.id,
+        kind: joint.kind as StaticJoint['kind'],
+        bodyA: joint.bodyA,
+        bodyB: joint.bodyB,
+        collideConnected: joint.collideConnected,
+        localAnchorA: { x: joint.localAnchorAx, y: joint.localAnchorAy },
+        localAnchorB: { x: joint.localAnchorBx, y: joint.localAnchorBy },
+        localAngleA: joint.localAngleA,
+        localAngleB: joint.localAngleB,
+        enableLimit: joint.enableLimit,
+        enableMotor: joint.enableMotor,
+        enableSpring: joint.enableSpring,
+        restLength: joint.restLength,
+        lowerLimit: joint.lowerLimit,
+        upperLimit: joint.upperLimit,
+        motorSpeed: joint.motorSpeed,
+        maxMotorForce: joint.maxMotorForce,
+        hertz: joint.hertz,
+        dampingRatio: joint.dampingRatio,
+        linearHertz: joint.linearHertz,
+        linearDampingRatio: joint.linearDampingRatio,
+        angularHertz: joint.angularHertz,
+        angularDampingRatio: joint.angularDampingRatio,
+        target: joint.target,
+      })),
     };
   }
 }

@@ -80,6 +80,34 @@ export const Icons = {
       <path d="M5 4l12 8-12 8zM20 4v16" />
     </Icon>
   ),
+  hinge: (
+    <Icon>
+      <circle cx="12" cy="12" r="3.2" />
+      <path d="M12 3v4M12 17v4M3 12h4M17 12h4" />
+    </Icon>
+  ),
+  weld: (
+    <Icon>
+      <rect x="7" y="7" width="10" height="10" rx="1.5" />
+      <path d="M9 12h6" />
+    </Icon>
+  ),
+  spring: (
+    <Icon>
+      <path d="M4 12h3l2-5 3 10 3-10 2 5h3" />
+    </Icon>
+  ),
+  guide: (
+    <Icon>
+      <path d="M4 12h16M8 8v8M16 8v8" />
+    </Icon>
+  ),
+  suspension: (
+    <Icon>
+      <path d="M12 3v4l-3 2 6 3-6 3 3 2v4" />
+      <circle cx="12" cy="19" r="2" />
+    </Icon>
+  ),
   fit: (
     <Icon>
       <path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6" />

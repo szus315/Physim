@@ -1,6 +1,7 @@
 #include "physim/physics_world.hpp"
 
 #include "physim/demo_scene.hpp"
+#include "physics_world_impl.hpp"
 
 #include <box2d/box2d.h>
 #include <box2d/collision.h>
@@ -38,19 +39,6 @@ std::uint32_t bodyUserId(b2BodyId bodyId) {
 
 }  // namespace
 
-struct PhysicsWorld::Impl {
-  b2WorldId worldId = b2_nullWorldId;
-  std::vector<b2BodyId> bodies;
-  std::unordered_map<std::uint32_t, std::size_t> idToIndex;
-  b2BodyId walls[4] = {b2_nullBodyId, b2_nullBodyId, b2_nullBodyId, b2_nullBodyId};
-  b2BodyId mouseBodyId = b2_nullBodyId;
-  b2JointId mouseJointId = b2_nullJointId;
-  b2BodyId grabbedBodyId = b2_nullBodyId;
-  b2Vec2 localGrab{0.0f, 0.0f};
-  float mouseCursorX = 0.0f;
-  float mouseCursorY = 0.0f;
-};
-
 PhysicsWorld::PhysicsWorld() : impl_(new Impl()) {}
 
 PhysicsWorld::~PhysicsWorld() {
@@ -75,10 +63,12 @@ void PhysicsWorld::createEmpty(const SimulationParams& params) {
   worldDef.enableContinuous = params.ccd;
   worldDef.hitEventThreshold = 1.0f;
   impl_->worldId = b2CreateWorld(&worldDef);
+  ensureGround();
 }
 
 void PhysicsWorld::destroy() {
   pointerUp();
+  clearJoints();
   destroyWalls();
   if (B2_IS_NON_NULL(impl_->worldId)) {
     b2DestroyWorld(impl_->worldId);
@@ -86,12 +76,15 @@ void PhysicsWorld::destroy() {
   }
   impl_->bodies.clear();
   impl_->idToIndex.clear();
+  impl_->groundBodyId = b2_nullBodyId;
   staticBodies_.clear();
   nextBodyId_ = 1;
+  nextJointId_ = 1;
 }
 
 void PhysicsWorld::clearBodies() {
   pointerUp();
+  clearJoints();
   if (B2_IS_NULL(impl_->worldId)) {
     return;
   }
@@ -135,6 +128,7 @@ void PhysicsWorld::configureWorld(const SceneBounds& bounds, const SceneWalls& w
 void PhysicsWorld::loadEmptyScene() {
   clearBodies();
   nextBodyId_ = 1;
+  nextJointId_ = 1;
   rebuildWalls();
 }
 
@@ -212,6 +206,7 @@ void PhysicsWorld::captureScene(SceneCapture& out) const {
   out.bounds = bounds_;
   out.walls = walls_;
   out.bodies.clear();
+  out.joints = joints_;
   out.bodies.reserve(staticBodies_.size());
   for (std::size_t i = 0; i < staticBodies_.size(); ++i) {
     SceneBodyRecord record;
@@ -362,6 +357,14 @@ bool PhysicsWorld::loadScene(const SceneCapture& scene) {
     }
   }
   syncNextBodyId();
+  for (const JointRecord& joint : scene.joints) {
+    if (restoreJoint(joint) == 0) {
+      clearBodies();
+      rebuildWalls();
+      return false;
+    }
+  }
+  syncNextJointId();
   rebuildWalls();
   return true;
 }
@@ -419,6 +422,7 @@ bool PhysicsWorld::destroyBody(std::uint32_t id) {
     pointerUp();
   }
   const std::size_t index = it->second;
+  dropJointsForBody(id);
   if (b2Body_IsValid(impl_->bodies[index])) {
     b2DestroyBody(impl_->bodies[index]);
   }

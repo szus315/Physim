@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type SimulationUiParams } from './commands/SimulationCommands';
-import { pickBody } from './editor/hitTest';
+import { pickBody, pickJoint } from './editor/hitTest';
 import { TOOL_HINTS, type BodyKindUi, type EditorTool } from './editor/types';
 import type { SnapshotHeader, StaticBody } from './protocol';
 
@@ -19,6 +19,7 @@ import {
   TextDialogBody,
   type ObjectDialogKind,
 } from './ui/ObjectDialogs';
+import { JointDialogBody, jointDialogTitle } from './ui/JointDialog';
 
 const defaultParams: SimulationUiParams = {
   physicsHz: 320,
@@ -100,6 +101,9 @@ export function App() {
   const [createKind, setCreateKind] = useState<BodyKindUi>(0);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [contextId, setContextId] = useState<number | null>(null);
+  const [contextJointId, setContextJointId] = useState<number | null>(null);
+  const [jointWindow, setJointWindow] = useState<{ id: number; x: number; y: number; z: number; collapsed: boolean } | null>(null);
+  const [showJoints, setShowJoints] = useState(true);
   const [systemDialogs, setSystemDialogs] = useState(defaultSystemDialogs);
   const [windows, setWindows] = useState<ObjectWindow[]>([]);
   const [newSceneOpen, setNewSceneOpen] = useState(false);
@@ -144,6 +148,7 @@ export function App() {
 
   const closeContext = useCallback((): void => {
     setMenu(null);
+    setContextJointId(null);
     setWindows((current) => current.filter((item) => !item.attached));
   }, []);
 
@@ -209,11 +214,29 @@ export function App() {
         onSceneReplace: () => {
           setMenu(null);
           setContextId(null);
+          setContextJointId(null);
+          setJointWindow(null);
           setWindows([]);
         },
         onContextMenu: (clientX, clientY, worldX, worldY) => {
           if (clientX < 0) {
             closeContext();
+            return;
+          }
+          runtime.editor.pixelsPerMeter = runtime.camera.pixelsPerMeter;
+          const jointId = runtime.editor.showJoints
+            ? pickJoint(runtime.scene, worldX, worldY, runtime.camera.pixelsPerMeter)
+            : null;
+          if (jointId !== null) {
+            runtime.editor.selectJoint(jointId);
+            setContextId(null);
+            setContextJointId(jointId);
+            setWindows((current) => current.filter((item) => !item.attached));
+            setMenu({
+              id: 'joint-context',
+              x: clientX,
+              y: clientY,
+            });
             return;
           }
           const id = pickBody(runtime.scene, worldX, worldY);
@@ -223,6 +246,7 @@ export function App() {
           }
           runtime.editor.select(id);
           setContextId(id);
+          setContextJointId(null);
           setWindows((current) => current.filter((item) => !item.attached));
           setMenu({
             id: 'context',
@@ -268,13 +292,21 @@ export function App() {
     if (contextId !== null && hud.header && !live.has(contextId) && hud.header.bodyCount === live.size) {
       closeContext();
     }
-  }, [closeContext, contextId, hud]);
+    if (contextJointId !== null && !runtimeRef.current?.scene.staticJoints.some((joint) => joint.id === contextJointId)) {
+      closeContext();
+    }
+    if (jointWindow && !runtimeRef.current?.scene.staticJoints.some((joint) => joint.id === jointWindow.id)) {
+      setJointWindow(null);
+    }
+  }, [closeContext, contextId, contextJointId, hud, jointWindow]);
 
   const header: SnapshotHeader | null = hud.header;
   const speedPct = header ? header.achievedSpeed * 100 : 0;
   const sessionError = session?.error ?? '';
   const scaleWidth = Math.max(24, Math.min(160, hud.pixelsPerMeter));
   const contextBody = contextId !== null ? runtimeRef.current?.staticBody(contextId) : undefined;
+  const contextJoint = contextJointId !== null ? runtimeRef.current?.scene.staticJoints.find((joint) => joint.id === contextJointId) : undefined;
+  const liveJoint = jointWindow ? runtimeRef.current?.scene.staticJoints.find((joint) => joint.id === jointWindow.id) : undefined;
 
   const chooseTool = (next: EditorTool): void => {
     setTool(next);
@@ -435,6 +467,22 @@ export function App() {
           {Icons.circle}
         </IconButton>
         <div className="rule" />
+        <IconButton title="Шарнир" active={tool === 'hinge'} onClick={() => chooseTool('hinge')}>
+          {Icons.hinge}
+        </IconButton>
+        <IconButton title="Склейка" active={tool === 'weld'} onClick={() => chooseTool('weld')}>
+          {Icons.weld}
+        </IconButton>
+        <IconButton title="Пружина" active={tool === 'spring'} onClick={() => chooseTool('spring')}>
+          {Icons.spring}
+        </IconButton>
+        <IconButton title="Направляющая" active={tool === 'guide'} onClick={() => chooseTool('guide')}>
+          {Icons.guide}
+        </IconButton>
+        <IconButton title="Подвеска" active={tool === 'suspension'} onClick={() => chooseTool('suspension')}>
+          {Icons.suspension}
+        </IconButton>
+        <div className="rule" />
         <IconButton
           title="Удалить"
           active={tool === 'delete'}
@@ -534,6 +582,17 @@ export function App() {
           <MenuItem onSelect={() => runtimeRef.current?.fitScene()}>Вписать сцену</MenuItem>
           <MenuItem onSelect={() => openSystemDialog('settings')}>Симуляция</MenuItem>
           <MenuItem onSelect={() => openSystemDialog('profiler')}>Профайлер</MenuItem>
+          <MenuItem
+            onSelect={() => {
+              const next = !showJoints;
+              setShowJoints(next);
+              if (runtimeRef.current) {
+                runtimeRef.current.editor.showJoints = next;
+              }
+            }}
+          >
+            {showJoints ? 'Скрыть соединения' : 'Показать соединения'}
+          </MenuItem>
         </Menu>
       ) : null}
 
@@ -555,9 +614,11 @@ export function App() {
             icon="×"
             onSelect={() => {
               void runtimeRef.current?.commands.destroyBody(contextId).then(() => {
-                if (runtimeRef.current?.editor.selectedId === contextId) {
-                  runtimeRef.current.editor.select(null);
+                const editor = runtimeRef.current?.editor;
+                if (editor?.selectedId === contextId) {
+                  editor.select(null);
                 }
+                editor?.syncMissingSelection();
               });
             }}
             shortcut="Del"
@@ -593,6 +654,38 @@ export function App() {
             <MenuItem disabled>Вычитание</MenuItem>
             <MenuItem disabled>Сложение</MenuItem>
           </Submenu>
+        </Menu>
+      ) : null}
+
+      {menu?.id === 'joint-context' && contextJointId !== null && contextJoint ? (
+        <Menu x={menu.x} y={menu.y} onClose={closeContext}>
+          <MenuItem
+            icon="×"
+            onSelect={() => {
+              void runtimeRef.current?.commands.destroyJoint(contextJointId).then(() => {
+                if (runtimeRef.current?.editor.selectedJointId === contextJointId) {
+                  runtimeRef.current.editor.selectJoint(null);
+                }
+                setJointWindow((current) => (current?.id === contextJointId ? null : current));
+              });
+            }}
+            shortcut="Del"
+          >
+            Удалить
+          </MenuItem>
+          <MenuItem
+            onSelect={() => {
+              setJointWindow({
+                id: contextJointId,
+                x: Math.max(12, menu.x + 12),
+                y: Math.max(12, menu.y + 12),
+                z: 40,
+                collapsed: false,
+              });
+            }}
+          >
+            Свойства
+          </MenuItem>
         </Menu>
       ) : null}
 
@@ -805,6 +898,29 @@ export function App() {
           </div>
         </dl>
       </FloatingDialog>
+
+      {jointWindow && liveJoint ? (
+        <FloatingDialog
+          windowId="joint-props"
+          title={jointDialogTitle(liveJoint)}
+          open
+          collapsed={jointWindow.collapsed}
+          x={jointWindow.x}
+          y={jointWindow.y}
+          zIndex={jointWindow.z}
+          onClose={() => setJointWindow(null)}
+          onToggleCollapse={() => setJointWindow((current) => (current ? { ...current, collapsed: !current.collapsed } : current))}
+          onFocus={() => setJointWindow((current) => (current ? { ...current, z: current.z + 1 } : current))}
+          onMove={(x, y) => setJointWindow((current) => (current ? { ...current, x, y } : current))}
+        >
+          <JointDialogBody
+            joint={liveJoint}
+            onPatch={(patch) => {
+              void runtimeRef.current?.commands.setJointProperties(liveJoint.id, patch);
+            }}
+          />
+        </FloatingDialog>
+      ) : null}
 
       {windows.map((item) => {
         const body = bodyOf(item.bodyId);

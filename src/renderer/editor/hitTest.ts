@@ -1,8 +1,10 @@
 import { worldToBodyLocal } from '../coords';
-import type { DynamicBody, Snapshot, StaticBody } from '../protocol';
+import type { DynamicBody, Snapshot, StaticBody, StaticJoint } from '../protocol';
+import { jointWorldPose } from './jointPose';
 
 export interface SceneLookup {
   staticBodies: StaticBody[];
+  staticJoints?: StaticJoint[];
   snapshot: Snapshot | null;
 }
 
@@ -44,6 +46,47 @@ export function pickBody(scene: SceneLookup, worldX: number, worldY: number): nu
     }
   }
   return null;
+}
+
+function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lengthSq = dx * dx + dy * dy;
+  if (lengthSq < 1e-10) {
+    return Math.hypot(px - ax, py - ay);
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSq));
+  return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
+}
+
+export function pickJoint(scene: SceneLookup, worldX: number, worldY: number, pixelsPerMeter: number): number | null {
+  const snapshot = scene.snapshot;
+  const joints = scene.staticJoints ?? [];
+  if (!snapshot || joints.length === 0) {
+    return null;
+  }
+  const radius = Math.max(0.12, 12 / Math.max(pixelsPerMeter, 1));
+  for (let i = joints.length - 1; i >= 0; i -= 1) {
+    const joint = joints[i];
+    const pose = jointWorldPose(joint, snapshot);
+    if (!pose) {
+      continue;
+    }
+    const marker = Math.hypot(worldX - (pose.ax + pose.bx) * 0.5, worldY - (pose.ay + pose.by) * 0.5);
+    if (marker <= radius || Math.hypot(worldX - pose.ax, worldY - pose.ay) <= radius || Math.hypot(worldX - pose.bx, worldY - pose.by) <= radius) {
+      return joint.id;
+    }
+    if (joint.kind === 2 || joint.kind === 3 || joint.kind === 4) {
+      if (distanceToSegment(worldX, worldY, pose.ax, pose.ay, pose.bx, pose.by) <= radius * 0.7) {
+        return joint.id;
+      }
+    }
+  }
+  return null;
+}
+
+export function findJoint(scene: SceneLookup, id: number): StaticJoint | null {
+  return scene.staticJoints?.find((joint) => joint.id === id) ?? null;
 }
 
 export function findBody(scene: SceneLookup, id: number): { desc: StaticBody; pose: DynamicBody } | null {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "physim/joint.hpp"
 #include "physim/types.hpp"
 
 #include <cstdint>
@@ -9,7 +10,7 @@ namespace physim {
 
 inline constexpr std::uint32_t kSnapshotMagic = 0x4D595350u;  // 'PSYM'
 inline constexpr std::uint32_t kSnapshotVersion = 2;
-inline constexpr std::uint32_t kStaticSceneVersion = 3;
+inline constexpr std::uint32_t kStaticSceneVersion = 4;
 inline constexpr std::uint32_t kStaticMagic = 0x54415453u;  // 'STAT'
 
 #pragma pack(push, 1)
@@ -70,6 +71,9 @@ struct Snapshot {
 };
 
 std::vector<std::uint8_t> encodeSnapshot(const Snapshot& snapshot);
-std::vector<std::uint8_t> encodeStaticScene(std::uint32_t generation, const std::vector<BodyStaticDesc>& bodies);
+std::vector<std::uint8_t> encodeStaticScene(
+    std::uint32_t generation,
+    const std::vector<BodyStaticDesc>& bodies,
+    const std::vector<JointRecord>& joints = {});
 
 }  // namespace physim

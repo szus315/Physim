@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physim/demo_scene.hpp"
+#include "physim/joint.hpp"
 #include "physim/scene_capture.hpp"
 #include "physim/types.hpp"
 
@@ -36,6 +37,13 @@ class PhysicsWorld {
   bool setBodyMaterial(std::uint32_t id, const MaterialPatch& patch, bool& changed);
   bool setBodyAppearance(std::uint32_t id, const AppearancePatch& patch, bool& changed);
   std::uint32_t nextBodyId() const;
+  std::uint32_t createJoint(const JointCreateDesc& desc);
+  std::uint32_t restoreJoint(const JointRecord& record);
+  bool destroyJoint(std::uint32_t id);
+  bool setJointProperties(std::uint32_t id, const JointPatch& patch, bool& changed);
+  const JointRecord* findJoint(std::uint32_t id) const;
+  const std::vector<JointRecord>& joints() const { return joints_; }
+  std::uint32_t nextJointId() const;
 
   void setGravity(float gravityY);
   void setCcd(bool enabled);
@@ -75,15 +83,25 @@ class PhysicsWorld {
   std::uint32_t allocateBodyId();
   void destroyWalls();
   void rebuildWalls();
+  void ensureGround();
+  void clearJoints();
+  void dropJointsForBody(std::uint32_t bodyId);
+  void rebuildJointIndex();
+  void syncNextJointId();
+  std::uint32_t allocateJointId();
+  bool createNativeJoint(const JointRecord& record);
+  bool applyJointPatch(JointRecord& record, const JointPatch& patch, bool& changed);
   struct Impl;
   Impl* impl_ = nullptr;
   std::vector<BodyStaticDesc> staticBodies_;
+  std::vector<JointRecord> joints_;
   DragState drag_{};
   SceneBounds bounds_ = boundsFromWorldSize(kDefaultWorldWidth, kDefaultWorldHeight);
   SceneWalls walls_ = allWallsEnabled();
   int workerCount_ = 1;
   std::uint32_t seed_ = kDemoSeed;
   std::uint32_t nextBodyId_ = 1;
+  std::uint32_t nextJointId_ = 1;
   float pendingCursorX_ = 0.0f;
   float pendingCursorY_ = 0.0f;
 };

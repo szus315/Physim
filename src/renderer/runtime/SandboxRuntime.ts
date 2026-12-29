@@ -1,7 +1,7 @@
 import { Camera } from '../camera';
 import { SimulationCommands } from '../commands/SimulationCommands';
 import { EditorController } from '../editor/EditorController';
-import { findBody, pickBody } from '../editor/hitTest';
+import { findBody, pickBody, pickJoint } from '../editor/hitTest';
 import type { BodyKindUi, EditorTool } from '../editor/types';
 import { NativePhysicsGateway } from '../gateway/PhysicsGateway';
 import { ViewportInput } from '../input/ViewportInput';
@@ -152,6 +152,12 @@ export class SandboxRuntime {
   }
 
   selectAt(worldX: number, worldY: number): number | null {
+    this.editor.pixelsPerMeter = this.camera.pixelsPerMeter;
+    const jointId = this.editor.showJoints ? pickJoint(this.scene, worldX, worldY, this.camera.pixelsPerMeter) : null;
+    if (jointId !== null) {
+      this.editor.selectJoint(jointId);
+      return null;
+    }
     const id = pickBody(this.scene, worldX, worldY);
     this.editor.select(id);
     return id;
@@ -196,6 +202,9 @@ export class SandboxRuntime {
         this.editor.select(null);
       }
       return null;
+    }
+    if (this.editor.selectedJointId !== null && !this.scene.staticJoints.some((joint) => joint.id === this.editor.selectedJointId)) {
+      this.editor.selectJoint(null);
     }
     return {
       id: found.desc.id,
@@ -266,6 +275,7 @@ export class SandboxRuntime {
     }
     this.profiler.beginFrame();
     try {
+      this.editor.pixelsPerMeter = this.camera.pixelsPerMeter;
       const previousGeneration = this.scene.staticGeneration;
       const previousEpoch = this.scene.sceneEpoch;
       const frame = await this.gateway.loadFrame(
@@ -279,6 +289,7 @@ export class SandboxRuntime {
         frame.sceneEpoch,
         frame.propertyRevision,
         frame.propertyUpdates,
+        frame.jointUpdates,
       );
       const visualNow = performance.now();
       if (this.visualMode && visualNow - this.visualStamp > 120) {
@@ -320,8 +331,12 @@ export class SandboxRuntime {
           this.onSceneReplace?.();
         }
         const staticChanged =
-          previousGeneration !== this.scene.staticGeneration || frame.staticScene !== null || frame.propertyUpdates.length > 0;
+          previousGeneration !== this.scene.staticGeneration ||
+          frame.staticScene !== null ||
+          frame.propertyUpdates.length > 0 ||
+          frame.jointUpdates.length > 0;
         const snapshot = this.scene.snapshot;
+        this.editor.syncMissingSelection();
         this.editor.paused = snapshot.header.paused;
         this.paused = snapshot.header.paused;
         this.syncCameraLimits();

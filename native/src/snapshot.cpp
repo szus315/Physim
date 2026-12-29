@@ -1,5 +1,7 @@
 #include "physim/snapshot.hpp"
 
+#include "physim/joint.hpp"
+
 #include <algorithm>
 #include <cstring>
 
@@ -23,7 +25,10 @@ std::vector<std::uint8_t> encodeSnapshot(const Snapshot& snapshot) {
   return out;
 }
 
-std::vector<std::uint8_t> encodeStaticScene(std::uint32_t generation, const std::vector<BodyStaticDesc>& bodies) {
+std::vector<std::uint8_t> encodeStaticScene(
+    std::uint32_t generation,
+    const std::vector<BodyStaticDesc>& bodies,
+    const std::vector<JointRecord>& joints) {
   std::vector<std::uint8_t> out;
   StaticHeader header{};
   header.generation = generation;
@@ -63,6 +68,51 @@ std::vector<std::uint8_t> encodeStaticScene(std::uint32_t generation, const std:
     appendBytes(out, &body.density, sizeof(float));
     appendBytes(out, &body.friction, sizeof(float));
     appendBytes(out, &body.restitution, sizeof(float));
+  }
+
+  const std::uint32_t jointCount = static_cast<std::uint32_t>(joints.size());
+  appendBytes(out, &jointCount, sizeof(jointCount));
+  for (const JointRecord& joint : joints) {
+    const std::uint32_t id = joint.id;
+    const std::uint8_t kind = static_cast<std::uint8_t>(joint.kind);
+    std::uint8_t flags = 0;
+    if (joint.collideConnected) {
+      flags |= 1u;
+    }
+    if (joint.enableLimit) {
+      flags |= 2u;
+    }
+    if (joint.enableMotor) {
+      flags |= 4u;
+    }
+    if (joint.enableSpring) {
+      flags |= 8u;
+    }
+    appendBytes(out, &id, sizeof(id));
+    appendBytes(out, &kind, 1);
+    appendBytes(out, &flags, 1);
+    const std::uint16_t pad = 0;
+    appendBytes(out, &pad, sizeof(pad));
+    appendBytes(out, &joint.bodyA, sizeof(joint.bodyA));
+    appendBytes(out, &joint.bodyB, sizeof(joint.bodyB));
+    appendBytes(out, &joint.localAnchorA.x, sizeof(float));
+    appendBytes(out, &joint.localAnchorA.y, sizeof(float));
+    appendBytes(out, &joint.localAnchorB.x, sizeof(float));
+    appendBytes(out, &joint.localAnchorB.y, sizeof(float));
+    appendBytes(out, &joint.localAngleA, sizeof(float));
+    appendBytes(out, &joint.localAngleB, sizeof(float));
+    appendBytes(out, &joint.restLength, sizeof(float));
+    appendBytes(out, &joint.lowerLimit, sizeof(float));
+    appendBytes(out, &joint.upperLimit, sizeof(float));
+    appendBytes(out, &joint.motorSpeed, sizeof(float));
+    appendBytes(out, &joint.maxMotorForce, sizeof(float));
+    appendBytes(out, &joint.hertz, sizeof(float));
+    appendBytes(out, &joint.dampingRatio, sizeof(float));
+    appendBytes(out, &joint.linearHertz, sizeof(float));
+    appendBytes(out, &joint.linearDampingRatio, sizeof(float));
+    appendBytes(out, &joint.angularHertz, sizeof(float));
+    appendBytes(out, &joint.angularDampingRatio, sizeof(float));
+    appendBytes(out, &joint.target, sizeof(float));
   }
   return out;
 }

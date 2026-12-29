@@ -154,6 +154,75 @@ bool Simulation::coalesceCommand(Command& pending, const Command& incoming) {
     pending.angle = incoming.angle;
     return true;
   }
+  if (pending.type == CommandType::SetJointProperties && pending.jointId == incoming.jointId) {
+    const JointPatch& src = incoming.jointPatch;
+    JointPatch& dst = pending.jointPatch;
+    if (src.hasCollideConnected) {
+      dst.hasCollideConnected = true;
+      dst.collideConnected = src.collideConnected;
+    }
+    if (src.hasEnableLimit) {
+      dst.hasEnableLimit = true;
+      dst.enableLimit = src.enableLimit;
+    }
+    if (src.hasEnableMotor) {
+      dst.hasEnableMotor = true;
+      dst.enableMotor = src.enableMotor;
+    }
+    if (src.hasEnableSpring) {
+      dst.hasEnableSpring = true;
+      dst.enableSpring = src.enableSpring;
+    }
+    if (src.hasRestLength) {
+      dst.hasRestLength = true;
+      dst.restLength = src.restLength;
+    }
+    if (src.hasLowerLimit) {
+      dst.hasLowerLimit = true;
+      dst.lowerLimit = src.lowerLimit;
+    }
+    if (src.hasUpperLimit) {
+      dst.hasUpperLimit = true;
+      dst.upperLimit = src.upperLimit;
+    }
+    if (src.hasMotorSpeed) {
+      dst.hasMotorSpeed = true;
+      dst.motorSpeed = src.motorSpeed;
+    }
+    if (src.hasMaxMotorForce) {
+      dst.hasMaxMotorForce = true;
+      dst.maxMotorForce = src.maxMotorForce;
+    }
+    if (src.hasHertz) {
+      dst.hasHertz = true;
+      dst.hertz = src.hertz;
+    }
+    if (src.hasDampingRatio) {
+      dst.hasDampingRatio = true;
+      dst.dampingRatio = src.dampingRatio;
+    }
+    if (src.hasLinearHertz) {
+      dst.hasLinearHertz = true;
+      dst.linearHertz = src.linearHertz;
+    }
+    if (src.hasLinearDampingRatio) {
+      dst.hasLinearDampingRatio = true;
+      dst.linearDampingRatio = src.linearDampingRatio;
+    }
+    if (src.hasAngularHertz) {
+      dst.hasAngularHertz = true;
+      dst.angularHertz = src.angularHertz;
+    }
+    if (src.hasAngularDampingRatio) {
+      dst.hasAngularDampingRatio = true;
+      dst.angularDampingRatio = src.angularDampingRatio;
+    }
+    if (src.hasTarget) {
+      dst.hasTarget = true;
+      dst.target = src.target;
+    }
+    return true;
+  }
   return false;
 }
 
@@ -250,6 +319,19 @@ void Simulation::finishBodyRequest(const std::shared_ptr<BodyEditRequest>& reque
     std::lock_guard<std::mutex> lock(request->mutex);
     request->ok = ok;
     request->bodyId = bodyId;
+    request->done = true;
+  }
+  request->cv.notify_one();
+}
+
+void Simulation::finishJointRequest(const std::shared_ptr<JointEditRequest>& request, bool ok, std::uint32_t jointId) {
+  if (!request) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(request->mutex);
+    request->ok = ok;
+    request->jointId = jointId;
     request->done = true;
   }
   request->cv.notify_one();
@@ -517,6 +599,84 @@ bool Simulation::setBodyMaterial(std::uint32_t id, const MaterialPatch& patch, s
   return true;
 }
 
+std::uint32_t Simulation::createJoint(const JointCreateDesc& desc, std::uint32_t sceneEpoch) {
+  auto request = std::make_shared<JointEditRequest>();
+  request->create = desc;
+  request->sceneEpoch = sceneEpoch;
+  if (!running_.load()) {
+    if (!epochMatches(sceneEpoch)) {
+      return 0;
+    }
+    const std::uint32_t id = world_->createJoint(desc);
+    if (id != 0) {
+      publishStaticScene();
+    }
+    return id;
+  }
+  Command command;
+  command.type = CommandType::CreateJoint;
+  command.jointRequest = request;
+  enqueue(std::move(command));
+  std::unique_lock<std::mutex> lock(request->mutex);
+  request->cv.wait(lock, [&]() { return request->done; });
+  return request->ok ? request->jointId : 0;
+}
+
+bool Simulation::destroyJoint(std::uint32_t id, std::uint32_t sceneEpoch) {
+  auto request = std::make_shared<JointEditRequest>();
+  request->jointId = id;
+  request->sceneEpoch = sceneEpoch;
+  if (!running_.load()) {
+    if (!epochMatches(sceneEpoch)) {
+      return false;
+    }
+    const bool ok = world_->destroyJoint(id);
+    if (ok) {
+      publishStaticScene();
+    }
+    return ok;
+  }
+  Command command;
+  command.type = CommandType::DestroyJoint;
+  command.jointRequest = request;
+  enqueue(std::move(command));
+  std::unique_lock<std::mutex> lock(request->mutex);
+  request->cv.wait(lock, [&]() { return request->done; });
+  return request->ok;
+}
+
+bool Simulation::setJointProperties(std::uint32_t id, const JointPatch& patch, std::uint32_t sceneEpoch) {
+  if (!epochMatches(sceneEpoch)) {
+    return false;
+  }
+  if (!running_.load()) {
+    bool changed = false;
+    const bool ok = world_->setJointProperties(id, patch, changed);
+    if (ok && changed) {
+      publishJointUpdate(id);
+    }
+    return ok;
+  }
+  Command command;
+  command.type = CommandType::SetJointProperties;
+  command.jointId = id;
+  command.jointPatch = patch;
+  command.sceneEpoch = sceneEpoch;
+  enqueue(std::move(command));
+  return true;
+}
+
+bool Simulation::jointProperties(std::uint32_t id, JointRecord& out) const {
+  const SceneCapture capture = const_cast<Simulation*>(this)->captureScene();
+  for (const JointRecord& joint : capture.joints) {
+    if (joint.id == id) {
+      out = joint;
+      return true;
+    }
+  }
+  return false;
+}
+
 bool Simulation::setBodyAppearance(std::uint32_t id, const AppearancePatch& patch, std::uint32_t sceneEpoch) {
   if ((!patch.hasColor && !patch.hasShowBorder && !patch.hasText) || !epochMatches(sceneEpoch)) {
     return false;
@@ -601,6 +761,10 @@ Simulation::FrameCopy Simulation::copyFrame(
     for (const auto& entry : propertyUpdates_) {
       frame.propertyUpdates.push_back(entry.second);
     }
+    frame.jointUpdates.reserve(jointUpdates_.size());
+    for (const auto& entry : jointUpdates_) {
+      frame.jointUpdates.push_back(entry.second);
+    }
   }
   frameCopies_ += 1;
   frameCopyMs_ += secondsSince(started, Clock::now()) * 1000.0;
@@ -644,8 +808,9 @@ void Simulation::publishStaticScene(bool replaceScene) {
     sceneEpoch_ += 1;
   }
   staticGeneration_ += 1;
-  latestStaticBytes_ = encodeStaticScene(staticGeneration_, bodies);
+  latestStaticBytes_ = encodeStaticScene(staticGeneration_, bodies, world_->joints());
   propertyUpdates_.clear();
+  jointUpdates_.clear();
   propertyRevision_ += 1;
   snapshot.header.sequence = latestSnapshot_.header.sequence + 1;
   snapshot.header.staticGeneration = staticGeneration_;
@@ -690,6 +855,16 @@ void Simulation::publishPropertyUpdate(std::uint32_t id, const MaterialPatch* ma
       update.appearance.text = body->text;
     }
   }
+  propertyRevision_ += 1;
+}
+
+void Simulation::publishJointUpdate(std::uint32_t id) {
+  const JointRecord* joint = world_->findJoint(id);
+  if (!joint) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(snapshotMutex_);
+  jointUpdates_[id] = *joint;
   propertyRevision_ += 1;
 }
 
@@ -1072,6 +1247,40 @@ void Simulation::processCommands() {
           bool changed = false;
           if (world_->setBodyAppearance(command.bodyId, command.appearance, changed) && changed) {
             publishPropertyUpdate(command.bodyId, nullptr, &command.appearance);
+          }
+        }
+        break;
+      case CommandType::CreateJoint:
+        if (visualActive() || !command.jointRequest || !epochMatches(command.jointRequest->sceneEpoch)) {
+          finishJointRequest(command.jointRequest, false);
+          break;
+        }
+        {
+          const std::uint32_t id = world_->createJoint(command.jointRequest->create);
+          if (id != 0) {
+            publishStaticScene();
+          }
+          finishJointRequest(command.jointRequest, id != 0, id);
+        }
+        break;
+      case CommandType::DestroyJoint:
+        if (visualActive() || !command.jointRequest || !epochMatches(command.jointRequest->sceneEpoch)) {
+          finishJointRequest(command.jointRequest, false);
+          break;
+        }
+        {
+          const bool ok = world_->destroyJoint(command.jointRequest->jointId);
+          if (ok) {
+            publishStaticScene();
+          }
+          finishJointRequest(command.jointRequest, ok, command.jointRequest->jointId);
+        }
+        break;
+      case CommandType::SetJointProperties:
+        if (!visualActive() && epochMatches(command.sceneEpoch)) {
+          bool changed = false;
+          if (world_->setJointProperties(command.jointId, command.jointPatch, changed) && changed) {
+            publishJointUpdate(command.jointId);
           }
         }
         break;

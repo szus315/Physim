@@ -1,4 +1,4 @@
-import type { Snapshot, StaticBody } from '../protocol';
+import type { Snapshot, StaticBody, StaticJoint } from '../protocol';
 import type { BodyPropertyUpdate } from '../gateway/PhysicsGateway';
 
 function rgbCss(color: { r: number; g: number; b: number }): string {
@@ -9,14 +9,16 @@ function rgbCss(color: { r: number; g: number; b: number }): string {
 // tools observe this model; they never write back into the physics world.
 export class SceneModel {
   staticBodies: StaticBody[] = [];
+  staticJoints: StaticJoint[] = [];
   staticGeneration = -1;
   propertyRevision = 0;
   snapshot: Snapshot | null = null;
   sceneEpoch = 0;
 
-  replaceStaticScene(generation: number, bodies: StaticBody[]): void {
+  replaceStaticScene(generation: number, bodies: StaticBody[], joints: StaticJoint[] = []): void {
     this.staticGeneration = generation;
     this.staticBodies = bodies;
+    this.staticJoints = joints;
   }
 
   applyPropertyUpdates(updates: BodyPropertyUpdate[]): boolean {
@@ -52,12 +54,29 @@ export class SceneModel {
     return changed;
   }
 
+  applyJointUpdates(updates: StaticJoint[]): boolean {
+    if (updates.length === 0) {
+      return false;
+    }
+    let changed = false;
+    for (const update of updates) {
+      const index = this.staticJoints.findIndex((joint) => joint.id === update.id);
+      if (index < 0) {
+        continue;
+      }
+      this.staticJoints[index] = update;
+      changed = true;
+    }
+    return changed;
+  }
+
   applyFrame(
     snapshot: Snapshot | null,
-    staticScene: { generation: number; bodies: StaticBody[] } | null,
+    staticScene: { generation: number; bodies: StaticBody[]; joints?: StaticJoint[] } | null,
     sceneEpoch: number,
     propertyRevision = 0,
     propertyUpdates: BodyPropertyUpdate[] = [],
+    jointUpdates: StaticJoint[] = [],
   ): boolean {
     const current = snapshot ?? this.snapshot;
     if (!current) {
@@ -68,9 +87,10 @@ export class SceneModel {
       return false;
     }
     if (staticScene) {
-      this.replaceStaticScene(staticScene.generation, staticScene.bodies);
+      this.replaceStaticScene(staticScene.generation, staticScene.bodies, staticScene.joints ?? []);
     }
     this.applyPropertyUpdates(propertyUpdates);
+    this.applyJointUpdates(jointUpdates);
     this.propertyRevision = propertyRevision;
     this.sceneEpoch = sceneEpoch;
     this.snapshot = current;

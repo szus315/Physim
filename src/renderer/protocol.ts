@@ -1,6 +1,6 @@
 export const SNAPSHOT_MAGIC = 0x4d595350;
 export const STATIC_MAGIC = 0x54415453;
-export const STATIC_SCENE_VERSION = 3;
+export const STATIC_SCENE_VERSION = 4;
 export const SNAPSHOT_HEADER_SIZE = 132;
 export const SNAPSHOT_BODY_SIZE = 20;
 
@@ -10,6 +10,35 @@ export const FlagStatic = 1 << 2;
 export const FlagGrabbed = 1 << 3;
 
 export type ShapeKind = 0 | 1 | 2;
+
+export type JointKind = 0 | 1 | 2 | 3 | 4;
+
+export interface StaticJoint {
+  id: number;
+  kind: JointKind;
+  bodyA: number;
+  bodyB: number;
+  collideConnected: boolean;
+  localAnchorA: { x: number; y: number };
+  localAnchorB: { x: number; y: number };
+  localAngleA: number;
+  localAngleB: number;
+  enableLimit: boolean;
+  enableMotor: boolean;
+  enableSpring: boolean;
+  restLength: number;
+  lowerLimit: number;
+  upperLimit: number;
+  motorSpeed: number;
+  maxMotorForce: number;
+  hertz: number;
+  dampingRatio: number;
+  linearHertz: number;
+  linearDampingRatio: number;
+  angularHertz: number;
+  angularDampingRatio: number;
+  target: number;
+}
 
 export interface StaticBody {
   id: number;
@@ -80,7 +109,7 @@ function asBytes(data: ArrayBuffer | Uint8Array): Uint8Array {
   return data instanceof Uint8Array ? data : new Uint8Array(data);
 }
 
-export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: number; bodies: StaticBody[] } {
+export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: number; bodies: StaticBody[]; joints: StaticJoint[] } {
   const bytes = asBytes(data);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (view.byteLength < 16) {
@@ -146,7 +175,46 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
       restitution,
     });
   }
-  return { generation, bodies };
+  const joints: StaticJoint[] = [];
+  if (offset + 4 > view.byteLength) {
+    throw new Error('static scene joints header is missing');
+  }
+  const jointCount = view.getUint32(offset, true);
+  offset += 4;
+  for (let i = 0; i < jointCount; i += 1) {
+    if (offset + 88 > view.byteLength) {
+      throw new Error('static scene joint is truncated');
+    }
+    const flags = view.getUint8(offset + 5);
+    joints.push({
+      id: view.getUint32(offset, true),
+      kind: view.getUint8(offset + 4) as JointKind,
+      collideConnected: (flags & 1) !== 0,
+      enableLimit: (flags & 2) !== 0,
+      enableMotor: (flags & 4) !== 0,
+      enableSpring: (flags & 8) !== 0,
+      bodyA: view.getUint32(offset + 8, true),
+      bodyB: view.getUint32(offset + 12, true),
+      localAnchorA: { x: view.getFloat32(offset + 16, true), y: view.getFloat32(offset + 20, true) },
+      localAnchorB: { x: view.getFloat32(offset + 24, true), y: view.getFloat32(offset + 28, true) },
+      localAngleA: view.getFloat32(offset + 32, true),
+      localAngleB: view.getFloat32(offset + 36, true),
+      restLength: view.getFloat32(offset + 40, true),
+      lowerLimit: view.getFloat32(offset + 44, true),
+      upperLimit: view.getFloat32(offset + 48, true),
+      motorSpeed: view.getFloat32(offset + 52, true),
+      maxMotorForce: view.getFloat32(offset + 56, true),
+      hertz: view.getFloat32(offset + 60, true),
+      dampingRatio: view.getFloat32(offset + 64, true),
+      linearHertz: view.getFloat32(offset + 68, true),
+      linearDampingRatio: view.getFloat32(offset + 72, true),
+      angularHertz: view.getFloat32(offset + 76, true),
+      angularDampingRatio: view.getFloat32(offset + 80, true),
+      target: view.getFloat32(offset + 84, true),
+    });
+    offset += 88;
+  }
+  return { generation, bodies, joints };
 }
 
 export function parseSnapshot(data: ArrayBuffer | Uint8Array): Snapshot {

@@ -20,6 +20,40 @@ export interface AppearancePatch {
   text?: string;
 }
 
+export type JointKindName = 'revolute' | 'weld' | 'distance' | 'prismatic' | 'wheel';
+
+export interface JointCreateDesc {
+  kind: JointKindName;
+  bodyA: number;
+  bodyB: number;
+  anchorAx: number;
+  anchorAy: number;
+  anchorBx: number;
+  anchorBy: number;
+  axisX?: number;
+  axisY?: number;
+  collideConnected?: boolean;
+}
+
+export interface JointPatch {
+  collideConnected?: boolean;
+  enableLimit?: boolean;
+  enableMotor?: boolean;
+  enableSpring?: boolean;
+  restLength?: number;
+  lowerLimit?: number;
+  upperLimit?: number;
+  motorSpeed?: number;
+  maxMotorForce?: number;
+  hertz?: number;
+  dampingRatio?: number;
+  linearHertz?: number;
+  linearDampingRatio?: number;
+  angularHertz?: number;
+  angularDampingRatio?: number;
+  target?: number;
+}
+
 // All physics mutations go through this command facade. The renderer, React state
 // and input handlers must not touch the native world directly.
 export class SimulationCommands {
@@ -88,5 +122,17 @@ export class SimulationCommands {
 
   setBodyAppearance(id: number, patch: AppearancePatch): Promise<boolean> {
     return window.physim.setBodyAppearance(id, patch, this.sceneEpoch);
+  }
+
+  createJoint(desc: JointCreateDesc): Promise<number> {
+    return window.physim.createJoint(desc, this.sceneEpoch);
+  }
+
+  destroyJoint(id: number): Promise<boolean> {
+    return window.physim.destroyJoint(id, this.sceneEpoch);
+  }
+
+  setJointProperties(id: number, patch: JointPatch): Promise<boolean> {
+    return window.physim.setJointProperties(id, patch, this.sceneEpoch);
   }
 }

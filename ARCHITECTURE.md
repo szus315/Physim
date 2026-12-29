@@ -24,7 +24,7 @@ React UI
 
 | Модуль | Делает | Не делает |
 | --- | --- | --- |
-| `PhysicsWorld` | Box2D world, drag joint, capture/load сцены, статические стены мира | рисование, IPC, UI |
+| `PhysicsWorld` | Box2D world, drag joint, пользовательские соединения, capture/load сцены, статические стены мира | рисование, IPC, UI |
 | `Simulation` | поток симуляции, очередь команд, публикация snapshot | рендеринг |
 | `addon.cpp` / Electron preload | bindings и IPC | физические алгоритмы |
 | `NativePhysicsGateway` | чтение snapshot и static scene | команды записи |
@@ -55,7 +55,7 @@ React UI
 - Новый инструмент редактора реализует input/command, не вызывает `PhysicsWorld`.
 - Создание, удаление, перемещение, вращение, смена типа, материала и внешнего вида тела выполняются командами simulation thread.
 - Положение плавающих диалогов хранится в настройках приложения, отдельно от `.physcene`.
-- Новое соединение добавляется в native backend и появляется в snapshot/static scene.
+- Новое соединение добавляется в native backend и появляется в static scene. Поза креплений считается из snapshot и локальных координат, без отдельного IPC на каждое соединение.
 - JavaScript-скрипты должны вызывать тот же command API.
 
 ## Правила файлов

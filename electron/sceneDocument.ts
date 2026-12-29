@@ -54,6 +54,37 @@ export interface SceneWalls {
   top: boolean;
 }
 
+export type SceneJointType = 'revolute' | 'weld' | 'distance' | 'prismatic' | 'wheel';
+
+export interface SceneJointDocument {
+  id: number;
+  type: SceneJointType;
+  bodyA: number;
+  bodyB: number;
+  worldA: boolean;
+  worldB: boolean;
+  collideConnected: boolean;
+  localAnchorA: { x: number; y: number };
+  localAnchorB: { x: number; y: number };
+  localAngleA: number;
+  localAngleB: number;
+  enableLimit: boolean;
+  enableMotor: boolean;
+  enableSpring: boolean;
+  restLength: number;
+  lowerLimit: number;
+  upperLimit: number;
+  motorSpeed: number;
+  maxMotorForce: number;
+  hertz: number;
+  dampingRatio: number;
+  linearHertz: number;
+  linearDampingRatio: number;
+  angularHertz: number;
+  angularDampingRatio: number;
+  target: number;
+}
+
 export interface SceneDocument {
   format: typeof SCENE_FORMAT;
   formatVersion: number;
@@ -64,7 +95,7 @@ export interface SceneDocument {
   simulation: SceneSimulation;
   camera: SceneCamera;
   bodies: SceneBodyDocument[];
-  joints: unknown[];
+  joints: SceneJointDocument[];
   materials: unknown[];
   scripts: unknown[];
 }
@@ -100,6 +131,34 @@ export interface NativeSceneCapture {
     angularDamping: number;
     awake: boolean;
   }>;
+  joints?: Array<{
+    id: number;
+    kind: number;
+    bodyA: number;
+    bodyB: number;
+    collideConnected: boolean;
+    localAnchorAx: number;
+    localAnchorAy: number;
+    localAnchorBx: number;
+    localAnchorBy: number;
+    localAngleA: number;
+    localAngleB: number;
+    enableLimit: boolean;
+    enableMotor: boolean;
+    enableSpring: boolean;
+    restLength: number;
+    lowerLimit: number;
+    upperLimit: number;
+    motorSpeed: number;
+    maxMotorForce: number;
+    hertz: number;
+    dampingRatio: number;
+    linearHertz: number;
+    linearDampingRatio: number;
+    angularHertz: number;
+    angularDampingRatio: number;
+    target: number;
+  }>;
 }
 
 export const DEFAULT_CAMERA: SceneCamera = { x: 0, y: 6.4, pixelsPerMeter: 42 };
@@ -120,6 +179,38 @@ function shapeName(shape: number): SceneBodyDocument['shape'] {
     return 'polygon';
   }
   return 'circle';
+}
+
+function jointTypeName(kind: number): SceneJointType {
+  if (kind === 1) {
+    return 'weld';
+  }
+  if (kind === 2) {
+    return 'distance';
+  }
+  if (kind === 3) {
+    return 'prismatic';
+  }
+  if (kind === 4) {
+    return 'wheel';
+  }
+  return 'revolute';
+}
+
+function jointTypeCode(type: SceneJointType): number {
+  if (type === 'weld') {
+    return 1;
+  }
+  if (type === 'distance') {
+    return 2;
+  }
+  if (type === 'prismatic') {
+    return 3;
+  }
+  if (type === 'wheel') {
+    return 4;
+  }
+  return 0;
 }
 
 function shapeCode(shape: SceneBodyDocument['shape']): number {
@@ -182,7 +273,34 @@ export function documentFromCapture(
       angularDamping: body.angularDamping,
       awake: body.awake,
     })),
-    joints: [],
+    joints: (capture.joints ?? []).map((joint) => ({
+      id: joint.id,
+      type: jointTypeName(joint.kind),
+      bodyA: joint.bodyA,
+      bodyB: joint.bodyB,
+      worldA: joint.bodyA === 0,
+      worldB: joint.bodyB === 0,
+      collideConnected: Boolean(joint.collideConnected),
+      localAnchorA: { x: joint.localAnchorAx, y: joint.localAnchorAy },
+      localAnchorB: { x: joint.localAnchorBx, y: joint.localAnchorBy },
+      localAngleA: joint.localAngleA,
+      localAngleB: joint.localAngleB,
+      enableLimit: Boolean(joint.enableLimit),
+      enableMotor: Boolean(joint.enableMotor),
+      enableSpring: Boolean(joint.enableSpring),
+      restLength: joint.restLength,
+      lowerLimit: joint.lowerLimit,
+      upperLimit: joint.upperLimit,
+      motorSpeed: joint.motorSpeed,
+      maxMotorForce: joint.maxMotorForce,
+      hertz: joint.hertz,
+      dampingRatio: joint.dampingRatio,
+      linearHertz: joint.linearHertz,
+      linearDampingRatio: joint.linearDampingRatio,
+      angularHertz: joint.angularHertz,
+      angularDampingRatio: joint.angularDampingRatio,
+      target: joint.target,
+    })),
     materials: [],
     scripts: [],
   };
@@ -222,6 +340,34 @@ export function captureFromDocument(document: SceneDocument): NativeSceneCapture
       linearDamping: body.linearDamping,
       angularDamping: body.angularDamping,
       awake: body.awake,
+    })),
+    joints: document.joints.map((joint) => ({
+      id: joint.id,
+      kind: jointTypeCode(joint.type),
+      bodyA: joint.worldA ? 0 : joint.bodyA,
+      bodyB: joint.worldB ? 0 : joint.bodyB,
+      collideConnected: joint.collideConnected,
+      localAnchorAx: joint.localAnchorA.x,
+      localAnchorAy: joint.localAnchorA.y,
+      localAnchorBx: joint.localAnchorB.x,
+      localAnchorBy: joint.localAnchorB.y,
+      localAngleA: joint.localAngleA,
+      localAngleB: joint.localAngleB,
+      enableLimit: joint.enableLimit,
+      enableMotor: joint.enableMotor,
+      enableSpring: joint.enableSpring,
+      restLength: joint.restLength,
+      lowerLimit: joint.lowerLimit,
+      upperLimit: joint.upperLimit,
+      motorSpeed: joint.motorSpeed,
+      maxMotorForce: joint.maxMotorForce,
+      hertz: joint.hertz,
+      dampingRatio: joint.dampingRatio,
+      linearHertz: joint.linearHertz,
+      linearDampingRatio: joint.linearDampingRatio,
+      angularHertz: joint.angularHertz,
+      angularDampingRatio: joint.angularDampingRatio,
+      target: joint.target,
     })),
   };
 }
@@ -444,6 +590,98 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
       }
     });
   }
+  const joints: SceneJointDocument[] = [];
+  const jointIds = new Set<number>();
+  const rawJoints = raw.joints === undefined ? [] : raw.joints;
+  if (!Array.isArray(rawJoints)) {
+    errors.push('Список соединений повреждён.');
+  } else {
+    rawJoints.forEach((entry, index) => {
+      if (!entry || typeof entry !== 'object') {
+        errors.push(`Соединение ${index} повреждено.`);
+        return;
+      }
+      const joint = entry as Record<string, unknown>;
+      if (!isFiniteNumber(joint.id) || joint.id < 1 || !Number.isInteger(joint.id)) {
+        errors.push(`Соединение ${index}: некорректный id.`);
+        return;
+      }
+      if (jointIds.has(joint.id)) {
+        errors.push(`Повторяющийся id соединения ${joint.id}.`);
+      }
+      jointIds.add(joint.id);
+      if (joint.type !== 'revolute' && joint.type !== 'weld' && joint.type !== 'distance' && joint.type !== 'prismatic' && joint.type !== 'wheel') {
+        errors.push(`Соединение ${joint.id}: неизвестный тип.`);
+      }
+      const worldA = joint.worldA === true || joint.bodyA === 0;
+      const worldB = joint.worldB === true || joint.bodyB === 0;
+      const bodyA = worldA ? 0 : Number(joint.bodyA);
+      const bodyB = worldB ? 0 : Number(joint.bodyB);
+      if ((!worldA && (!ids.has(bodyA) || !Number.isInteger(bodyA))) || (!worldB && (!ids.has(bodyB) || !Number.isInteger(bodyB)))) {
+        errors.push(`Соединение ${joint.id}: ссылка на отсутствующее тело.`);
+      }
+      if (bodyA === bodyB) {
+        errors.push(`Соединение ${joint.id}: нельзя соединить тело с самим собой.`);
+      }
+      const anchorA = readVec(joint.localAnchorA, `Соединение ${joint.id} точка A`, errors);
+      const anchorB = readVec(joint.localAnchorB, `Соединение ${joint.id} точка B`, errors);
+      const numbers = [
+        'localAngleA',
+        'localAngleB',
+        'restLength',
+        'lowerLimit',
+        'upperLimit',
+        'motorSpeed',
+        'maxMotorForce',
+        'hertz',
+        'dampingRatio',
+        'linearHertz',
+        'linearDampingRatio',
+        'angularHertz',
+        'angularDampingRatio',
+        'target',
+      ] as const;
+      for (const key of numbers) {
+        if (joint[key] !== undefined && !isFiniteNumber(joint[key])) {
+          errors.push(`Соединение ${joint.id}: поле ${key} должно быть конечным числом.`);
+        }
+      }
+      if (isFiniteNumber(joint.lowerLimit) && isFiniteNumber(joint.upperLimit) && joint.lowerLimit > joint.upperLimit) {
+        errors.push(`Соединение ${joint.id}: нижний предел больше верхнего.`);
+      }
+      if (joint.type === 'distance' && isFiniteNumber(joint.restLength) && !(joint.restLength > 0)) {
+        errors.push(`Соединение ${joint.id}: длина покоя должна быть положительной.`);
+      }
+      joints.push({
+        id: joint.id,
+        type: joint.type as SceneJointType,
+        bodyA,
+        bodyB,
+        worldA,
+        worldB,
+        collideConnected: Boolean(joint.collideConnected),
+        localAnchorA: anchorA ?? { x: 0, y: 0 },
+        localAnchorB: anchorB ?? { x: 0, y: 0 },
+        localAngleA: Number(joint.localAngleA ?? 0),
+        localAngleB: Number(joint.localAngleB ?? 0),
+        enableLimit: Boolean(joint.enableLimit),
+        enableMotor: Boolean(joint.enableMotor),
+        enableSpring: Boolean(joint.enableSpring),
+        restLength: Number(joint.restLength ?? 1),
+        lowerLimit: Number(joint.lowerLimit ?? 0),
+        upperLimit: Number(joint.upperLimit ?? 0),
+        motorSpeed: Number(joint.motorSpeed ?? 0),
+        maxMotorForce: Number(joint.maxMotorForce ?? 0),
+        hertz: Number(joint.hertz ?? 0),
+        dampingRatio: Number(joint.dampingRatio ?? 0),
+        linearHertz: Number(joint.linearHertz ?? 0),
+        linearDampingRatio: Number(joint.linearDampingRatio ?? 0),
+        angularHertz: Number(joint.angularHertz ?? 0),
+        angularDampingRatio: Number(joint.angularDampingRatio ?? 0),
+        target: Number(joint.target ?? 0),
+      });
+    });
+  }
   if (errors.length > 0) {
     return { ok: false, error: errors[0] };
   }
@@ -478,7 +716,7 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
         pixelsPerMeter: Number(camera?.pixelsPerMeter),
       },
       bodies,
-      joints: Array.isArray(raw.joints) ? raw.joints : [],
+      joints,
       materials: Array.isArray(raw.materials) ? raw.materials : [],
       scripts: Array.isArray(raw.scripts) ? raw.scripts : [],
     },

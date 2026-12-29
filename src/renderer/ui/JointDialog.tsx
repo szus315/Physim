@@ -1,0 +1,154 @@
+import type { JointPatch } from '../commands/SimulationCommands';
+import { jointKindName } from '../editor/jointPose';
+import { degToRad, radToDeg, radToRpm, rpmToRad } from '../editor/jointUnits';
+import type { StaticJoint } from '../protocol';
+import { Checkbox } from './Checkbox';
+import { PropertyField } from './PropertyField';
+
+export function jointDialogTitle(joint: StaticJoint): string {
+  const kind = jointKindName(joint.kind);
+  if (kind === 'weld') {
+    return 'Склейка';
+  }
+  if (kind === 'distance') {
+    return 'Пружина';
+  }
+  if (kind === 'prismatic') {
+    return 'Направляющая';
+  }
+  if (kind === 'wheel') {
+    return 'Подвеска';
+  }
+  return 'Шарнир';
+}
+
+export function JointDialogBody({
+  joint,
+  onPatch,
+}: {
+  joint: StaticJoint;
+  onPatch: (patch: JointPatch) => void;
+}) {
+  const kind = jointKindName(joint.kind);
+  const angularMotor = kind === 'revolute' || kind === 'wheel';
+  return (
+    <>
+      <Checkbox checked={joint.collideConnected} onChange={(collideConnected) => onPatch({ collideConnected })}>
+        Столкновение соединённых тел
+      </Checkbox>
+      {kind === 'weld' ? (
+        <>
+          <PropertyField label="Линейная жёсткость" unit="Гц" value={joint.linearHertz} min={0} sliderMax={20} field="linearHertz" onChange={(linearHertz) => onPatch({ linearHertz })} />
+          <PropertyField label="Линейное демпфирование" value={joint.linearDampingRatio} min={0} sliderMax={2} field="linearDamping" onChange={(linearDampingRatio) => onPatch({ linearDampingRatio })} />
+          <PropertyField label="Угловая жёсткость" unit="Гц" value={joint.angularHertz} min={0} sliderMax={20} field="angularHertz" onChange={(angularHertz) => onPatch({ angularHertz })} />
+          <PropertyField label="Угловое демпфирование" value={joint.angularDampingRatio} min={0} sliderMax={2} field="angularDamping" onChange={(angularDampingRatio) => onPatch({ angularDampingRatio })} />
+        </>
+      ) : null}
+      {kind === 'distance' ? (
+        <>
+          <PropertyField label="Длина покоя" unit="м" value={joint.restLength} min={0.05} sliderMax={10} field="restLength" onChange={(restLength) => onPatch({ restLength })} />
+          <Checkbox checked={joint.enableSpring} onChange={(enableSpring) => onPatch({ enableSpring })}>
+            Упругость
+          </Checkbox>
+          {joint.enableSpring ? (
+            <>
+              <PropertyField label="Частота" unit="Гц" value={joint.hertz} min={0} sliderMax={20} field="hertz" onChange={(hertz) => onPatch({ hertz })} />
+              <PropertyField label="Демпфирование" value={joint.dampingRatio} min={0} sliderMax={2} field="damping" onChange={(dampingRatio) => onPatch({ dampingRatio })} />
+              <Checkbox checked={joint.enableLimit} onChange={(enableLimit) => onPatch({ enableLimit })}>
+                Ограничение длины
+              </Checkbox>
+              {joint.enableLimit ? (
+                <>
+                  <PropertyField label="Мин. длина" unit="м" value={joint.lowerLimit} min={0} sliderMax={10} field="minLength" onChange={(lowerLimit) => onPatch({ lowerLimit })} />
+                  <PropertyField label="Макс. длина" unit="м" value={joint.upperLimit} min={0} sliderMax={10} field="maxLength" onChange={(upperLimit) => onPatch({ upperLimit })} />
+                </>
+              ) : null}
+              <Checkbox checked={joint.enableMotor} onChange={(enableMotor) => onPatch({ enableMotor })}>
+                Линейный привод
+              </Checkbox>
+              {joint.enableMotor ? (
+                <>
+                  <PropertyField label="Скорость" unit="м/с" value={joint.motorSpeed} sliderMin={-8} sliderMax={8} field="motorSpeed" onChange={(motorSpeed) => onPatch({ motorSpeed })} />
+                  <PropertyField label="Макс. сила" unit="Н" value={joint.maxMotorForce} min={0} sliderMax={400} field="maxForce" onChange={(maxMotorForce) => onPatch({ maxMotorForce })} />
+                </>
+              ) : null}
+            </>
+          ) : (
+            <p className="hint">Жёсткая тяга: ограничение и привод отключены решателем.</p>
+          )}
+        </>
+      ) : null}
+      {kind === 'revolute' || kind === 'prismatic' || kind === 'wheel' ? (
+        <>
+          {kind !== 'wheel' || true ? (
+            <Checkbox checked={joint.enableLimit} onChange={(enableLimit) => onPatch({ enableLimit })}>
+              {kind === 'revolute' ? 'Ограничение угла' : 'Ограничение хода'}
+            </Checkbox>
+          ) : null}
+          {joint.enableLimit ? (
+            <>
+              <PropertyField
+                label={kind === 'revolute' ? 'Мин. угол' : 'Мин. ход'}
+                unit={kind === 'revolute' ? '°' : 'м'}
+                value={kind === 'revolute' ? radToDeg(joint.lowerLimit) : joint.lowerLimit}
+                sliderMin={kind === 'revolute' ? -178 : -4}
+                sliderMax={kind === 'revolute' ? 178 : 4}
+                field="lower"
+                onChange={(value) => onPatch({ lowerLimit: kind === 'revolute' ? degToRad(value) : value })}
+              />
+              <PropertyField
+                label={kind === 'revolute' ? 'Макс. угол' : 'Макс. ход'}
+                unit={kind === 'revolute' ? '°' : 'м'}
+                value={kind === 'revolute' ? radToDeg(joint.upperLimit) : joint.upperLimit}
+                sliderMin={kind === 'revolute' ? -178 : -4}
+                sliderMax={kind === 'revolute' ? 178 : 4}
+                field="upper"
+                onChange={(value) => onPatch({ upperLimit: kind === 'revolute' ? degToRad(value) : value })}
+              />
+            </>
+          ) : null}
+          <Checkbox checked={joint.enableMotor} onChange={(enableMotor) => onPatch({ enableMotor })}>
+            Мотор
+          </Checkbox>
+          {joint.enableMotor ? (
+            <>
+              <PropertyField
+                label="Скорость"
+                unit={angularMotor ? 'об/мин' : 'м/с'}
+                value={angularMotor ? radToRpm(joint.motorSpeed) : joint.motorSpeed}
+                sliderMin={angularMotor ? -240 : -8}
+                sliderMax={angularMotor ? 240 : 8}
+                field="speed"
+                onChange={(value) => onPatch({ motorSpeed: angularMotor ? rpmToRad(value) : value })}
+              />
+              <PropertyField
+                label={angularMotor ? 'Макс. момент' : 'Макс. сила'}
+                unit={angularMotor ? 'Н·м' : 'Н'}
+                value={joint.maxMotorForce}
+                min={0}
+                sliderMax={400}
+                field="force"
+                onChange={(maxMotorForce) => onPatch({ maxMotorForce })}
+              />
+            </>
+          ) : null}
+          {kind !== 'wheel' ? (
+            <Checkbox checked={joint.enableSpring} onChange={(enableSpring) => onPatch({ enableSpring })}>
+              Пружина
+            </Checkbox>
+          ) : (
+            <Checkbox checked={joint.enableSpring} onChange={(enableSpring) => onPatch({ enableSpring })}>
+              Пружина подвески
+            </Checkbox>
+          )}
+          {joint.enableSpring || kind === 'wheel' ? (
+            <>
+              <PropertyField label="Частота" unit="Гц" value={joint.hertz} min={0} sliderMax={20} field="jointHertz" onChange={(hertz) => onPatch({ hertz })} />
+              <PropertyField label="Демпфирование" value={joint.dampingRatio} min={0} sliderMax={2} field="jointDamping" onChange={(dampingRatio) => onPatch({ dampingRatio })} />
+            </>
+          ) : null}
+        </>
+      ) : null}
+    </>
+  );
+}

@@ -2,7 +2,8 @@ import { Application, Container, Graphics, Rectangle } from 'pixi.js';
 import type { Camera } from '../camera';
 import { physicsLocalToWorld, worldContainerScale } from '../coords';
 import type { EditorOverlayState } from '../editor/types';
-import type { Snapshot, StaticBody } from '../protocol';
+import { jointWorldPose } from '../editor/jointPose';
+import type { Snapshot, StaticBody, StaticJoint } from '../protocol';
 import { ShapeBatch } from './shapeBatch';
 
 export interface RendererSize {
@@ -156,9 +157,11 @@ export class PixiWebglRenderer {
   private overlayKey(snapshot: Snapshot | null, editor?: EditorOverlayState): string {
     const preview = editor?.preview;
     const previewKey = preview
-      ? `${preview.kind}:${preview.x}:${preview.y}:${preview.kind === 'circle' ? preview.radius : `${preview.halfWidth}:${preview.halfHeight}`}`
+      ? preview.kind === 'joint'
+        ? `joint:${preview.jointKind}:${preview.ax}:${preview.ay}:${preview.bx}:${preview.by}:${preview.axisX}:${preview.axisY}`
+        : `${preview.kind}:${preview.x}:${preview.y}:${preview.kind === 'circle' ? preview.radius : `${preview.halfWidth}:${preview.halfHeight}`}`
       : '';
-    return `${editor?.selectedId ?? ''}:${previewKey}:${snapshot?.header.dragActive ? 1 : 0}:${snapshot?.header.grabX ?? 0}:${snapshot?.header.grabY ?? 0}:${snapshot?.header.cursorX ?? 0}:${snapshot?.header.cursorY ?? 0}`;
+    return `${editor?.selectedId ?? ''}:${editor?.selectedJointId ?? ''}:${editor?.showJoints === false ? 0 : 1}:${editor?.joints.length ?? 0}:${previewKey}:${snapshot?.header.dragActive ? 1 : 0}:${snapshot?.header.grabX ?? 0}:${snapshot?.header.grabY ?? 0}:${snapshot?.header.cursorX ?? 0}:${snapshot?.header.cursorY ?? 0}`;
   }
 
   destroy(): void {
@@ -374,6 +377,9 @@ export class PixiWebglRenderer {
     if (!editor) {
       return;
     }
+    if (editor.showJoints !== false) {
+      this.drawJoints(camera, snapshot, editor.joints ?? [], editor.selectedJointId ?? null);
+    }
     if (editor.selectedId !== null) {
       const desc = staticBodies.find((body) => body.id === editor.selectedId);
       const pose = snapshot.bodies.find((body) => body.id === editor.selectedId);
@@ -384,7 +390,20 @@ export class PixiWebglRenderer {
     if (editor.preview) {
       if (editor.preview.kind === 'circle') {
         this.strokeCircle(camera, editor.preview.x, editor.preview.y, editor.preview.radius);
-      } else {
+      } else if (editor.preview.kind === 'joint') {
+        this.strokeJoint(
+          camera,
+          editor.preview.jointKind,
+          editor.preview.ax,
+          editor.preview.ay,
+          editor.preview.bx,
+          editor.preview.by,
+          editor.preview.axisX,
+          editor.preview.axisY,
+          true,
+          editor.preview.jointKind === 'distance',
+        );
+      } else if (editor.preview.kind === 'box') {
         this.strokeBody(
           camera,
           {
@@ -416,6 +435,86 @@ export class PixiWebglRenderer {
           true,
         );
       }
+    }
+  }
+
+  private drawJoints(camera: Camera, snapshot: Snapshot, joints: StaticJoint[], selectedJointId: number | null): void {
+    for (const joint of joints) {
+      const pose = jointWorldPose(joint, snapshot);
+      if (!pose) {
+        continue;
+      }
+      const kind = joint.kind === 1 ? 'weld' : joint.kind === 2 ? 'distance' : joint.kind === 3 ? 'prismatic' : joint.kind === 4 ? 'wheel' : 'revolute';
+      this.strokeJoint(
+        camera,
+        kind,
+        pose.ax,
+        pose.ay,
+        pose.bx,
+        pose.by,
+        pose.axisX,
+        pose.axisY,
+        joint.id === selectedJointId,
+        joint.kind === 2 && joint.enableSpring,
+      );
+    }
+  }
+
+  private strokeJoint(
+    camera: Camera,
+    kind: 'revolute' | 'weld' | 'distance' | 'prismatic' | 'wheel',
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    axisX: number,
+    axisY: number,
+    selected: boolean,
+    spring: boolean,
+  ): void {
+    const a = camera.worldToScreen(ax, ay, this.cssWidth, this.cssHeight);
+    const b = camera.worldToScreen(bx, by, this.cssWidth, this.cssHeight);
+    const color = selected ? 0xffe08a : 0xd7e7f7;
+    const width = selected ? 2.4 : 1.6;
+    this.overlay.setStrokeStyle({ width, color, alpha: 0.95 });
+    if (kind === 'distance' || kind === 'wheel') {
+      if (spring || kind === 'wheel') {
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const length = Math.hypot(dx, dy) || 1;
+        const nx = -dy / length;
+        const ny = dx / length;
+        this.overlay.moveTo(a.x, a.y);
+        const coils = 7;
+        for (let i = 1; i < coils; i += 1) {
+          const t = i / coils;
+          const offset = (i % 2 === 0 ? 1 : -1) * 6;
+          this.overlay.lineTo(a.x + dx * t + nx * offset, a.y + dy * t + ny * offset);
+        }
+        this.overlay.lineTo(b.x, b.y);
+        this.overlay.stroke();
+      } else {
+        this.overlay.moveTo(a.x, a.y);
+        this.overlay.lineTo(b.x, b.y);
+        this.overlay.stroke();
+      }
+    }
+    if (kind === 'prismatic' || kind === 'wheel') {
+      const axisEnd = camera.worldToScreen(ax + axisX * 0.8, ay + axisY * 0.8, this.cssWidth, this.cssHeight);
+      this.overlay.setStrokeStyle({ width, color, alpha: 0.8 });
+      this.overlay.moveTo(a.x, a.y);
+      this.overlay.lineTo(axisEnd.x, axisEnd.y);
+      this.overlay.stroke();
+    }
+    const marker = kind === 'weld' ? 4.5 : 6;
+    this.overlay.circle((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, selected ? marker + 1.5 : marker);
+    this.overlay.setStrokeStyle({ width, color, alpha: 0.95 });
+    this.overlay.stroke();
+    if (kind === 'distance' || kind === 'prismatic' || kind === 'wheel') {
+      this.overlay.circle(a.x, a.y, 3.2);
+      this.overlay.stroke();
+      this.overlay.circle(b.x, b.y, 3.2);
+      this.overlay.stroke();
     }
   }
 

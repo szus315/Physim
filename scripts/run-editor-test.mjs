@@ -54,6 +54,12 @@ if (!model.applyFrame(snap(2), null, 5, 3, [{ id: 1, density: 2.5, color: { r: 1
 if (!model.applyFrame(null, null, 5, 4, [{ id: 1, friction: 0.7 }]) || model.staticBodies[0].friction !== 0.7 || model.snapshot.header.staticGeneration !== 2) {
   throw new Error('omitted snapshot dropped the last consistent frame');
 }
+if (!model.applyFrame(snap(2), { generation: 2, bodies: [body], joints: [{ id: 7, motorSpeed: 1 }] }, 5) || model.staticJoints[0].id !== 7) {
+  throw new Error('static joints were not applied');
+}
+if (!model.applyFrame(null, null, 5, 5, [], [{ id: 7, motorSpeed: 3 }]) || model.staticJoints[0].motorSpeed !== 3) {
+  throw new Error('joint property update was not applied');
+}
 `,
 ]);
 

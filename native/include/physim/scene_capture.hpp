@@ -1,5 +1,6 @@
 #pragma once
 
+#include "physim/joint.hpp"
 #include "physim/types.hpp"
 
 #include <cstdint>
@@ -30,6 +31,7 @@ struct SceneCapture {
   SceneWalls walls{};
   SimulationParams params{};
   std::vector<SceneBodyRecord> bodies;
+  std::vector<JointRecord> joints;
 };
 
 }  // namespace physim

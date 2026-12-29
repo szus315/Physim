@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { captureFromDocument, loadSceneText, serializeScene, type NativeSceneCapture, type SceneDocument } from './sceneDocument';
+import { captureFromDocument, documentFromCapture, loadSceneText, serializeScene, type NativeSceneCapture, type SceneDocument } from './sceneDocument';
 import type { SceneSession } from './sceneSession';
 
 interface NativeLike {
@@ -46,6 +46,9 @@ interface NativeLike {
   destroyBody: (id: number) => boolean;
   setBodyKind: (id: number, kind: number) => boolean;
   getSnapshot: () => Buffer;
+  createJoint: (desc: Record<string, unknown>) => number;
+  destroyJoint: (id: number) => boolean;
+  setJointProperties: (id: number, patch: Record<string, unknown>) => boolean;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -401,6 +404,115 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     await session.saveManual(path.join(userData, 'paused-save.physcene'), { x: 1.5, y: 2.5, pixelsPerMeter: 40 });
     if (!native.isPaused()) {
       throw new Error('save resumed a paused simulation');
+    }
+
+    native.newEmptyScene();
+    native.setPaused(true);
+    await sleep(40);
+    const jointA = native.spawnBody({ shape: 1, kind: 1, x: 0, y: 4, halfWidth: 0.3, halfHeight: 0.3 });
+    const jointB = native.spawnBody({ shape: 0, kind: 0, x: 1.2, y: 4, radius: 0.3 });
+    const hingeId = native.createJoint({
+      kind: 'revolute',
+      bodyA: jointA,
+      bodyB: jointB,
+      anchorAx: 0,
+      anchorAy: 4,
+      anchorBx: 0,
+      anchorBy: 4,
+    });
+    if (hingeId <= 0) {
+      throw new Error('revolute joint was not created');
+    }
+    if (!native.setJointProperties(hingeId, { enableMotor: true, motorSpeed: 2, maxMotorForce: 40 })) {
+      throw new Error('joint property patch failed');
+    }
+    const capturedJoints = native.captureScene() as unknown as NativeSceneCapture;
+    if (!capturedJoints.joints || capturedJoints.joints.length !== 1 || !capturedJoints.joints[0]?.enableMotor) {
+      throw new Error('capture missed joint properties');
+    }
+    const jointDoc = documentFromCapture(capturedJoints, { id: 'joints', name: 'Joints', camera: { x: 0, y: 6, pixelsPerMeter: 42 } });
+    const jointPath = path.join(userData, 'joints.physcene');
+    fs.writeFileSync(jointPath, serializeScene(jointDoc));
+    const openedJoints = await session.openFile(jointPath);
+    if (!openedJoints.ok) {
+      throw new Error(openedJoints.error || 'joint scene failed to open');
+    }
+    const restoredJoints = native.captureScene() as unknown as NativeSceneCapture;
+    if (!restoredJoints.joints || restoredJoints.joints.length !== 1 || restoredJoints.joints[0]?.kind !== 0) {
+      throw new Error('joint scene restore failed');
+    }
+    native.newEmptyScene();
+    native.setPaused(true);
+    await sleep(40);
+    const typeA = native.spawnBody({ shape: 1, kind: 1, x: -2, y: 3, halfWidth: 0.3, halfHeight: 0.3 });
+    const typeB = native.spawnBody({ shape: 0, kind: 0, x: -0.6, y: 3, radius: 0.28 });
+    const typeC = native.spawnBody({ shape: 1, kind: 0, x: 1.2, y: 3, halfWidth: 0.3, halfHeight: 0.25 });
+    const createdKinds = [
+      native.createJoint({ kind: 'revolute', bodyA: typeA, bodyB: typeB, anchorAx: -2, anchorAy: 3, anchorBx: -2, anchorBy: 3 }),
+      native.createJoint({ kind: 'weld', bodyA: typeB, bodyB: typeC, anchorAx: -0.6, anchorAy: 3, anchorBx: -0.6, anchorBy: 3 }),
+      native.createJoint({ kind: 'distance', bodyA: typeA, bodyB: typeC, anchorAx: -2, anchorAy: 3, anchorBx: 1.2, anchorBy: 3 }),
+      native.createJoint({ kind: 'prismatic', bodyA: typeA, bodyB: typeC, anchorAx: -2, anchorAy: 3, anchorBx: 1.2, anchorBy: 3, axisX: 1, axisY: 0 }),
+      native.createJoint({ kind: 'wheel', bodyA: typeA, bodyB: typeB, anchorAx: -2, anchorAy: 3, anchorBx: -0.6, anchorBy: 3, axisX: 0, axisY: 1 }),
+      native.createJoint({ kind: 'revolute', bodyA: 0, bodyB: typeC, anchorAx: 1.2, anchorAy: 4.2, anchorBx: 1.2, anchorBy: 4.2 }),
+    ];
+    if (createdKinds.some((id) => id <= 0)) {
+      throw new Error('failed to create all joint types');
+    }
+    const allTypesCapture = native.captureScene() as unknown as NativeSceneCapture;
+    const allTypesDoc = documentFromCapture(allTypesCapture, { id: 'all-joints', name: 'All joints', camera: { x: 0, y: 6, pixelsPerMeter: 42 } });
+    const allTypesPath = path.join(userData, 'all-joints.physcene');
+    fs.writeFileSync(allTypesPath, serializeScene(allTypesDoc));
+    const openedAll = await session.openFile(allTypesPath);
+    if (!openedAll.ok) {
+      throw new Error(openedAll.error || 'all joint types failed to open');
+    }
+    const restoredAll = native.captureScene() as unknown as NativeSceneCapture;
+    const restoredKinds = new Set((restoredAll.joints ?? []).map((joint) => joint.kind));
+    if ((restoredAll.joints?.length ?? 0) !== 6 || ![0, 1, 2, 3, 4].every((kind) => restoredKinds.has(kind))) {
+      throw new Error('save/restore lost a joint type');
+    }
+    if (!(restoredAll.joints ?? []).some((joint) => joint.bodyA === 0 || joint.bodyB === 0)) {
+      throw new Error('world-attached joint was not restored');
+    }
+    const legacy = cloneDocument(jointDoc);
+    (legacy as { joints?: unknown }).joints = [];
+    const legacyPath = path.join(userData, 'legacy-empty-joints.physcene');
+    fs.writeFileSync(legacyPath, serializeScene(legacy));
+    const openedLegacy = await session.openFile(legacyPath);
+    if (!openedLegacy.ok) {
+      throw new Error(openedLegacy.error || 'legacy empty joints failed');
+    }
+    const invalidJointDoc = cloneDocument(jointDoc);
+    invalidJointDoc.joints[0] = { ...invalidJointDoc.joints[0], bodyB: 999 };
+    const invalidJointPath = path.join(userData, 'invalid-joint.physcene');
+    fs.writeFileSync(invalidJointPath, serializeScene(invalidJointDoc));
+    const rejectedJoint = await session.openFile(invalidJointPath);
+    if (rejectedJoint.ok) {
+      throw new Error('invalid joint scene loaded');
+    }
+    if ((native.captureScene() as unknown as NativeSceneCapture).bodies.length !== 2) {
+      throw new Error('invalid joint load mutated the live scene');
+    }
+    native.newEmptyScene();
+    native.setPaused(true);
+    await sleep(40);
+    const bodyKeep = native.spawnBody({ shape: 1, kind: 0, x: 0, y: 2, halfWidth: 0.4, halfHeight: 0.3 });
+    const bodyDrop = native.spawnBody({ shape: 0, kind: 0, x: 1, y: 2, radius: 0.3 });
+    const keepJoint = native.createJoint({
+      kind: 'weld',
+      bodyA: bodyKeep,
+      bodyB: bodyDrop,
+      anchorAx: 0.5,
+      anchorAy: 2,
+      anchorBx: 0.5,
+      anchorBy: 2,
+    });
+    if (keepJoint <= 0 || !native.destroyBody(bodyDrop)) {
+      throw new Error('body delete with joint failed');
+    }
+    const afterBodyDelete = native.captureScene() as unknown as NativeSceneCapture;
+    if (afterBodyDelete.bodies.length !== 1 || (afterBodyDelete.joints?.length ?? 0) !== 0) {
+      throw new Error('deleting a body left its joints');
     }
 
     result.ok = true;

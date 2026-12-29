@@ -29,6 +29,7 @@ FetchContent_MakeAvailable(box2d)
 
 add_library(physim_core STATIC
   src/physics_world.cpp
+  src/physics_joints.cpp
   src/demo_scene.cpp
   src/simulation.cpp
   src/snapshot.cpp

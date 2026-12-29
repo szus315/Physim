@@ -797,6 +797,450 @@ int main() {
   }
   worldSim.stop();
 
+  PhysicsWorld jointsWorld;
+  params.workerAuto = false;
+  params.workerCount = 1;
+  jointsWorld.createEmpty(params);
+  jointsWorld.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+  SceneBodyRecord pivot;
+  pivot.desc.id = 1;
+  pivot.desc.shape = ShapeKind::Box;
+  pivot.desc.kind = BodyKind::Static;
+  pivot.desc.halfWidth = 0.25f;
+  pivot.desc.halfHeight = 0.25f;
+  pivot.x = 0.0f;
+  pivot.y = 8.0f;
+  pivot.density = 1.0f;
+  SceneBodyRecord bob = pivot;
+  bob.desc.id = 2;
+  bob.desc.kind = BodyKind::Dynamic;
+  bob.desc.shape = ShapeKind::Circle;
+  bob.desc.radius = 0.35f;
+  bob.x = 1.6f;
+  bob.y = 8.0f;
+  if (jointsWorld.spawnBody(pivot) != 1 || jointsWorld.spawnBody(bob) != 2) {
+    return fail("joint pendulum spawn");
+  }
+  JointCreateDesc hinge;
+  hinge.kind = JointKind::Revolute;
+  hinge.bodyA = 1;
+  hinge.bodyB = 2;
+  hinge.anchorAx = 0.0f;
+  hinge.anchorAy = 8.0f;
+  hinge.anchorBx = 0.0f;
+  hinge.anchorBy = 8.0f;
+  const std::uint32_t hingeId = jointsWorld.createJoint(hinge);
+  if (hingeId == 0) {
+    return fail("revolute create");
+  }
+  for (int i = 0; i < 240; ++i) {
+    jointsWorld.step(1.0f / 320.0f, 4);
+  }
+  SceneCapture pendulum;
+  jointsWorld.captureScene(pendulum);
+  if (pendulum.joints.size() != 1 || pendulum.bodies.size() != 2) {
+    return fail("pendulum capture");
+  }
+  const SceneBodyRecord* swinging = nullptr;
+  for (const SceneBodyRecord& body : pendulum.bodies) {
+    if (body.desc.id == 2) {
+      swinging = &body;
+    }
+  }
+  if (!swinging || !std::isfinite(swinging->x) || !std::isfinite(swinging->y) || swinging->y > 7.6f) {
+    return fail("pendulum did not swing");
+  }
+  const float hingeDist = std::hypot(swinging->x - 0.0f, swinging->y - 8.0f);
+  if (std::fabs(hingeDist - 1.6f) > 0.25f) {
+    return fail("pendulum left the hinge");
+  }
+
+  JointPatch motor;
+  motor.hasEnableMotor = true;
+  motor.enableMotor = true;
+  motor.hasMotorSpeed = true;
+  motor.motorSpeed = 8.0f;
+  motor.hasMaxMotorForce = true;
+  motor.maxMotorForce = 200.0f;
+  bool motorChanged = false;
+  if (!jointsWorld.setJointProperties(hingeId, motor, motorChanged) || !motorChanged) {
+    return fail("revolute motor patch");
+  }
+  for (int i = 0; i < 160; ++i) {
+    jointsWorld.step(1.0f / 320.0f, 4);
+  }
+  jointsWorld.captureScene(pendulum);
+  swinging = nullptr;
+  for (const SceneBodyRecord& body : pendulum.bodies) {
+    if (body.desc.id == 2) {
+      swinging = &body;
+    }
+  }
+  if (!swinging || std::fabs(swinging->omega) < 0.4f) {
+    return fail("revolute motor did not spin");
+  }
+
+  JointPatch limits;
+  limits.hasEnableMotor = true;
+  limits.enableMotor = false;
+  limits.hasEnableLimit = true;
+  limits.enableLimit = true;
+  limits.hasLowerLimit = true;
+  limits.lowerLimit = -0.2f;
+  limits.hasUpperLimit = true;
+  limits.upperLimit = 0.2f;
+  bool limitChanged = false;
+  if (!jointsWorld.setJointProperties(hingeId, limits, limitChanged)) {
+    return fail("revolute limit patch");
+  }
+  jointsWorld.setLinearVelocity(2, 0.0f, 0.0f);
+  for (int i = 0; i < 200; ++i) {
+    jointsWorld.step(1.0f / 320.0f, 4);
+  }
+  jointsWorld.captureScene(pendulum);
+  swinging = nullptr;
+  const SceneBodyRecord* pivotBody = nullptr;
+  for (const SceneBodyRecord& body : pendulum.bodies) {
+    if (body.desc.id == 2) {
+      swinging = &body;
+    }
+    if (body.desc.id == 1) {
+      pivotBody = &body;
+    }
+  }
+  if (!swinging || !pivotBody) {
+    return fail("limit bodies missing");
+  }
+  const float relative = swinging->angle - pivotBody->angle;
+  if (relative < -0.35f || relative > 0.35f) {
+    return fail("revolute limit exceeded");
+  }
+
+  SceneBodyRecord weldA = pivot;
+  weldA.desc.id = 3;
+  weldA.desc.kind = BodyKind::Dynamic;
+  weldA.x = -4.0f;
+  weldA.y = 4.0f;
+  SceneBodyRecord weldB = weldA;
+  weldB.desc.id = 4;
+  weldB.x = -2.8f;
+  weldB.y = 4.0f;
+  if (jointsWorld.spawnBody(weldA) != 3 || jointsWorld.spawnBody(weldB) != 4) {
+    return fail("weld spawn");
+  }
+  JointCreateDesc weld;
+  weld.kind = JointKind::Weld;
+  weld.bodyA = 3;
+  weld.bodyB = 4;
+  weld.anchorAx = -3.4f;
+  weld.anchorAy = 4.0f;
+  weld.anchorBx = -3.4f;
+  weld.anchorBy = 4.0f;
+  if (jointsWorld.createJoint(weld) == 0) {
+    return fail("weld create");
+  }
+  for (int i = 0; i < 180; ++i) {
+    jointsWorld.step(1.0f / 320.0f, 4);
+  }
+  jointsWorld.captureScene(pendulum);
+  const SceneBodyRecord* wa = nullptr;
+  const SceneBodyRecord* wb = nullptr;
+  for (const SceneBodyRecord& body : pendulum.bodies) {
+    if (body.desc.id == 3) {
+      wa = &body;
+    }
+    if (body.desc.id == 4) {
+      wb = &body;
+    }
+  }
+  if (!wa || !wb || std::hypot(wb->x - wa->x, wb->y - wa->y) > 1.5f || std::fabs(wb->angle - wa->angle) > 0.25f) {
+    return fail("weld did not hold relative pose");
+  }
+
+  SceneBodyRecord springA = pivot;
+  springA.desc.id = 5;
+  springA.desc.kind = BodyKind::Static;
+  springA.x = 4.0f;
+  springA.y = 6.0f;
+  SceneBodyRecord springB = springA;
+  springB.desc.id = 6;
+  springB.desc.kind = BodyKind::Dynamic;
+  springB.y = 4.2f;
+  if (jointsWorld.spawnBody(springA) != 5 || jointsWorld.spawnBody(springB) != 6) {
+    return fail("spring spawn");
+  }
+  JointCreateDesc spring;
+  spring.kind = JointKind::Distance;
+  spring.bodyA = 5;
+  spring.bodyB = 6;
+  spring.anchorAx = 4.0f;
+  spring.anchorAy = 6.0f;
+  spring.anchorBx = 4.0f;
+  spring.anchorBy = 4.2f;
+  const std::uint32_t springId = jointsWorld.createJoint(spring);
+  if (springId == 0) {
+    return fail("distance create");
+  }
+  JointPatch stiff;
+  stiff.hasHertz = true;
+  stiff.hertz = 3.0f;
+  stiff.hasDampingRatio = true;
+  stiff.dampingRatio = 0.12f;
+  stiff.hasRestLength = true;
+  stiff.restLength = 1.1f;
+  bool springChanged = false;
+  jointsWorld.setJointProperties(springId, stiff, springChanged);
+  float minY = 10.0f;
+  float maxY = -10.0f;
+  for (int i = 0; i < 280; ++i) {
+    jointsWorld.step(1.0f / 320.0f, 4);
+    jointsWorld.captureScene(pendulum);
+    for (const SceneBodyRecord& body : pendulum.bodies) {
+      if (body.desc.id == 6) {
+        minY = std::min(minY, body.y);
+        maxY = std::max(maxY, body.y);
+      }
+    }
+  }
+  if (!(maxY - minY > 0.15f)) {
+    return fail("spring did not oscillate");
+  }
+
+  SceneBodyRecord rail = pivot;
+  rail.desc.id = 7;
+  rail.x = -8.0f;
+  rail.y = 2.0f;
+  rail.desc.halfWidth = 1.2f;
+  SceneBodyRecord slider = rail;
+  slider.desc.id = 8;
+  slider.desc.kind = BodyKind::Dynamic;
+  slider.x = -8.0f;
+  slider.y = 2.0f;
+  slider.desc.halfWidth = 0.3f;
+  if (jointsWorld.spawnBody(rail) != 7 || jointsWorld.spawnBody(slider) != 8) {
+    return fail("prismatic spawn");
+  }
+  JointCreateDesc guide;
+  guide.kind = JointKind::Prismatic;
+  guide.bodyA = 7;
+  guide.bodyB = 8;
+  guide.anchorAx = -8.0f;
+  guide.anchorAy = 2.0f;
+  guide.anchorBx = -8.0f;
+  guide.anchorBy = 2.0f;
+  guide.axisX = 1.0f;
+  guide.axisY = 0.0f;
+  const std::uint32_t guideId = jointsWorld.createJoint(guide);
+  if (guideId == 0) {
+    return fail("prismatic create");
+  }
+  JointPatch slideMotor;
+  slideMotor.hasEnableMotor = true;
+  slideMotor.enableMotor = true;
+  slideMotor.hasMotorSpeed = true;
+  slideMotor.motorSpeed = 2.0f;
+  slideMotor.hasMaxMotorForce = true;
+  slideMotor.maxMotorForce = 80.0f;
+  bool slideChanged = false;
+  jointsWorld.setJointProperties(guideId, slideMotor, slideChanged);
+  for (int i = 0; i < 160; ++i) {
+    jointsWorld.step(1.0f / 320.0f, 4);
+  }
+  jointsWorld.captureScene(pendulum);
+  const SceneBodyRecord* slid = nullptr;
+  for (const SceneBodyRecord& body : pendulum.bodies) {
+    if (body.desc.id == 8) {
+      slid = &body;
+    }
+  }
+  if (!slid || slid->x < -7.6f || std::fabs(slid->y - 2.0f) > 0.25f) {
+    return fail("prismatic did not slide");
+  }
+
+  SceneBodyRecord chassis = pivot;
+  chassis.desc.id = 9;
+  chassis.desc.kind = BodyKind::Dynamic;
+  chassis.x = 8.0f;
+  chassis.y = 3.0f;
+  chassis.desc.halfWidth = 0.8f;
+  SceneBodyRecord wheelBody = chassis;
+  wheelBody.desc.id = 10;
+  wheelBody.desc.shape = ShapeKind::Circle;
+  wheelBody.desc.radius = 0.35f;
+  wheelBody.x = 8.0f;
+  wheelBody.y = 2.2f;
+  if (jointsWorld.spawnBody(chassis) != 9 || jointsWorld.spawnBody(wheelBody) != 10) {
+    return fail("wheel spawn");
+  }
+  JointCreateDesc wheel;
+  wheel.kind = JointKind::Wheel;
+  wheel.bodyA = 9;
+  wheel.bodyB = 10;
+  wheel.anchorAx = 8.0f;
+  wheel.anchorAy = 2.2f;
+  wheel.anchorBx = 8.0f;
+  wheel.anchorBy = 2.2f;
+  wheel.axisX = 0.0f;
+  wheel.axisY = 1.0f;
+  const std::uint32_t wheelId = jointsWorld.createJoint(wheel);
+  if (wheelId == 0) {
+    return fail("wheel create");
+  }
+  JointPatch wheelMotor;
+  wheelMotor.hasEnableMotor = true;
+  wheelMotor.enableMotor = true;
+  wheelMotor.hasMotorSpeed = true;
+  wheelMotor.motorSpeed = 10.0f;
+  wheelMotor.hasMaxMotorForce = true;
+  wheelMotor.maxMotorForce = 40.0f;
+  bool wheelChanged = false;
+  jointsWorld.setJointProperties(wheelId, wheelMotor, wheelChanged);
+  for (int i = 0; i < 120; ++i) {
+    jointsWorld.step(1.0f / 320.0f, 4);
+  }
+  jointsWorld.captureScene(pendulum);
+  const SceneBodyRecord* spun = nullptr;
+  for (const SceneBodyRecord& body : pendulum.bodies) {
+    if (body.desc.id == 10) {
+      spun = &body;
+    }
+  }
+  if (!spun || std::fabs(spun->omega) < 0.5f) {
+    return fail("wheel motor did not spin");
+  }
+
+  SceneBodyRecord hanging = bob;
+  hanging.desc.id = 11;
+  hanging.x = 0.0f;
+  hanging.y = 3.0f;
+  if (jointsWorld.spawnBody(hanging) != 11) {
+    return fail("world attach spawn");
+  }
+  JointCreateDesc worldHinge;
+  worldHinge.kind = JointKind::Revolute;
+  worldHinge.bodyA = 0;
+  worldHinge.bodyB = 11;
+  worldHinge.anchorAx = 0.0f;
+  worldHinge.anchorAy = 4.2f;
+  worldHinge.anchorBx = 0.0f;
+  worldHinge.anchorBy = 4.2f;
+  if (jointsWorld.createJoint(worldHinge) == 0) {
+    return fail("world attach create");
+  }
+  const float hangY0 = 3.0f;
+  for (int i = 0; i < 200; ++i) {
+    jointsWorld.step(1.0f / 320.0f, 4);
+  }
+  jointsWorld.captureScene(pendulum);
+  const SceneBodyRecord* hung = nullptr;
+  for (const SceneBodyRecord& body : pendulum.bodies) {
+    if (body.desc.id == 11) {
+      hung = &body;
+    }
+  }
+  if (!hung || hung->y > hangY0 + 0.4f || std::hypot(hung->x, hung->y - 4.2f) > 1.6f) {
+    return fail("world attach did not hold");
+  }
+
+  JointCreateDesc extra;
+  extra.kind = JointKind::Weld;
+  extra.bodyA = 2;
+  extra.bodyB = 11;
+  extra.anchorAx = swinging ? swinging->x : 0.0f;
+  extra.anchorAy = swinging ? swinging->y : 6.0f;
+  extra.anchorBx = extra.anchorAx;
+  extra.anchorBy = extra.anchorAy;
+  if (jointsWorld.createJoint(extra) == 0) {
+    return fail("second joint create");
+  }
+  const std::size_t jointsBeforeDelete = jointsWorld.joints().size();
+  if (!jointsWorld.destroyBody(2) || jointsWorld.joints().size() >= jointsBeforeDelete) {
+    return fail("destroy body did not drop joints");
+  }
+  if (jointsWorld.findStaticBody(1) == nullptr || jointsWorld.findStaticBody(11) == nullptr) {
+    return fail("destroy body removed unrelated bodies");
+  }
+  if (!jointsWorld.destroyJoint(springId) || jointsWorld.findJoint(springId) != nullptr) {
+    return fail("destroy joint");
+  }
+  if (jointsWorld.findStaticBody(5) == nullptr || jointsWorld.findStaticBody(6) == nullptr) {
+    return fail("destroy joint removed body");
+  }
+
+  SceneCapture saved;
+  jointsWorld.captureScene(saved);
+  PhysicsWorld restored;
+  restored.createEmpty(params);
+  if (!restored.loadScene(saved) || restored.joints().size() != saved.joints.size()) {
+    return fail("joint scene restore");
+  }
+  SceneCapture invalidJoints = saved;
+  JointRecord bad = saved.joints.front();
+  bad.bodyB = 999;
+  invalidJoints.joints.push_back(bad);
+  PhysicsWorld reject;
+  reject.createEmpty(params);
+  if (reject.loadScene(invalidJoints)) {
+    return fail("invalid joint load accepted");
+  }
+
+  Simulation jointSim;
+  jointSim.start();
+  jointSim.newEmptyScene(40.0f, 24.0f, {});
+  jointSim.setPaused(true);
+  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  SceneBodyRecord simA = pivot;
+  simA.desc.id = 0;
+  SceneBodyRecord simB = bob;
+  simB.desc.id = 0;
+  simB.x = 1.2f;
+  simB.y = 8.0f;
+  const std::uint32_t simPivot = jointSim.spawnBody(simA);
+  const std::uint32_t simBob = jointSim.spawnBody(simB);
+  JointCreateDesc simHinge = hinge;
+  simHinge.bodyA = simPivot;
+  simHinge.bodyB = simBob;
+  const std::uint32_t simJoint = jointSim.createJoint(simHinge);
+  if (simPivot == 0 || simBob == 0 || simJoint == 0) {
+    jointSim.stop();
+    return fail("simulation joint create");
+  }
+  JointPatch speed;
+  speed.hasEnableMotor = true;
+  speed.enableMotor = true;
+  speed.hasMotorSpeed = true;
+  speed.motorSpeed = 3.0f;
+  speed.hasMaxMotorForce = true;
+  speed.maxMotorForce = 50.0f;
+  if (!jointSim.setJointProperties(simJoint, speed)) {
+    jointSim.stop();
+    return fail("paused joint patch");
+  }
+  const std::uint32_t generationBefore = jointSim.staticGeneration();
+  speed.motorSpeed = 4.0f;
+  if (!jointSim.setJointProperties(simJoint, speed) || jointSim.staticGeneration() != generationBefore) {
+    jointSim.stop();
+    return fail("joint patch rebuilt static generation");
+  }
+  jointSim.setPaused(false);
+  for (int i = 0; i < 20; ++i) {
+    speed.motorSpeed = 2.0f + 0.1f * static_cast<float>(i);
+    jointSim.setJointProperties(simJoint, speed);
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(80));
+  SceneCapture liveJoints = jointSim.captureScene();
+  if (liveJoints.joints.empty() || std::fabs(liveJoints.joints.front().motorSpeed - 3.9f) > 0.05f) {
+    jointSim.stop();
+    return fail("rapid joint patch lost");
+  }
+  const std::uint32_t epoch = jointSim.sceneEpoch();
+  jointSim.newEmptyScene(30.0f, 20.0f, {});
+  if (jointSim.setJointProperties(simJoint, speed, epoch)) {
+    jointSim.stop();
+    return fail("stale joint command applied");
+  }
+  jointSim.stop();
+
   std::cout << "physim_core_test ok: " << dynamicCount << " dynamic bodies, contacts=" << header->contactCount
             << ", workers_auto=" << hardwareWorkerHint() << "\n";
   return 0;

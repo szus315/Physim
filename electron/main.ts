@@ -35,6 +35,10 @@ type NativeAddon = {
     patch: { color?: { r: number; g: number; b: number }; showBorder?: boolean; text?: string },
     sceneEpoch?: number,
   ) => boolean;
+  createJoint: (desc: Record<string, unknown>, sceneEpoch?: number) => number;
+  destroyJoint: (id: number, sceneEpoch?: number) => boolean;
+  setJointProperties: (id: number, patch: Record<string, unknown>, sceneEpoch?: number) => boolean;
+  getJointProperties: (id: number) => unknown;
   getSnapshot: () => Buffer;
   getStaticScene: () => Buffer;
   getStaticGeneration: () => number;
@@ -57,6 +61,7 @@ type NativeAddon = {
       showBorder?: boolean;
       text?: string;
     }>;
+    jointUpdates: unknown[];
   };
   getSceneEpoch: () => number;
   getCommandStats: () => {
@@ -521,6 +526,16 @@ app.whenReady().then(async () => {
         sceneEpoch?: number,
       ) => requireNative().setBodyAppearance(id, patch, sceneEpoch),
     );
+    ipcMain.handle('physim:createJoint', (_event, desc: Record<string, unknown>, sceneEpoch?: number) =>
+      requireNative().createJoint(desc, sceneEpoch),
+    );
+    ipcMain.handle('physim:destroyJoint', (_event, id: number, sceneEpoch?: number) => requireNative().destroyJoint(id, sceneEpoch));
+    ipcMain.handle(
+      'physim:setJointProperties',
+      (_event, id: number, patch: Record<string, unknown>, sceneEpoch?: number) =>
+        requireNative().setJointProperties(id, patch, sceneEpoch),
+    );
+    ipcMain.handle('physim:getJointProperties', (_event, id: number) => requireNative().getJointProperties(id));
     ipcMain.handle('physim:captureScene', () => requireNative().captureScene());
     ipcMain.on('physim:cameraReply', (_event, camera: SceneCamera) => {
       if (!cameraWaiter) {

@@ -23,6 +23,34 @@ interface PhysimApi {
       showBorder?: boolean;
       text?: string;
     }>;
+    jointUpdates: Array<{
+      id: number;
+      kind: number;
+      bodyA: number;
+      bodyB: number;
+      collideConnected: boolean;
+      localAnchorAx: number;
+      localAnchorAy: number;
+      localAnchorBx: number;
+      localAnchorBy: number;
+      localAngleA: number;
+      localAngleB: number;
+      enableLimit: boolean;
+      enableMotor: boolean;
+      enableSpring: boolean;
+      restLength: number;
+      lowerLimit: number;
+      upperLimit: number;
+      motorSpeed: number;
+      maxMotorForce: number;
+      hertz: number;
+      dampingRatio: number;
+      linearHertz: number;
+      linearDampingRatio: number;
+      angularHertz: number;
+      angularDampingRatio: number;
+      target: number;
+    }>;
   }>;
   getSceneEpoch: () => Promise<number>;
   getCommandStats: () => Promise<{
@@ -76,6 +104,45 @@ interface PhysimApi {
     patch: { color?: { r: number; g: number; b: number }; showBorder?: boolean; text?: string },
     sceneEpoch?: number,
   ) => Promise<boolean>;
+  createJoint: (
+    desc: {
+      kind: string;
+      bodyA: number;
+      bodyB: number;
+      anchorAx: number;
+      anchorAy: number;
+      anchorBx: number;
+      anchorBy: number;
+      axisX?: number;
+      axisY?: number;
+      collideConnected?: boolean;
+    },
+    sceneEpoch?: number,
+  ) => Promise<number>;
+  destroyJoint: (id: number, sceneEpoch?: number) => Promise<boolean>;
+  setJointProperties: (
+    id: number,
+    patch: {
+      collideConnected?: boolean;
+      enableLimit?: boolean;
+      enableMotor?: boolean;
+      enableSpring?: boolean;
+      restLength?: number;
+      lowerLimit?: number;
+      upperLimit?: number;
+      motorSpeed?: number;
+      maxMotorForce?: number;
+      hertz?: number;
+      dampingRatio?: number;
+      linearHertz?: number;
+      linearDampingRatio?: number;
+      angularHertz?: number;
+      angularDampingRatio?: number;
+      target?: number;
+    },
+    sceneEpoch?: number,
+  ) => Promise<boolean>;
+  getJointProperties: (id: number) => Promise<unknown>;
   captureScene: () => Promise<unknown>;
   startVisualSuite: (suite: string, outputRoot: string) => Promise<void>;
   getVisualStatus: () => Promise<string>;

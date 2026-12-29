@@ -1,3 +1,4 @@
+#include "physim/joint.hpp"
 #include "physim/scene_capture.hpp"
 #include "physim/simulation.hpp"
 
@@ -316,6 +317,39 @@ Napi::Value GetFrame(const Napi::CallbackInfo& info) {
     updates.Set(i, propertyUpdateToJs(info.Env(), frame.propertyUpdates[i]));
   }
   out.Set("propertyUpdates", updates);
+  Napi::Array jointUpdates = Napi::Array::New(info.Env(), frame.jointUpdates.size());
+  for (std::size_t i = 0; i < frame.jointUpdates.size(); ++i) {
+    const physim::JointRecord& joint = frame.jointUpdates[i];
+    Napi::Object item = Napi::Object::New(info.Env());
+    item.Set("id", joint.id);
+    item.Set("kind", static_cast<int>(joint.kind));
+    item.Set("bodyA", joint.bodyA);
+    item.Set("bodyB", joint.bodyB);
+    item.Set("collideConnected", joint.collideConnected);
+    item.Set("localAnchorAx", joint.localAnchorA.x);
+    item.Set("localAnchorAy", joint.localAnchorA.y);
+    item.Set("localAnchorBx", joint.localAnchorB.x);
+    item.Set("localAnchorBy", joint.localAnchorB.y);
+    item.Set("localAngleA", joint.localAngleA);
+    item.Set("localAngleB", joint.localAngleB);
+    item.Set("enableLimit", joint.enableLimit);
+    item.Set("enableMotor", joint.enableMotor);
+    item.Set("enableSpring", joint.enableSpring);
+    item.Set("restLength", joint.restLength);
+    item.Set("lowerLimit", joint.lowerLimit);
+    item.Set("upperLimit", joint.upperLimit);
+    item.Set("motorSpeed", joint.motorSpeed);
+    item.Set("maxMotorForce", joint.maxMotorForce);
+    item.Set("hertz", joint.hertz);
+    item.Set("dampingRatio", joint.dampingRatio);
+    item.Set("linearHertz", joint.linearHertz);
+    item.Set("linearDampingRatio", joint.linearDampingRatio);
+    item.Set("angularHertz", joint.angularHertz);
+    item.Set("angularDampingRatio", joint.angularDampingRatio);
+    item.Set("target", joint.target);
+    jointUpdates.Set(i, item);
+  }
+  out.Set("jointUpdates", jointUpdates);
   return out;
 }
 
@@ -422,6 +456,40 @@ Napi::Object captureToJs(Napi::Env env, const physim::SceneCapture& capture) {
     bodies.Set(i, item);
   }
   root.Set("bodies", bodies);
+
+  Napi::Array joints = Napi::Array::New(env, capture.joints.size());
+  for (std::size_t i = 0; i < capture.joints.size(); ++i) {
+    const physim::JointRecord& joint = capture.joints[i];
+    Napi::Object item = Napi::Object::New(env);
+    item.Set("id", joint.id);
+    item.Set("kind", static_cast<int>(joint.kind));
+    item.Set("bodyA", joint.bodyA);
+    item.Set("bodyB", joint.bodyB);
+    item.Set("collideConnected", joint.collideConnected);
+    item.Set("localAnchorAx", joint.localAnchorA.x);
+    item.Set("localAnchorAy", joint.localAnchorA.y);
+    item.Set("localAnchorBx", joint.localAnchorB.x);
+    item.Set("localAnchorBy", joint.localAnchorB.y);
+    item.Set("localAngleA", joint.localAngleA);
+    item.Set("localAngleB", joint.localAngleB);
+    item.Set("enableLimit", joint.enableLimit);
+    item.Set("enableMotor", joint.enableMotor);
+    item.Set("enableSpring", joint.enableSpring);
+    item.Set("restLength", joint.restLength);
+    item.Set("lowerLimit", joint.lowerLimit);
+    item.Set("upperLimit", joint.upperLimit);
+    item.Set("motorSpeed", joint.motorSpeed);
+    item.Set("maxMotorForce", joint.maxMotorForce);
+    item.Set("hertz", joint.hertz);
+    item.Set("dampingRatio", joint.dampingRatio);
+    item.Set("linearHertz", joint.linearHertz);
+    item.Set("linearDampingRatio", joint.linearDampingRatio);
+    item.Set("angularHertz", joint.angularHertz);
+    item.Set("angularDampingRatio", joint.angularDampingRatio);
+    item.Set("target", joint.target);
+    joints.Set(i, item);
+  }
+  root.Set("joints", joints);
   return root;
 }
 
@@ -583,7 +651,183 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
     body.awake = boolField(item, "awake", true);
     capture.bodies.push_back(std::move(body));
   }
+  if (root.Has("joints") && !root.Get("joints").IsUndefined() && !root.Get("joints").IsNull()) {
+    if (!root.Get("joints").IsArray()) {
+      return false;
+    }
+    const Napi::Array joints = root.Get("joints").As<Napi::Array>();
+    capture.joints.reserve(joints.Length());
+    for (std::uint32_t i = 0; i < joints.Length(); ++i) {
+      if (!joints.Get(i).IsObject()) {
+        return false;
+      }
+      const Napi::Object item = joints.Get(i).As<Napi::Object>();
+      physim::JointRecord joint;
+      std::uint32_t kind = 0;
+      if (!readUint32(item.Get("id"), joint.id) || joint.id == 0 || !readUint32(item.Get("kind"), kind) || kind > 4) {
+        return false;
+      }
+      joint.kind = static_cast<physim::JointKind>(kind);
+      if (!readUint32(item.Get("bodyA"), joint.bodyA) || !readUint32(item.Get("bodyB"), joint.bodyB)) {
+        return false;
+      }
+      joint.collideConnected = boolField(item, "collideConnected", false);
+      joint.enableLimit = boolField(item, "enableLimit", false);
+      joint.enableMotor = boolField(item, "enableMotor", false);
+      joint.enableSpring = boolField(item, "enableSpring", false);
+      if (!numberField(item, "localAnchorAx", 0.0f, joint.localAnchorA.x) || !numberField(item, "localAnchorAy", 0.0f, joint.localAnchorA.y) ||
+          !numberField(item, "localAnchorBx", 0.0f, joint.localAnchorB.x) || !numberField(item, "localAnchorBy", 0.0f, joint.localAnchorB.y) ||
+          !numberField(item, "localAngleA", 0.0f, joint.localAngleA) || !numberField(item, "localAngleB", 0.0f, joint.localAngleB) ||
+          !numberField(item, "restLength", 1.0f, joint.restLength) || !numberField(item, "lowerLimit", 0.0f, joint.lowerLimit) ||
+          !numberField(item, "upperLimit", 0.0f, joint.upperLimit) || !numberField(item, "motorSpeed", 0.0f, joint.motorSpeed) ||
+          !numberField(item, "maxMotorForce", 0.0f, joint.maxMotorForce) || !numberField(item, "hertz", 0.0f, joint.hertz) ||
+          !numberField(item, "dampingRatio", 0.0f, joint.dampingRatio) || !numberField(item, "linearHertz", 0.0f, joint.linearHertz) ||
+          !numberField(item, "linearDampingRatio", 0.0f, joint.linearDampingRatio) ||
+          !numberField(item, "angularHertz", 0.0f, joint.angularHertz) ||
+          !numberField(item, "angularDampingRatio", 0.0f, joint.angularDampingRatio) || !numberField(item, "target", 0.0f, joint.target)) {
+        return false;
+      }
+      capture.joints.push_back(joint);
+    }
+  }
   return true;
+}
+
+bool jointCreateFromJs(const Napi::Value& value, physim::JointCreateDesc& desc) {
+  if (!value.IsObject()) {
+    return false;
+  }
+  const Napi::Object obj = value.As<Napi::Object>();
+  std::uint32_t kind = 0;
+  if (obj.Has("kind") && obj.Get("kind").IsString()) {
+    const std::string name = obj.Get("kind").As<Napi::String>().Utf8Value();
+    if (name == "revolute") {
+      kind = 0;
+    } else if (name == "weld") {
+      kind = 1;
+    } else if (name == "distance") {
+      kind = 2;
+    } else if (name == "prismatic") {
+      kind = 3;
+    } else if (name == "wheel") {
+      kind = 4;
+    } else {
+      return false;
+    }
+  } else if (!readUint32(obj.Get("kind"), kind) || kind > 4) {
+    return false;
+  }
+  desc.kind = static_cast<physim::JointKind>(kind);
+  if (!readUint32(obj.Get("bodyA"), desc.bodyA) || !readUint32(obj.Get("bodyB"), desc.bodyB)) {
+    return false;
+  }
+  if (!numberField(obj, "anchorAx", 0.0f, desc.anchorAx) || !numberField(obj, "anchorAy", 0.0f, desc.anchorAy) ||
+      !numberField(obj, "anchorBx", 0.0f, desc.anchorBx) || !numberField(obj, "anchorBy", 0.0f, desc.anchorBy) ||
+      !numberField(obj, "axisX", 1.0f, desc.axisX) || !numberField(obj, "axisY", 0.0f, desc.axisY)) {
+    return false;
+  }
+  desc.collideConnected = boolField(obj, "collideConnected", false);
+  return true;
+}
+
+bool jointPatchFromJs(const Napi::Value& value, physim::JointPatch& patch) {
+  if (!value.IsObject()) {
+    return false;
+  }
+  const Napi::Object obj = value.As<Napi::Object>();
+  auto readBool = [&](const char* name, bool& flag, bool& out) {
+    if (!obj.Has(name)) {
+      return true;
+    }
+    if (!obj.Get(name).IsBoolean()) {
+      return false;
+    }
+    flag = true;
+    out = obj.Get(name).As<Napi::Boolean>().Value();
+    return true;
+  };
+  auto readNum = [&](const char* name, bool& flag, float& out) {
+    if (!obj.Has(name)) {
+      return true;
+    }
+    if (!readFiniteFloat(obj.Get(name), out)) {
+      return false;
+    }
+    flag = true;
+    return true;
+  };
+  return readBool("collideConnected", patch.hasCollideConnected, patch.collideConnected) &&
+         readBool("enableLimit", patch.hasEnableLimit, patch.enableLimit) &&
+         readBool("enableMotor", patch.hasEnableMotor, patch.enableMotor) &&
+         readBool("enableSpring", patch.hasEnableSpring, patch.enableSpring) &&
+         readNum("restLength", patch.hasRestLength, patch.restLength) && readNum("lowerLimit", patch.hasLowerLimit, patch.lowerLimit) &&
+         readNum("upperLimit", patch.hasUpperLimit, patch.upperLimit) && readNum("motorSpeed", patch.hasMotorSpeed, patch.motorSpeed) &&
+         readNum("maxMotorForce", patch.hasMaxMotorForce, patch.maxMotorForce) && readNum("hertz", patch.hasHertz, patch.hertz) &&
+         readNum("dampingRatio", patch.hasDampingRatio, patch.dampingRatio) &&
+         readNum("linearHertz", patch.hasLinearHertz, patch.linearHertz) &&
+         readNum("linearDampingRatio", patch.hasLinearDampingRatio, patch.linearDampingRatio) &&
+         readNum("angularHertz", patch.hasAngularHertz, patch.angularHertz) &&
+         readNum("angularDampingRatio", patch.hasAngularDampingRatio, patch.angularDampingRatio) &&
+         readNum("target", patch.hasTarget, patch.target) &&
+         (patch.hasCollideConnected || patch.hasEnableLimit || patch.hasEnableMotor || patch.hasEnableSpring || patch.hasRestLength ||
+          patch.hasLowerLimit || patch.hasUpperLimit || patch.hasMotorSpeed || patch.hasMaxMotorForce || patch.hasHertz ||
+          patch.hasDampingRatio || patch.hasLinearHertz || patch.hasLinearDampingRatio || patch.hasAngularHertz ||
+          patch.hasAngularDampingRatio || patch.hasTarget);
+}
+
+Napi::Value CreateJoint(const Napi::CallbackInfo& info) {
+  physim::JointCreateDesc desc;
+  if (info.Length() < 1 || !jointCreateFromJs(info[0], desc)) {
+    return Napi::Number::New(info.Env(), 0);
+  }
+  return Napi::Number::New(info.Env(), sim().createJoint(desc, epochArg(info, 1)));
+}
+
+Napi::Value DestroyJoint(const Napi::CallbackInfo& info) {
+  std::uint32_t id = 0;
+  if (!readUint32(info[0], id)) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  return Napi::Boolean::New(info.Env(), sim().destroyJoint(id, epochArg(info, 1)));
+}
+
+Napi::Value SetJointProperties(const Napi::CallbackInfo& info) {
+  std::uint32_t id = 0;
+  physim::JointPatch patch;
+  if (!readUint32(info[0], id) || info.Length() < 2 || !jointPatchFromJs(info[1], patch)) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  return Napi::Boolean::New(info.Env(), sim().setJointProperties(id, patch, epochArg(info, 2)));
+}
+
+Napi::Value GetJointProperties(const Napi::CallbackInfo& info) {
+  std::uint32_t id = 0;
+  physim::JointRecord joint;
+  if (!readUint32(info[0], id) || !sim().jointProperties(id, joint)) {
+    return info.Env().Null();
+  }
+  Napi::Object item = Napi::Object::New(info.Env());
+  item.Set("id", joint.id);
+  item.Set("kind", static_cast<int>(joint.kind));
+  item.Set("bodyA", joint.bodyA);
+  item.Set("bodyB", joint.bodyB);
+  item.Set("collideConnected", joint.collideConnected);
+  item.Set("enableLimit", joint.enableLimit);
+  item.Set("enableMotor", joint.enableMotor);
+  item.Set("enableSpring", joint.enableSpring);
+  item.Set("restLength", joint.restLength);
+  item.Set("lowerLimit", joint.lowerLimit);
+  item.Set("upperLimit", joint.upperLimit);
+  item.Set("motorSpeed", joint.motorSpeed);
+  item.Set("maxMotorForce", joint.maxMotorForce);
+  item.Set("hertz", joint.hertz);
+  item.Set("dampingRatio", joint.dampingRatio);
+  item.Set("linearHertz", joint.linearHertz);
+  item.Set("linearDampingRatio", joint.linearDampingRatio);
+  item.Set("angularHertz", joint.angularHertz);
+  item.Set("angularDampingRatio", joint.angularDampingRatio);
+  item.Set("target", joint.target);
+  return item;
 }
 
 Napi::Value CaptureScene(const Napi::CallbackInfo& info) {
@@ -645,6 +889,10 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("setBodyKind", Napi::Function::New(env, SetBodyKind));
   exports.Set("setBodyMaterial", Napi::Function::New(env, SetBodyMaterial));
   exports.Set("setBodyAppearance", Napi::Function::New(env, SetBodyAppearance));
+  exports.Set("createJoint", Napi::Function::New(env, CreateJoint));
+  exports.Set("destroyJoint", Napi::Function::New(env, DestroyJoint));
+  exports.Set("setJointProperties", Napi::Function::New(env, SetJointProperties));
+  exports.Set("getJointProperties", Napi::Function::New(env, GetJointProperties));
   exports.Set("getSnapshot", Napi::Function::New(env, GetSnapshot));
   exports.Set("getStaticScene", Napi::Function::New(env, GetStaticScene));
   exports.Set("getStaticGeneration", Napi::Function::New(env, GetStaticGeneration));

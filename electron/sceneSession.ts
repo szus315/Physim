@@ -378,6 +378,7 @@ export class SceneSession {
       simulation: document.simulation,
       camera: document.camera,
       bodies: document.bodies,
+      joints: document.joints,
     });
   }
 

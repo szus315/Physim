@@ -23,6 +23,7 @@ const api = {
       showBorder?: boolean;
       text?: string;
     }>;
+    jointUpdates: unknown[];
   }> => ipcRenderer.invoke('physim:getFrame', knownGeneration, knownPropertyRevision, knownSequence),
   getSceneEpoch: (): Promise<number> => ipcRenderer.invoke('physim:getSceneEpoch'),
   getCommandStats: (): Promise<{
@@ -80,6 +81,12 @@ const api = {
     patch: { color?: { r: number; g: number; b: number }; showBorder?: boolean; text?: string },
     sceneEpoch?: number,
   ): Promise<boolean> => ipcRenderer.invoke('physim:setBodyAppearance', id, patch, sceneEpoch),
+  createJoint: (desc: Record<string, unknown>, sceneEpoch?: number): Promise<number> =>
+    ipcRenderer.invoke('physim:createJoint', desc, sceneEpoch),
+  destroyJoint: (id: number, sceneEpoch?: number): Promise<boolean> => ipcRenderer.invoke('physim:destroyJoint', id, sceneEpoch),
+  setJointProperties: (id: number, patch: Record<string, unknown>, sceneEpoch?: number): Promise<boolean> =>
+    ipcRenderer.invoke('physim:setJointProperties', id, patch, sceneEpoch),
+  getJointProperties: (id: number): Promise<unknown> => ipcRenderer.invoke('physim:getJointProperties', id),
   captureScene: (): Promise<unknown> => ipcRenderer.invoke('physim:captureScene'),
   startVisualSuite: (suite: string, outputRoot: string): Promise<void> =>
     ipcRenderer.invoke('physim:startVisualSuite', suite, outputRoot),

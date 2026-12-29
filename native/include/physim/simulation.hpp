@@ -1,5 +1,6 @@
 #pragma once
 
+#include "physim/joint.hpp"
 #include "physim/scene_capture.hpp"
 #include "physim/snapshot.hpp"
 #include "physim/types.hpp"
@@ -52,6 +53,10 @@ class Simulation {
   bool setBodyKind(std::uint32_t id, BodyKind kind, std::uint32_t sceneEpoch = 0);
   bool setBodyMaterial(std::uint32_t id, const MaterialPatch& patch, std::uint32_t sceneEpoch = 0);
   bool setBodyAppearance(std::uint32_t id, const AppearancePatch& patch, std::uint32_t sceneEpoch = 0);
+  std::uint32_t createJoint(const JointCreateDesc& desc, std::uint32_t sceneEpoch = 0);
+  bool destroyJoint(std::uint32_t id, std::uint32_t sceneEpoch = 0);
+  bool setJointProperties(std::uint32_t id, const JointPatch& patch, std::uint32_t sceneEpoch = 0);
+  bool jointProperties(std::uint32_t id, JointRecord& out) const;
 
   Snapshot copySnapshot() const;
   std::vector<std::uint8_t> copySnapshotBytes() const;
@@ -67,6 +72,7 @@ class Simulation {
     bool hasSnapshot = true;
     bool hasStatic = false;
     std::vector<BodyPropertyUpdate> propertyUpdates;
+    std::vector<JointRecord> jointUpdates;
   };
   FrameCopy copyFrame(
       std::uint32_t knownGeneration,
@@ -107,6 +113,9 @@ class Simulation {
     SetBodyKind,
     SetBodyMaterial,
     SetBodyAppearance,
+    CreateJoint,
+    DestroyJoint,
+    SetJointProperties,
   };
 
   struct SceneRequest {
@@ -133,6 +142,16 @@ class Simulation {
     std::uint32_t sceneEpoch = 0;
   };
 
+  struct JointEditRequest {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool done = false;
+    bool ok = true;
+    std::uint32_t jointId = 0;
+    JointCreateDesc create{};
+    std::uint32_t sceneEpoch = 0;
+  };
+
   struct Command {
     CommandType type = CommandType::Pause;
     SimulationParams params{};
@@ -144,10 +163,13 @@ class Simulation {
     std::uint32_t sceneEpoch = 0;
     MaterialPatch material{};
     AppearancePatch appearance{};
+    JointPatch jointPatch{};
+    std::uint32_t jointId = 0;
     std::string text;
     std::string extra;
     std::shared_ptr<SceneRequest> sceneRequest;
     std::shared_ptr<BodyEditRequest> bodyRequest;
+    std::shared_ptr<JointEditRequest> jointRequest;
   };
 
   struct VisualState;
@@ -166,8 +188,10 @@ class Simulation {
   void resetProfiler();
   void finishSceneRequest(const std::shared_ptr<SceneRequest>& request, bool ok);
   void finishBodyRequest(const std::shared_ptr<BodyEditRequest>& request, bool ok, std::uint32_t bodyId = 0);
+  void finishJointRequest(const std::shared_ptr<JointEditRequest>& request, bool ok, std::uint32_t jointId = 0);
   void publishStaticScene(bool replaceScene = false);
   void publishPropertyUpdate(std::uint32_t id, const MaterialPatch* material, const AppearancePatch* appearance);
+  void publishJointUpdate(std::uint32_t id);
   bool coalesceCommand(Command& pending, const Command& incoming);
   bool epochMatches(std::uint32_t sceneEpoch) const;
   void beginVisualSuite(const std::string& suiteName, const std::string& outputRoot);
@@ -206,6 +230,7 @@ class Simulation {
   std::uint32_t sceneEpoch_ = 0;
   std::uint32_t propertyRevision_ = 0;
   std::unordered_map<std::uint32_t, BodyPropertyUpdate> propertyUpdates_;
+  std::unordered_map<std::uint32_t, JointRecord> jointUpdates_;
 
   std::thread thread_;
   std::atomic<bool> running_{false};
