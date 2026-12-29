@@ -81,7 +81,14 @@ interface PhysimApi {
   getVisualStatus: () => Promise<string>;
   getLaunchMode: () => Promise<{ visual: boolean; suite: string }>;
   getSession: () => Promise<SessionBootstrap>;
-  newScene: () => Promise<SessionBootstrap>;
+  newScene: (config?: {
+    width: number;
+    height: number;
+    left: boolean;
+    right: boolean;
+    bottom: boolean;
+    top: boolean;
+  }) => Promise<SessionBootstrap>;
   openDemoScene: () => Promise<SessionBootstrap>;
   openScene: (filePath?: string) => Promise<{
     ok: boolean;

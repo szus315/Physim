@@ -271,6 +271,17 @@ canvas {
   margin: 8px 0;
 }
 
+.dialog-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.dialog-actions button {
+  border-color: #46505e;
+  background: #1d222b;
+}
+
 input[type="checkbox"] {
   accent-color: #83a9d0;
 }

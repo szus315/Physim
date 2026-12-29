@@ -108,15 +108,14 @@ export async function runEditorTest(
           const minY = view.getFloat32(112, true);
           const maxX = view.getFloat32(116, true);
           const maxY = view.getFloat32(120, true);
-          const pad = 1.2;
-          const worldW = Math.max(1, maxX - minX + pad * 2);
-          const worldH = Math.max(1, maxY - minY + pad * 2);
+          const worldW = Math.max(1e-6, maxX - minX);
+          const worldH = Math.max(1e-6, maxY - minY);
           return {
             rect,
             camera: {
               x: (minX + maxX) * 0.5,
               y: (minY + maxY) * 0.5,
-              pixelsPerMeter: Math.min(rect.width / worldW, rect.height / worldH),
+              pixelsPerMeter: Math.min((rect.width * 0.7) / worldW, (rect.height * 0.7) / worldH),
             },
           };
         };
@@ -395,11 +394,10 @@ export async function runEditorTest(
         const minY = view.getFloat32(112, true);
         const maxX = view.getFloat32(116, true);
         const maxY = view.getFloat32(120, true);
-        const pad = 1.2;
         const camera = {
           x: (minX + maxX) * 0.5,
           y: (minY + maxY) * 0.5,
-          pixelsPerMeter: Math.min(rect.width / Math.max(1, maxX - minX + pad * 2), rect.height / Math.max(1, maxY - minY + pad * 2)),
+          pixelsPerMeter: Math.min((rect.width * 0.7) / Math.max(1e-6, maxX - minX), (rect.height * 0.7) / Math.max(1e-6, maxY - minY)),
         };
         const toClient = (wx, wy) => ({
           x: rect.left + (wx - camera.x) * camera.pixelsPerMeter + rect.width * 0.5,
@@ -730,8 +728,34 @@ export async function runEditorTest(
 
         const newScene = document.querySelector('button[title="Новая сцена · Ctrl+N"]');
         if (!(newScene instanceof HTMLElement)) return { error: 'new scene button missing' };
+        const bodiesBeforeDialog = (await window.physim.captureScene()).bodies.length;
         newScene.click();
+        await sleep(80);
+        const dialog = document.querySelector('.float-dialog[data-window-id="new-scene"]');
+        if (!(dialog instanceof HTMLElement)) return { error: 'new scene dialog missing' };
+        if ((await window.physim.captureScene()).bodies.length !== bodiesBeforeDialog) {
+          return { error: 'new scene dialog mutated the current scene' };
+        }
+        const cancel = document.querySelector('button[data-new-scene-cancel]');
+        if (!(cancel instanceof HTMLElement)) return { error: 'new scene cancel missing' };
+        cancel.click();
+        await sleep(80);
+        if ((await window.physim.captureScene()).bodies.length !== bodiesBeforeDialog) {
+          return { error: 'canceled new scene changed the world' };
+        }
+        newScene.click();
+        await sleep(80);
+        const confirm = document.querySelector('button[data-new-scene-confirm]');
+        if (!(confirm instanceof HTMLElement)) return { error: 'new scene confirm missing' };
+        confirm.click();
         await sleep(200);
+        const newWorld = await window.physim.captureScene();
+        if (newWorld.bodies.length !== 0 || Math.abs(newWorld.bounds.minX + 50) > 1e-3 || Math.abs(newWorld.bounds.maxY - 60) > 1e-3) {
+          return { error: 'confirmed new scene has wrong world size' };
+        }
+        if (!newWorld.bounds.walls?.bottom || !newWorld.bounds.walls?.top || !newWorld.bounds.walls?.left || !newWorld.bounds.walls?.right) {
+          return { error: 'confirmed new scene walls missing' };
+        }
         if (document.querySelector('.float-dialog[data-body-id]:not([data-body-id=""])') || document.querySelector('.menu')) {
           return { error: 'scene replace left dialogs or menu open' };
         }

@@ -15,6 +15,7 @@ export interface ViewportInputHandlers {
   onEscape: () => void;
   onContextMenu: (clientX: number, clientY: number, worldX: number, worldY: number) => void;
   onPreviewLabel: (text: string, clientX: number, clientY: number) => void;
+  onResize?: () => void;
 }
 
 export class ViewportInput {
@@ -190,6 +191,6 @@ export class ViewportInput {
   };
 
   private readonly onResize = (): void => {
-    this.renderer.resize();
+    this.handlers.onResize?.();
   };
 }

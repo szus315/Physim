@@ -292,6 +292,13 @@ bool Simulation::loadScene(const SceneCapture& scene) {
 }
 
 void Simulation::newEmptyScene() {
+  newEmptyScene(kDefaultWorldWidth, kDefaultWorldHeight, allWallsEnabled());
+}
+
+void Simulation::newEmptyScene(float width, float height, const SceneWalls& walls) {
+  if (!worldSizeValid(width, height)) {
+    return;
+  }
   auto request = std::make_shared<SceneRequest>();
   if (!running_.load()) {
     origin_ = SceneOrigin::Empty;
@@ -299,7 +306,10 @@ void Simulation::newEmptyScene() {
     openedScene_.params = params_;
     world_->destroy();
     world_->createEmpty(params_);
+    world_->configureWorld(boundsFromWorldSize(width, height), walls);
     world_->loadEmptyScene();
+    world_->captureScene(openedScene_);
+    openedScene_.params = params_;
     publishStaticScene(true);
     resetProfiler();
     paused_.store(true);
@@ -307,6 +317,9 @@ void Simulation::newEmptyScene() {
   }
   Command command;
   command.type = CommandType::NewEmpty;
+  command.x = width;
+  command.y = height;
+  command.walls = walls;
   command.sceneRequest = request;
   enqueue(std::move(command));
   std::unique_lock<std::mutex> lock(request->mutex);
@@ -695,6 +708,7 @@ void Simulation::recreateWorld(bool restoreLive) {
     world_->captureScene(openedScene_);
     openedScene_.params = params_;
   } else if (origin_ == SceneOrigin::Empty) {
+    world_->configureWorld(openedScene_.bounds, openedScene_.walls);
     world_->loadEmptyScene();
   } else {
     world_->loadScene(openedScene_);
@@ -924,6 +938,7 @@ void Simulation::processCommands() {
         if (origin_ == SceneOrigin::Demo) {
           world_->rebuildDemoScene();
         } else if (origin_ == SceneOrigin::Empty) {
+          world_->configureWorld(openedScene_.bounds, openedScene_.walls);
           world_->loadEmptyScene();
         } else {
           world_->loadScene(openedScene_);
@@ -954,7 +969,10 @@ void Simulation::processCommands() {
           openedScene_.params = params_;
           world_->destroy();
           world_->createEmpty(params_);
+          world_->configureWorld(boundsFromWorldSize(command.x, command.y), command.walls);
           world_->loadEmptyScene();
+          world_->captureScene(openedScene_);
+          openedScene_.params = params_;
           publishStaticScene(true);
           resetProfiler();
           paused_.store(true);
@@ -1122,6 +1140,7 @@ Snapshot Simulation::buildSnapshot(float stepMs) {
   snapshot.header.boundsMinY = bounds.minY;
   snapshot.header.boundsMaxX = bounds.maxX;
   snapshot.header.boundsMaxY = bounds.maxY;
+  snapshot.header.flags = wallFlags(world_->walls());
   snapshot.header.droppedStepsInterval = droppedStepsInterval_;
   snapshot.header.backlogSteps = backlogSteps_;
   return snapshot;

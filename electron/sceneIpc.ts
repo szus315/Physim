@@ -6,7 +6,9 @@ const SCENE_FILTERS = [{ name: 'Physics Sandbox Scene', extensions: ['physcene']
 
 export function registerSceneIpc(session: SceneSession, getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('physim:getSession', () => session.currentState());
-  ipcMain.handle('physim:newScene', () => session.newScene());
+  ipcMain.handle('physim:newScene', (_event, config?: { width: number; height: number; left: boolean; right: boolean; bottom: boolean; top: boolean }) =>
+    session.newScene(config),
+  );
   ipcMain.handle('physim:openDemoScene', () => session.openDemo());
   ipcMain.handle('physim:setAutosaveInterval', (_event, seconds: number) => session.setAutosaveInterval(seconds));
   ipcMain.handle('physim:getUiSettings', () => session.uiSettings());

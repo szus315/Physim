@@ -113,6 +113,36 @@ struct SceneBounds {
   float maxY = 16.0f;
 };
 
+struct SceneWalls {
+  bool left = false;
+  bool right = false;
+  bool bottom = false;
+  bool top = false;
+};
+
+inline constexpr float kDefaultWorldWidth = 100.0f;
+inline constexpr float kDefaultWorldHeight = 60.0f;
+
+inline SceneBounds boundsFromWorldSize(float width, float height) {
+  return {-width * 0.5f, 0.0f, width * 0.5f, height};
+}
+
+inline SceneWalls allWallsEnabled() {
+  return {true, true, true, true};
+}
+
+inline std::uint32_t wallFlags(const SceneWalls& walls) {
+  return (walls.left ? 1u : 0u) | (walls.right ? 2u : 0u) | (walls.bottom ? 4u : 0u) | (walls.top ? 8u : 0u);
+}
+
+inline SceneWalls wallsFromFlags(std::uint32_t flags) {
+  return {(flags & 1u) != 0, (flags & 2u) != 0, (flags & 4u) != 0, (flags & 8u) != 0};
+}
+
+inline bool worldSizeValid(float width, float height) {
+  return width > 0.0f && height > 0.0f && width <= 10000.0f && height <= 10000.0f;
+}
+
 struct SimulationParams {
   float physicsHz = kDefaultPhysicsHz;
   float timeScale = kDefaultTimeScale;

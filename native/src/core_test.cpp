@@ -645,6 +645,158 @@ int main() {
 
   stage2.stop();
 
+  PhysicsWorld empty;
+  empty.createEmpty(params);
+  empty.configureWorld(boundsFromWorldSize(40.0f, 20.0f), allWallsEnabled());
+  empty.loadEmptyScene();
+  const SceneBounds sized = empty.bounds();
+  if (std::fabs(sized.minX + 20.0f) > 1.0e-5f || std::fabs(sized.maxX - 20.0f) > 1.0e-5f || std::fabs(sized.minY) > 1.0e-5f ||
+      std::fabs(sized.maxY - 20.0f) > 1.0e-5f) {
+    return fail("world origin or size");
+  }
+  if (!empty.staticBodies().empty() || empty.nextBodyId() != 1) {
+    return fail("walls leaked into user bodies");
+  }
+  SceneCapture sizedCapture;
+  empty.captureScene(sizedCapture);
+  if (!sizedCapture.walls.left || !sizedCapture.walls.right || !sizedCapture.walls.bottom || !sizedCapture.walls.top ||
+      !sizedCapture.bodies.empty()) {
+    return fail("world capture walls");
+  }
+
+  auto dropCircle = [](PhysicsWorld& world, float x, float y, float vx, float vy) {
+    SceneBodyRecord circle;
+    circle.desc.shape = ShapeKind::Circle;
+    circle.desc.kind = BodyKind::Dynamic;
+    circle.desc.radius = 0.4f;
+    circle.x = x;
+    circle.y = y;
+    circle.vx = vx;
+    circle.vy = vy;
+    return world.spawnBody(circle);
+  };
+  auto poseOf = [](PhysicsWorld& world, std::uint32_t id, float& x, float& y) {
+    std::vector<BodyDynamicState> states;
+    world.captureDynamicState(states);
+    for (const BodyDynamicState& state : states) {
+      if (state.id == id) {
+        x = state.x;
+        y = state.y;
+        return true;
+      }
+    }
+    return false;
+  };
+  auto stepFor = [](PhysicsWorld& world, int steps) {
+    for (int i = 0; i < steps; ++i) {
+      world.step(1.0f / 320.0f, 4);
+    }
+  };
+
+  const std::uint32_t floorId = dropCircle(empty, 0.0f, 2.0f, 0.0f, 0.0f);
+  if (floorId == 0) {
+    return fail("floor spawn");
+  }
+  stepFor(empty, 320 * 3);
+  float floorX = 0.0f;
+  float floorY = 0.0f;
+  if (!poseOf(empty, floorId, floorX, floorY) || floorY < 0.35f || floorY > 0.55f) {
+    return fail("bottom wall did not hold the body");
+  }
+
+  empty.destroyBody(floorId);
+  const std::uint32_t leftId = dropCircle(empty, -18.5f, 2.0f, -12.0f, 0.0f);
+  stepFor(empty, 320 * 2);
+  float leftX = 0.0f;
+  float leftY = 0.0f;
+  if (leftId == 0 || !poseOf(empty, leftId, leftX, leftY) || leftX < -19.7f) {
+    return fail("left wall did not hold the body");
+  }
+  empty.destroyBody(leftId);
+  const std::uint32_t rightId = dropCircle(empty, 18.5f, 2.0f, 12.0f, 0.0f);
+  stepFor(empty, 320 * 2);
+  float rightX = 0.0f;
+  float rightY = 0.0f;
+  if (rightId == 0 || !poseOf(empty, rightId, rightX, rightY) || rightX > 19.7f) {
+    return fail("right wall did not hold the body");
+  }
+  empty.destroyBody(rightId);
+  empty.setGravity(0.0f);
+  const std::uint32_t topId = dropCircle(empty, 0.0f, 18.5f, 0.0f, 12.0f);
+  stepFor(empty, 320 * 2);
+  float topX = 0.0f;
+  float topY = 0.0f;
+  if (topId == 0 || !poseOf(empty, topId, topX, topY) || topY > 19.7f) {
+    return fail("top wall did not hold the body");
+  }
+
+  PhysicsWorld openWorld;
+  openWorld.createEmpty(params);
+  SceneWalls openWalls = allWallsEnabled();
+  openWalls.bottom = false;
+  openWalls.left = false;
+  openWalls.right = false;
+  openWalls.top = false;
+  openWorld.configureWorld(boundsFromWorldSize(40.0f, 20.0f), openWalls);
+  openWorld.loadEmptyScene();
+  const std::uint32_t fallId = dropCircle(openWorld, 0.0f, 1.0f, 0.0f, 0.0f);
+  stepFor(openWorld, 320 * 2);
+  float fallX = 0.0f;
+  float fallY = 0.0f;
+  if (fallId == 0 || !poseOf(openWorld, fallId, fallX, fallY) || fallY > -1.0f) {
+    return fail("disabled bottom wall blocked the body");
+  }
+  openWorld.destroyBody(fallId);
+  const std::uint32_t escapeLeft = dropCircle(openWorld, -19.2f, 2.0f, -8.0f, 0.0f);
+  openWorld.setGravity(0.0f);
+  stepFor(openWorld, 320);
+  float escapeX = 0.0f;
+  float escapeY = 0.0f;
+  if (escapeLeft == 0 || !poseOf(openWorld, escapeLeft, escapeX, escapeY) || escapeX > -20.2f) {
+    return fail("disabled left wall blocked the body");
+  }
+
+  SceneCapture legacy;
+  legacy.bounds = {-16.0f, -2.0f, 16.0f, 16.0f};
+  legacy.params = params;
+  PhysicsWorld compat;
+  compat.createEmpty(params);
+  if (!compat.loadScene(legacy) || compat.walls().left || compat.walls().right || compat.walls().bottom || compat.walls().top) {
+    return fail("legacy scene gained physical walls");
+  }
+  if (!compat.loadScene(sizedCapture) || !compat.walls().bottom || compat.staticBodies().size() != sizedCapture.bodies.size()) {
+    return fail("world reload duplicated or lost walls");
+  }
+
+  Simulation worldSim;
+  worldSim.start();
+  std::this_thread::sleep_for(std::chrono::milliseconds(40));
+  SceneWalls resetWalls = allWallsEnabled();
+  resetWalls.top = false;
+  worldSim.newEmptyScene(30.0f, 12.0f, resetWalls);
+  worldSim.setPaused(true);
+  std::this_thread::sleep_for(std::chrono::milliseconds(40));
+  const SceneCapture created = worldSim.captureScene();
+  if (std::fabs(created.bounds.minX + 15.0f) > 1.0e-4f || std::fabs(created.bounds.maxY - 12.0f) > 1.0e-4f || created.walls.top ||
+      !created.walls.bottom || !created.bodies.empty()) {
+    worldSim.stop();
+    return fail("new world config");
+  }
+  const auto worldBytes = worldSim.copySnapshotBytes();
+  const auto* worldHeader = reinterpret_cast<const SnapshotHeader*>(worldBytes.data());
+  if (!worldHeader || worldHeader->bodyCount != 0 || (worldHeader->flags & 8u) != 0 || (worldHeader->flags & 4u) == 0) {
+    worldSim.stop();
+    return fail("snapshot wall flags or body count");
+  }
+  worldSim.resetScene();
+  std::this_thread::sleep_for(std::chrono::milliseconds(40));
+  const SceneCapture resetCapture = worldSim.captureScene();
+  if (std::fabs(resetCapture.bounds.maxX - 15.0f) > 1.0e-4f || resetCapture.walls.top || !resetCapture.walls.left) {
+    worldSim.stop();
+    return fail("reset lost world config");
+  }
+  worldSim.stop();
+
   std::cout << "physim_core_test ok: " << dynamicCount << " dynamic bodies, contacts=" << header->contactCount
             << ", workers_auto=" << hardwareWorkerHint() << "\n";
   return 0;

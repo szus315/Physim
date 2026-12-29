@@ -27,6 +27,7 @@ struct SceneBodyRecord {
 
 struct SceneCapture {
   SceneBounds bounds{};
+  SceneWalls walls{};
   SimulationParams params{};
   std::vector<SceneBodyRecord> bodies;
 };

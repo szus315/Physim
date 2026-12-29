@@ -86,7 +86,8 @@ const api = {
   getVisualStatus: (): Promise<string> => ipcRenderer.invoke('physim:getVisualStatus'),
   getLaunchMode: (): Promise<{ visual: boolean; suite: string }> => ipcRenderer.invoke('physim:getLaunchMode'),
   getSession: (): Promise<unknown> => ipcRenderer.invoke('physim:getSession'),
-  newScene: (): Promise<unknown> => ipcRenderer.invoke('physim:newScene'),
+  newScene: (config?: { width: number; height: number; left: boolean; right: boolean; bottom: boolean; top: boolean }): Promise<unknown> =>
+    ipcRenderer.invoke('physim:newScene', config),
   openDemoScene: (): Promise<unknown> => ipcRenderer.invoke('physim:openDemoScene'),
   openScene: (filePath?: string): Promise<unknown> => ipcRenderer.invoke('physim:openScene', filePath),
   saveScene: (camera: { x: number; y: number; pixelsPerMeter: number }, saveAs: boolean, currentPath: string | null): Promise<unknown> =>

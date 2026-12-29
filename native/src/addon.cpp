@@ -361,7 +361,14 @@ Napi::Object captureToJs(Napi::Env env, const physim::SceneCapture& capture) {
   bounds.Set("minY", capture.bounds.minY);
   bounds.Set("maxX", capture.bounds.maxX);
   bounds.Set("maxY", capture.bounds.maxY);
+  Napi::Object walls = Napi::Object::New(env);
+  walls.Set("left", capture.walls.left);
+  walls.Set("right", capture.walls.right);
+  walls.Set("bottom", capture.walls.bottom);
+  walls.Set("top", capture.walls.top);
+  bounds.Set("walls", walls);
   root.Set("bounds", bounds);
+  root.Set("walls", walls);
 
   Napi::Object params = Napi::Object::New(env);
   params.Set("physicsHz", capture.params.physicsHz);
@@ -492,6 +499,14 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
       !(capture.bounds.minY < capture.bounds.maxY)) {
     return false;
   }
+  const Napi::Value wallsValue = root.Has("walls") ? root.Get("walls") : bounds.Get("walls");
+  if (wallsValue.IsObject()) {
+    const Napi::Object walls = wallsValue.As<Napi::Object>();
+    capture.walls.left = boolField(walls, "left", false);
+    capture.walls.right = boolField(walls, "right", false);
+    capture.walls.bottom = boolField(walls, "bottom", false);
+    capture.walls.top = boolField(walls, "top", false);
+  }
   const Napi::Object params = root.Get("simulation").As<Napi::Object>();
   if (!numberField(params, "physicsHz", capture.params.physicsHz, capture.params.physicsHz) ||
       !numberField(params, "timeScale", capture.params.timeScale, capture.params.timeScale) ||
@@ -587,6 +602,22 @@ Napi::Value LoadScene(const Napi::CallbackInfo& info) {
 }
 
 Napi::Value NewEmptyScene(const Napi::CallbackInfo& info) {
+  if (info.Length() > 0 && info[0].IsObject()) {
+    const Napi::Object config = info[0].As<Napi::Object>();
+    float width = physim::kDefaultWorldWidth;
+    float height = physim::kDefaultWorldHeight;
+    if (!numberField(config, "width", width, width) || !numberField(config, "height", height, height) ||
+        !physim::worldSizeValid(width, height)) {
+      return info.Env().Undefined();
+    }
+    physim::SceneWalls walls = physim::allWallsEnabled();
+    walls.left = boolField(config, "left", true);
+    walls.right = boolField(config, "right", true);
+    walls.bottom = boolField(config, "bottom", true);
+    walls.top = boolField(config, "top", true);
+    sim().newEmptyScene(width, height, walls);
+    return info.Env().Undefined();
+  }
   sim().newEmptyScene();
   return info.Env().Undefined();
 }

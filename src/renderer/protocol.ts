@@ -55,6 +55,10 @@ export interface SnapshotHeader {
   boundsMinY: number;
   boundsMaxX: number;
   boundsMaxY: number;
+  wallLeft: boolean;
+  wallRight: boolean;
+  wallBottom: boolean;
+  wallTop: boolean;
   droppedStepsInterval: number;
   backlogSteps: number;
 }
@@ -155,6 +159,7 @@ export function parseSnapshot(data: ArrayBuffer | Uint8Array): Snapshot {
   if (magic !== SNAPSHOT_MAGIC) {
     throw new Error('invalid snapshot magic');
   }
+  const wallFlags = view.getUint32(28, true);
   const header: SnapshotHeader = {
     sequence: Number(view.getBigUint64(8, true)),
     bodyCount: view.getUint32(16, true),
@@ -182,6 +187,10 @@ export function parseSnapshot(data: ArrayBuffer | Uint8Array): Snapshot {
     boundsMinY: view.getFloat32(112, true),
     boundsMaxX: view.getFloat32(116, true),
     boundsMaxY: view.getFloat32(120, true),
+    wallLeft: (wallFlags & 1) !== 0,
+    wallRight: (wallFlags & 2) !== 0,
+    wallBottom: (wallFlags & 4) !== 0,
+    wallTop: (wallFlags & 8) !== 0,
     droppedStepsInterval: view.getUint32(124, true),
     backlogSteps: view.getUint32(128, true),
   };

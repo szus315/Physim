@@ -91,6 +91,22 @@ if (roundTrip.document.bodies[0].x !== 1.5 || roundTrip.document.camera.pixelsPe
 if (roundTrip.document.simulation.gravity !== 9.81) {
   fail('simulation settings');
 }
+if (roundTrip.document.walls.left || roundTrip.document.walls.bottom) {
+  fail('legacy capture gained walls');
+}
+const legacy = structuredClone(document);
+delete legacy.walls;
+const legacyLoaded = loadSceneText(JSON.stringify(legacy));
+if (!legacyLoaded.ok || legacyLoaded.document.walls.left || legacyLoaded.document.walls.top) {
+  fail('legacy file without walls');
+}
+const walled = structuredClone(document);
+walled.bounds = { minX: -50, minY: 0, maxX: 50, maxY: 60 };
+walled.walls = { left: true, right: true, bottom: true, top: false };
+const walledRoundTrip = loadSceneText(serializeScene(walled));
+if (!walledRoundTrip.ok || !walledRoundTrip.document.walls.left || walledRoundTrip.document.walls.top || walledRoundTrip.document.bounds.maxY !== 60) {
+  fail('world config round trip');
+}
 
 const corrupt = loadSceneText('{');
 if (corrupt.ok) {
@@ -216,8 +232,17 @@ try {
       current = structuredClone(capture);
       return true;
     },
-    newEmptyScene: () => {
-      current = { ...structuredClone(sampleCapture), bodies: [] };
+    newEmptyScene: (config) => {
+      current = {
+        ...structuredClone(sampleCapture),
+        bodies: [],
+        bounds: config
+          ? { minX: -config.width / 2, minY: 0, maxX: config.width / 2, maxY: config.height }
+          : { minX: -50, minY: 0, maxX: 50, maxY: 60 },
+        walls: config
+          ? { left: config.left, right: config.right, bottom: config.bottom, top: config.top }
+          : { left: true, right: true, bottom: true, top: true },
+      };
     },
     loadDemoScene: () => {
       current = structuredClone(sampleCapture);

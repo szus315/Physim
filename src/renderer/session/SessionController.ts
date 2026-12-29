@@ -12,6 +12,8 @@ export interface SessionView {
   lastManualSavePath: string | null;
   error: string;
   paused: boolean;
+  restored: boolean;
+  firstLaunch: boolean;
   camera: SceneCameraState;
   simulation: SessionBootstrap['simulation'];
 }
@@ -27,6 +29,8 @@ export class SessionController {
     lastManualSavePath: null,
     error: '',
     paused: false,
+    restored: false,
+    firstLaunch: false,
     camera: { x: 0, y: 6.4, pixelsPerMeter: 42 },
     simulation: null,
   };
@@ -50,8 +54,11 @@ export class SessionController {
     }
   }
 
-  async newScene(onChange: (view: SessionView) => void): Promise<SessionView> {
-    const bootstrap = await window.physim.newScene();
+  async newScene(
+    onChange: (view: SessionView) => void,
+    config?: { width: number; height: number; left: boolean; right: boolean; bottom: boolean; top: boolean },
+  ): Promise<SessionView> {
+    const bootstrap = await window.physim.newScene(config);
     this.applyBootstrap(bootstrap);
     onChange(this.view);
     return this.view;
@@ -126,6 +133,8 @@ export class SessionController {
       lastManualSavePath: bootstrap.lastManualSavePath,
       error: bootstrap.error,
       paused: bootstrap.paused,
+      restored: bootstrap.restored,
+      firstLaunch: bootstrap.firstLaunch,
       camera: bootstrap.camera,
       simulation: bootstrap.simulation,
     };

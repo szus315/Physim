@@ -42,6 +42,7 @@ struct PhysicsWorld::Impl {
   b2WorldId worldId = b2_nullWorldId;
   std::vector<b2BodyId> bodies;
   std::unordered_map<std::uint32_t, std::size_t> idToIndex;
+  b2BodyId walls[4] = {b2_nullBodyId, b2_nullBodyId, b2_nullBodyId, b2_nullBodyId};
   b2BodyId mouseBodyId = b2_nullBodyId;
   b2JointId mouseJointId = b2_nullJointId;
   b2BodyId grabbedBodyId = b2_nullBodyId;
@@ -78,6 +79,7 @@ void PhysicsWorld::createEmpty(const SimulationParams& params) {
 
 void PhysicsWorld::destroy() {
   pointerUp();
+  destroyWalls();
   if (B2_IS_NON_NULL(impl_->worldId)) {
     b2DestroyWorld(impl_->worldId);
     impl_->worldId = b2_nullWorldId;
@@ -106,11 +108,13 @@ void PhysicsWorld::clearBodies() {
 void PhysicsWorld::adoptScene(const DemoSceneResult& scene) {
   staticBodies_ = scene.bodies;
   bounds_ = scene.bounds;
+  walls_ = {};
   impl_->bodies = scene.bodyIds;
   impl_->idToIndex.clear();
   for (std::size_t i = 0; i < staticBodies_.size(); ++i) {
     impl_->idToIndex[staticBodies_[i].id] = i;
   }
+  rebuildWalls();
 }
 
 void PhysicsWorld::rebuildDemoScene() {
@@ -122,10 +126,63 @@ void PhysicsWorld::rebuildDemoScene() {
   syncNextBodyId();
 }
 
+void PhysicsWorld::configureWorld(const SceneBounds& bounds, const SceneWalls& walls) {
+  bounds_ = bounds;
+  walls_ = walls;
+  rebuildWalls();
+}
+
 void PhysicsWorld::loadEmptyScene() {
   clearBodies();
-  bounds_ = {-16.0f, -2.0f, 16.0f, 16.0f};
   nextBodyId_ = 1;
+  rebuildWalls();
+}
+
+void PhysicsWorld::destroyWalls() {
+  if (!impl_) {
+    return;
+  }
+  for (b2BodyId& wall : impl_->walls) {
+    if (B2_IS_NON_NULL(wall) && b2Body_IsValid(wall)) {
+      b2DestroyBody(wall);
+    }
+    wall = b2_nullBodyId;
+  }
+}
+
+void PhysicsWorld::rebuildWalls() {
+  destroyWalls();
+  if (B2_IS_NULL(impl_->worldId)) {
+    return;
+  }
+  const float width = bounds_.maxX - bounds_.minX;
+  const float height = bounds_.maxY - bounds_.minY;
+  if (!(width > 0.0f) || !(height > 0.0f)) {
+    return;
+  }
+  const float thickness = 2.0f;
+  const float cx = (bounds_.minX + bounds_.maxX) * 0.5f;
+  const float cy = (bounds_.minY + bounds_.maxY) * 0.5f;
+  const bool enabled[4] = {walls_.left, walls_.right, walls_.bottom, walls_.top};
+  const float posX[4] = {bounds_.minX - thickness * 0.5f, bounds_.maxX + thickness * 0.5f, cx, cx};
+  const float posY[4] = {cy, cy, bounds_.minY - thickness * 0.5f, bounds_.maxY + thickness * 0.5f};
+  const float halfW[4] = {thickness * 0.5f, thickness * 0.5f, width * 0.5f + thickness, width * 0.5f + thickness};
+  const float halfH[4] = {height * 0.5f, height * 0.5f, thickness * 0.5f, thickness * 0.5f};
+  for (int i = 0; i < 4; ++i) {
+    if (!enabled[i]) {
+      continue;
+    }
+    b2BodyDef bodyDef = b2DefaultBodyDef();
+    bodyDef.type = b2_staticBody;
+    bodyDef.position = {posX[i], posY[i]};
+    const b2BodyId bodyId = b2CreateBody(impl_->worldId, &bodyDef);
+    b2ShapeDef shapeDef = b2DefaultShapeDef();
+    shapeDef.material.friction = 0.7f;
+    shapeDef.material.restitution = 0.05f;
+    const b2Polygon box = b2MakeBox(halfW[i], halfH[i]);
+    b2CreatePolygonShape(bodyId, &shapeDef, &box);
+    impl_->walls[i] = bodyId;
+  }
 }
 
 const BodyStaticDesc* PhysicsWorld::findStaticBody(std::uint32_t id) const {
@@ -153,6 +210,7 @@ void PhysicsWorld::refreshStaticMaterials() {
 
 void PhysicsWorld::captureScene(SceneCapture& out) const {
   out.bounds = bounds_;
+  out.walls = walls_;
   out.bodies.clear();
   out.bodies.reserve(staticBodies_.size());
   for (std::size_t i = 0; i < staticBodies_.size(); ++i) {
@@ -292,16 +350,19 @@ bool PhysicsWorld::loadScene(const SceneCapture& scene) {
   pointerUp();
   clearBodies();
   bounds_ = scene.bounds;
+  walls_ = scene.walls;
   staticBodies_.reserve(scene.bodies.size());
   impl_->bodies.reserve(scene.bodies.size());
 
   for (const SceneBodyRecord& record : scene.bodies) {
     if (!addBody(record)) {
       clearBodies();
+      rebuildWalls();
       return false;
     }
   }
   syncNextBodyId();
+  rebuildWalls();
   return true;
 }
 

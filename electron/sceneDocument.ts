@@ -47,12 +47,20 @@ export interface SceneBodyDocument {
   awake: boolean;
 }
 
+export interface SceneWalls {
+  left: boolean;
+  right: boolean;
+  bottom: boolean;
+  top: boolean;
+}
+
 export interface SceneDocument {
   format: typeof SCENE_FORMAT;
   formatVersion: number;
   id: string;
   name: string;
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
+  walls: SceneWalls;
   simulation: SceneSimulation;
   camera: SceneCamera;
   bodies: SceneBodyDocument[];
@@ -62,7 +70,8 @@ export interface SceneDocument {
 }
 
 export interface NativeSceneCapture {
-  bounds: { minX: number; minY: number; maxX: number; maxY: number };
+  bounds: { minX: number; minY: number; maxX: number; maxY: number; walls?: SceneWalls };
+  walls?: SceneWalls;
   simulation: SceneSimulation;
   bodies: Array<{
     id: number;
@@ -132,7 +141,18 @@ export function documentFromCapture(
     formatVersion: SCENE_FORMAT_VERSION,
     id: meta.id,
     name: meta.name,
-    bounds: { ...capture.bounds },
+    bounds: {
+      minX: capture.bounds.minX,
+      minY: capture.bounds.minY,
+      maxX: capture.bounds.maxX,
+      maxY: capture.bounds.maxY,
+    },
+    walls: {
+      left: Boolean(capture.walls?.left ?? capture.bounds.walls?.left),
+      right: Boolean(capture.walls?.right ?? capture.bounds.walls?.right),
+      bottom: Boolean(capture.walls?.bottom ?? capture.bounds.walls?.bottom),
+      top: Boolean(capture.walls?.top ?? capture.bounds.walls?.top),
+    },
     simulation: { ...capture.simulation },
     camera: { ...meta.camera },
     bodies: capture.bodies.map((body) => ({
@@ -170,7 +190,11 @@ export function documentFromCapture(
 
 export function captureFromDocument(document: SceneDocument): NativeSceneCapture {
   return {
-    bounds: { ...document.bounds },
+    bounds: {
+      ...document.bounds,
+      walls: { ...document.walls },
+    },
+    walls: { ...document.walls },
     simulation: { ...document.simulation },
     bodies: document.bodies.map((body) => ({
       id: body.id,
@@ -252,6 +276,29 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
     !(bounds.minY < bounds.maxY)
   ) {
     errors.push('Некорректные границы сцены.');
+  }
+  const wallsRaw = raw.walls as Record<string, unknown> | undefined;
+  const walls: SceneWalls = {
+    left: false,
+    right: false,
+    bottom: false,
+    top: false,
+  };
+  if (wallsRaw !== undefined) {
+    if (
+      typeof wallsRaw !== 'object' ||
+      typeof wallsRaw.left !== 'boolean' ||
+      typeof wallsRaw.right !== 'boolean' ||
+      typeof wallsRaw.bottom !== 'boolean' ||
+      typeof wallsRaw.top !== 'boolean'
+    ) {
+      errors.push('Некорректные физические границы.');
+    } else {
+      walls.left = wallsRaw.left;
+      walls.right = wallsRaw.right;
+      walls.bottom = wallsRaw.bottom;
+      walls.top = wallsRaw.top;
+    }
   }
   const simulation = raw.simulation as Record<string, unknown> | undefined;
   if (
@@ -413,6 +460,7 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
         maxX: Number(bounds?.maxX),
         maxY: Number(bounds?.maxY),
       },
+      walls,
       simulation: {
         physicsHz: Number(simulation?.physicsHz),
         timeScale: Number(simulation?.timeScale),

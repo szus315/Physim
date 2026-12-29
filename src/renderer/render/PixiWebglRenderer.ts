@@ -22,6 +22,7 @@ export class PixiWebglRenderer {
   private app: Application | null = null;
   private readonly world = new Container();
   private readonly grid = new Graphics();
+  private readonly worldFrame = new Graphics();
   private readonly overlay = new Graphics();
   private readonly shapes = new ShapeBatch();
   private cssWidth = 1;
@@ -71,6 +72,7 @@ export class PixiWebglRenderer {
     this.canvas = app.canvas as HTMLCanvasElement;
     host.replaceChildren(this.canvas);
     app.stage.addChild(this.grid);
+    app.stage.addChild(this.worldFrame);
     app.stage.addChild(this.world);
     this.world.addChild(this.shapes.root);
     app.stage.addChild(this.overlay);
@@ -113,8 +115,11 @@ export class PixiWebglRenderer {
     }
     const overlayKey = this.overlayKey(snapshot, editor);
     const snapshotChanged = !snapshot || snapshot.header.sequence !== this.lastSnapshotSequence;
+    const worldKey = snapshot
+      ? `${snapshot.header.boundsMinX}:${snapshot.header.boundsMinY}:${snapshot.header.boundsMaxX}:${snapshot.header.boundsMaxY}:${snapshot.header.wallLeft ? 1 : 0}${snapshot.header.wallRight ? 1 : 0}${snapshot.header.wallBottom ? 1 : 0}${snapshot.header.wallTop ? 1 : 0}`
+      : '';
     const cameraChanged =
-      this.cameraKey !== `${camera.x}:${camera.y}:${camera.pixelsPerMeter}:${this.cssWidth}:${this.cssHeight}`;
+      this.cameraKey !== `${camera.x}:${camera.y}:${camera.pixelsPerMeter}:${this.cssWidth}:${this.cssHeight}:${worldKey}`;
     const overlayChanged = overlayKey !== this.lastOverlayKey;
     const sizeChanged = this.cssWidth !== this.lastDrawWidth || this.cssHeight !== this.lastDrawHeight;
     const staticChanged =
@@ -127,6 +132,7 @@ export class PixiWebglRenderer {
     this.syncCamera(camera);
     this.shapes.setPixelsPerMeter(camera.pixelsPerMeter);
     this.syncGrid(camera);
+    this.syncWorldFrame(camera, snapshot);
     if (snapshot) {
       this.syncStaticBodies(staticBodies, snapshot.header.staticGeneration, propertyRevision);
     }
@@ -230,11 +236,6 @@ export class PixiWebglRenderer {
   }
 
   private syncGrid(camera: Camera): void {
-    const key = `${camera.x}:${camera.y}:${camera.pixelsPerMeter}:${this.cssWidth}:${this.cssHeight}`;
-    if (key === this.cameraKey) {
-      return;
-    }
-    this.cameraKey = key;
     const width = this.cssWidth;
     const height = this.cssHeight;
     const topLeft = camera.screenToWorld(0, 0, width, height);
@@ -272,6 +273,54 @@ export class PixiWebglRenderer {
     this.grid.moveTo(origin.x, 0);
     this.grid.lineTo(origin.x, height);
     this.grid.stroke();
+  }
+
+  private syncWorldFrame(camera: Camera, snapshot: Snapshot | null): void {
+    const worldKey = snapshot
+      ? `${snapshot.header.boundsMinX}:${snapshot.header.boundsMinY}:${snapshot.header.boundsMaxX}:${snapshot.header.boundsMaxY}:${snapshot.header.wallLeft ? 1 : 0}${snapshot.header.wallRight ? 1 : 0}${snapshot.header.wallBottom ? 1 : 0}${snapshot.header.wallTop ? 1 : 0}`
+      : '';
+    this.cameraKey = `${camera.x}:${camera.y}:${camera.pixelsPerMeter}:${this.cssWidth}:${this.cssHeight}:${worldKey}`;
+    this.worldFrame.clear();
+    if (!snapshot) {
+      return;
+    }
+    const width = this.cssWidth;
+    const height = this.cssHeight;
+    const header = snapshot.header;
+    const topLeft = camera.worldToScreen(header.boundsMinX, header.boundsMaxY, width, height);
+    const bottomRight = camera.worldToScreen(header.boundsMaxX, header.boundsMinY, width, height);
+    const left = Math.min(topLeft.x, bottomRight.x);
+    const right = Math.max(topLeft.x, bottomRight.x);
+    const top = Math.min(topLeft.y, bottomRight.y);
+    const bottom = Math.max(topLeft.y, bottomRight.y);
+    this.worldFrame.rect(0, 0, width, Math.max(0, top));
+    this.worldFrame.rect(0, Math.min(height, bottom), width, Math.max(0, height - bottom));
+    this.worldFrame.rect(0, Math.max(0, top), Math.max(0, left), Math.max(0, Math.min(height, bottom) - Math.max(0, top)));
+    this.worldFrame.rect(Math.min(width, right), Math.max(0, top), Math.max(0, width - right), Math.max(0, Math.min(height, bottom) - Math.max(0, top)));
+    this.worldFrame.fill({ color: 0x07090d, alpha: 0.42 });
+    this.worldFrame.setStrokeStyle({ width: 1, color: 0x8ea0b8, alpha: 0.45 });
+    this.worldFrame.rect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+    this.worldFrame.stroke();
+    const drawWall = (x1: number, y1: number, x2: number, y2: number): void => {
+      this.worldFrame.moveTo(x1, y1);
+      this.worldFrame.lineTo(x2, y2);
+    };
+    this.worldFrame.setStrokeStyle({ width: 3, color: 0x9ec8f0, alpha: 0.95 });
+    if (header.wallLeft) {
+      drawWall(left, top, left, bottom);
+    }
+    if (header.wallRight) {
+      drawWall(right, top, right, bottom);
+    }
+    if (header.wallBottom) {
+      drawWall(left, bottom, right, bottom);
+    }
+    if (header.wallTop) {
+      drawWall(left, top, right, top);
+    }
+    if (header.wallLeft || header.wallRight || header.wallBottom || header.wallTop) {
+      this.worldFrame.stroke();
+    }
   }
 
   private syncStaticBodies(staticBodies: StaticBody[], generation: number, propertyRevision?: number): void {

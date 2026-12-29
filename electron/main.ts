@@ -72,7 +72,7 @@ type NativeAddon = {
   getVisualStatus: () => string;
   captureScene: () => NativeSceneCapture;
   loadScene: (capture: NativeSceneCapture) => boolean;
-  newEmptyScene: () => void;
+  newEmptyScene: (config?: { width: number; height: number; left: boolean; right: boolean; bottom: boolean; top: boolean }) => void;
   loadDemoScene: () => void;
   isPaused: () => boolean;
 };

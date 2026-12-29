@@ -65,10 +65,14 @@ function makeHeader(partial: Partial<SnapshotHeader> = {}): SnapshotHeader {
     grabY: 0,
     cursorX: 0,
     cursorY: 0,
-    boundsMinX: -8,
-    boundsMinY: -4,
-    boundsMaxX: 8,
-    boundsMaxY: 8,
+    boundsMinX: -80,
+    boundsMinY: -80,
+    boundsMaxX: 80,
+    boundsMaxY: 80,
+    wallLeft: false,
+    wallRight: false,
+    wallBottom: false,
+    wallTop: false,
     droppedStepsInterval: 0,
     backlogSteps: 0,
     ...partial,
@@ -183,6 +187,57 @@ function isBodyPixel(r: number, g: number, b: number): boolean {
 
 function isGrabPixel(r: number, g: number, b: number): boolean {
   return r > 200 && g > 170 && b < 180;
+}
+
+function almost(a: number, b: number, eps = 1e-4): boolean {
+  return Math.abs(a - b) <= eps;
+}
+
+function checkCameraLimits(): void {
+  const camera = new Camera();
+  camera.fitBounds(-50, 0, 50, 60, 1280, 720);
+  if (!almost(camera.pixelsPerMeter, camera.minPixelsPerMeter())) {
+    fail('fit scale is not the max zoom-out');
+  }
+  if (!almost(camera.x, 0) || !almost(camera.y, 30)) {
+    fail('fit did not center the world');
+  }
+
+  camera.pixelsPerMeter = 42;
+  camera.setViewport(1280, 720);
+  camera.setWorldBounds(-50, 0, 50, 60);
+  camera.x = 1000;
+  camera.y = 1000;
+  camera.constrain();
+  const viewW = 1280 / 42;
+  const viewH = 720 / 42;
+  const maxX = 50 - viewW * 0.5 + viewW * 0.15;
+  const maxY = 60 - viewH * 0.5 + viewH * 0.15;
+  if (camera.x > maxX + 1e-4 || camera.y > maxY + 1e-4) {
+    fail('camera pan limits');
+  }
+
+  camera.x = 0;
+  camera.y = 30;
+  const before = camera.screenToWorld(900, 200, 1280, 720);
+  camera.zoomAt(900, 200, 1280, 720, 1.12);
+  const after = camera.screenToWorld(900, 200, 1280, 720);
+  if (Math.hypot(before.x - after.x, before.y - after.y) > 0.05) {
+    fail('cursor zoom lost the pointer when bounds allow');
+  }
+
+  camera.pixelsPerMeter = 4;
+  camera.setViewport(800, 600);
+  camera.setWorldBounds(-10, 0, 10, 8);
+  if (!almost(camera.x, 0) || !almost(camera.y, 4)) {
+    fail('oversized viewport did not center the world');
+  }
+
+  camera.fitBounds(-50, 0, 50, 60, 1280, 720);
+  camera.setViewport(640, 360);
+  if (camera.pixelsPerMeter + 1e-4 < camera.minPixelsPerMeter()) {
+    fail('resize did not keep zoom-out limit');
+  }
 }
 
 function checkMathTransforms(camera: Camera, width: number, height: number): void {
@@ -435,6 +490,7 @@ async function main(): Promise<void> {
   const camera = new Camera();
   camera.pixelsPerMeter = 72;
   checkMathTransforms(camera, renderer.size.width, renderer.size.height);
+  checkCameraLimits();
 
   let generation = 1;
   const cases: Array<{ label: string; body: StaticBody; pose: DynamicBody }> = [];

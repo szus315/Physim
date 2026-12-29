@@ -57,7 +57,7 @@ export interface SessionBootstrap {
 export interface NativeSceneApi {
   captureScene: () => NativeSceneCapture;
   loadScene: (capture: NativeSceneCapture) => boolean;
-  newEmptyScene: () => void;
+  newEmptyScene: (config?: { width: number; height: number; left: boolean; right: boolean; bottom: boolean; top: boolean }) => void;
   loadDemoScene: () => void;
   setPaused: (paused: boolean) => void;
   isPaused: () => boolean;
@@ -231,8 +231,8 @@ export class SceneSession {
     return parsed;
   }
 
-  async newScene(): Promise<SessionBootstrap> {
-    this.native.newEmptyScene();
+  async newScene(config?: { width: number; height: number; left: boolean; right: boolean; bottom: boolean; top: boolean }): Promise<SessionBootstrap> {
+    this.native.newEmptyScene(config);
     this.native.setPaused(true);
     this.state.sceneId = randomUUID();
     this.state.sceneName = 'Новая сцена';
@@ -374,6 +374,7 @@ export class SceneSession {
   private autosaveKey(document: SceneDocument): string {
     return JSON.stringify({
       bounds: document.bounds,
+      walls: document.walls,
       simulation: document.simulation,
       camera: document.camera,
       bodies: document.bodies,

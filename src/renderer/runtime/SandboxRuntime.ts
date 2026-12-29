@@ -82,6 +82,7 @@ export class SandboxRuntime {
       this.visualMode = false;
     }
     await this.renderer.mount(host);
+    this.camera.setViewport(this.renderer.size.width, this.renderer.size.height);
     this.previewLabelEl = document.createElement('div');
     this.previewLabelEl.className = 'preview-label';
     host.appendChild(this.previewLabelEl);
@@ -113,6 +114,7 @@ export class SandboxRuntime {
       onOpenScene: sessionHandlers.onOpenScene,
       onSaveScene: sessionHandlers.onSaveScene,
       onSaveSceneAs: sessionHandlers.onSaveSceneAs,
+      onResize: () => this.handleResize(),
     });
     this.onSceneReplace = sessionHandlers.onSceneReplace ?? null;
     this.input.attach();
@@ -163,7 +165,13 @@ export class SandboxRuntime {
     this.camera.x = camera.x;
     this.camera.y = camera.y;
     this.camera.pixelsPerMeter = camera.pixelsPerMeter;
+    this.syncCameraLimits();
     this.fitted = true;
+  }
+
+  handleResize(): void {
+    this.renderer.resize();
+    this.syncCameraLimits();
   }
 
   requestFit(): void {
@@ -218,13 +226,24 @@ export class SandboxRuntime {
     this.previewLabelEl.style.top = `${clientY - (rect?.top ?? 0) + 12}px`;
   }
 
+  private syncCameraLimits(): void {
+    const header = this.scene.snapshot?.header;
+    const size = this.renderer.size;
+    this.camera.setViewport(size.width, size.height);
+    if (header) {
+      this.camera.setWorldBounds(header.boundsMinX, header.boundsMinY, header.boundsMaxX, header.boundsMaxY);
+    } else {
+      this.camera.constrain();
+    }
+  }
+
   private applyFit(): void {
     const header = this.scene.snapshot?.header;
     const size = this.renderer.size;
     if (header) {
       this.camera.fitBounds(header.boundsMinX, header.boundsMinY, header.boundsMaxX, header.boundsMaxY, size.width, size.height);
     } else {
-      this.camera.fitBounds(-13.5, -1.6, 13.5, 15, size.width, size.height);
+      this.camera.fitBounds(-50, 0, 50, 60, size.width, size.height);
     }
     this.fitted = true;
   }
@@ -284,6 +303,7 @@ export class SandboxRuntime {
         }
       }
       if (!applied || !this.scene.snapshot) {
+        this.syncCameraLimits();
         this.renderer.draw(
           this.camera,
           this.scene.staticBodies,
@@ -301,13 +321,11 @@ export class SandboxRuntime {
         }
         const staticChanged =
           previousGeneration !== this.scene.staticGeneration || frame.staticScene !== null || frame.propertyUpdates.length > 0;
-        if (previousGeneration !== this.scene.staticGeneration) {
-          this.fitted = false;
-        }
         const snapshot = this.scene.snapshot;
         this.editor.paused = snapshot.header.paused;
         this.paused = snapshot.header.paused;
-        if (!this.fitted && snapshot.header.bodyCount > 0) {
+        this.syncCameraLimits();
+        if (!this.fitted) {
           this.applyFit();
         }
         this.renderer.draw(

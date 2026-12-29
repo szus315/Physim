@@ -28,6 +28,7 @@ class PhysicsWorld {
   void captureScene(SceneCapture& out) const;
   bool loadScene(const SceneCapture& scene);
   void loadEmptyScene();
+  void configureWorld(const SceneBounds& bounds, const SceneWalls& walls);
   std::uint32_t spawnBody(const SceneBodyRecord& record);
   bool destroyBody(std::uint32_t id);
   bool setBodyTransform(std::uint32_t id, float x, float y, float angle);
@@ -56,6 +57,7 @@ class PhysicsWorld {
   void refreshStaticMaterials();
   DragState dragState() const { return drag_; }
   SceneBounds bounds() const { return bounds_; }
+  SceneWalls walls() const { return walls_; }
   std::uint32_t contactCount() const;
   std::uint32_t awakeCount() const;
   std::uint32_t dynamicBodyCount() const;
@@ -71,11 +73,14 @@ class PhysicsWorld {
   void rebuildIdIndex();
   void syncNextBodyId();
   std::uint32_t allocateBodyId();
+  void destroyWalls();
+  void rebuildWalls();
   struct Impl;
   Impl* impl_ = nullptr;
   std::vector<BodyStaticDesc> staticBodies_;
   DragState drag_{};
-  SceneBounds bounds_{};
+  SceneBounds bounds_ = boundsFromWorldSize(kDefaultWorldWidth, kDefaultWorldHeight);
+  SceneWalls walls_ = allWallsEnabled();
   int workerCount_ = 1;
   std::uint32_t seed_ = kDemoSeed;
   std::uint32_t nextBodyId_ = 1;

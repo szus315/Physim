@@ -39,6 +39,7 @@ class Simulation {
   SceneCapture captureScene();
   bool loadScene(const SceneCapture& scene);
   void newEmptyScene();
+  void newEmptyScene(float width, float height, const SceneWalls& walls);
   void loadDemoScene();
 
   void pointerDown(float x, float y, std::uint32_t sceneEpoch = 0);
@@ -138,6 +139,7 @@ class Simulation {
     float x = 0.0f;
     float y = 0.0f;
     float angle = 0.0f;
+    SceneWalls walls{};
     std::uint32_t bodyId = 0;
     std::uint32_t sceneEpoch = 0;
     MaterialPatch material{};

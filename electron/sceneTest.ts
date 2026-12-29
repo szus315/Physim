@@ -278,6 +278,17 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     native.newEmptyScene();
     native.setPaused(true);
     await sleep(40);
+    const emptyCapture = native.captureScene() as unknown as NativeSceneCapture;
+    if (
+      Math.abs(emptyCapture.bounds.minX + 50) > 1e-3 ||
+      Math.abs(emptyCapture.bounds.maxX - 50) > 1e-3 ||
+      Math.abs(emptyCapture.bounds.minY) > 1e-3 ||
+      Math.abs(emptyCapture.bounds.maxY - 60) > 1e-3 ||
+      !emptyCapture.bounds.walls?.bottom ||
+      emptyCapture.bodies.length !== 0
+    ) {
+      throw new Error('empty world size or walls');
+    }
     const firstId = native.spawnBody({ shape: 0, kind: 0, x: 0, y: 2, radius: 0.3 });
     if (firstId <= 0 || !native.destroyBody(firstId)) {
       throw new Error('id reuse setup failed');

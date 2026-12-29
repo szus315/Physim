@@ -54,6 +54,15 @@ const defaultSystemDialogs: Record<'settings' | 'profiler', SystemDialogState> =
   profiler: { open: false, collapsed: false, x: 0, y: 128, z: 11 },
 };
 
+const defaultNewScene = {
+  width: 100,
+  height: 60,
+  left: true,
+  right: true,
+  bottom: true,
+  top: true,
+};
+
 function paramsFromSession(session: SessionView): SimulationUiParams {
   if (!session.simulation) {
     return defaultParams;
@@ -93,6 +102,8 @@ export function App() {
   const [contextId, setContextId] = useState<number | null>(null);
   const [systemDialogs, setSystemDialogs] = useState(defaultSystemDialogs);
   const [windows, setWindows] = useState<ObjectWindow[]>([]);
+  const [newSceneOpen, setNewSceneOpen] = useState(false);
+  const [newSceneDraft, setNewSceneDraft] = useState(defaultNewScene);
   const [hud, setHud] = useState<SandboxHudState>({
     fps: 0,
     frameMs: 0,
@@ -140,7 +151,29 @@ export function App() {
     setSession(view);
     setParams(paramsFromSession(view));
     runtimeRef.current?.applyCamera(view.camera);
+    if (view.firstLaunch) {
+      runtimeRef.current?.requestFit();
+    }
     runtimeRef.current?.setPaused(view.paused);
+  };
+
+  const openNewSceneDialog = (): void => {
+    setNewSceneDraft({ ...defaultNewScene });
+    setNewSceneOpen(true);
+    setMenu(null);
+  };
+
+  const confirmNewScene = (): void => {
+    const width = newSceneDraft.width;
+    const height = newSceneDraft.height;
+    if (!(width > 0) || !(height > 0) || width > 10000 || height > 10000) {
+      return;
+    }
+    setNewSceneOpen(false);
+    void sessionRef.current?.newScene((view) => {
+      applySession(view);
+      runtimeRef.current?.requestFit();
+    }, newSceneDraft);
   };
 
   const applySaveSession = (view: SessionView): void => {
@@ -162,7 +195,7 @@ export function App() {
     void runtime
       .start(host, setHud, {
         onNewScene: () => {
-          void sessionController.newScene(applySession);
+          openNewSceneDialog();
         },
         onOpenScene: () => {
           void sessionController.openScene(applySession);
@@ -370,7 +403,7 @@ export function App() {
       </div>
 
       <div id="files" className="float-panel">
-        <IconButton title="Новая сцена · Ctrl+N" onClick={() => sessionRef.current && void sessionRef.current.newScene(applySession)}>
+        <IconButton title="Новая сцена · Ctrl+N" onClick={() => openNewSceneDialog()}>
           {Icons.file}
         </IconButton>
         <IconButton title="Открыть · Ctrl+O" onClick={() => sessionRef.current && void sessionRef.current.openScene(applySession)}>
@@ -456,7 +489,7 @@ export function App() {
 
       {menu?.id === 'file' ? (
         <Menu x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
-          <MenuItem onSelect={() => void sessionRef.current?.newScene(applySession)} shortcut="Ctrl+N">
+          <MenuItem onSelect={() => openNewSceneDialog()} shortcut="Ctrl+N">
             Новая сцена
           </MenuItem>
           <MenuItem onSelect={() => void sessionRef.current?.openScene(applySession)} shortcut="Ctrl+O">
@@ -562,6 +595,63 @@ export function App() {
           </Submenu>
         </Menu>
       ) : null}
+
+      <FloatingDialog
+        windowId="new-scene"
+        title="Новая сцена"
+        open={newSceneOpen}
+        collapsed={false}
+        x={Math.max(12, Math.round(window.innerWidth * 0.5 - 140))}
+        y={96}
+        zIndex={30}
+        onClose={() => setNewSceneOpen(false)}
+        onToggleCollapse={() => undefined}
+        onFocus={() => undefined}
+        onMove={() => undefined}
+      >
+        <div className="field">
+          <label>Ширина мира</label>
+          <NumericInput
+            value={newSceneDraft.width}
+            min={0.1}
+            max={10000}
+            step={1}
+            onChange={(width) => setNewSceneDraft((current) => ({ ...current, width }))}
+          />
+          <span className="unit">м</span>
+        </div>
+        <div className="field">
+          <label>Высота мира</label>
+          <NumericInput
+            value={newSceneDraft.height}
+            min={0.1}
+            max={10000}
+            step={1}
+            onChange={(height) => setNewSceneDraft((current) => ({ ...current, height }))}
+          />
+          <span className="unit">м</span>
+        </div>
+        <Checkbox checked={newSceneDraft.bottom} onChange={(bottom) => setNewSceneDraft((current) => ({ ...current, bottom }))}>
+          Нижняя физическая граница
+        </Checkbox>
+        <Checkbox checked={newSceneDraft.top} onChange={(top) => setNewSceneDraft((current) => ({ ...current, top }))}>
+          Верхняя физическая граница
+        </Checkbox>
+        <Checkbox checked={newSceneDraft.left} onChange={(left) => setNewSceneDraft((current) => ({ ...current, left }))}>
+          Левая физическая граница
+        </Checkbox>
+        <Checkbox checked={newSceneDraft.right} onChange={(right) => setNewSceneDraft((current) => ({ ...current, right }))}>
+          Правая физическая граница
+        </Checkbox>
+        <div className="dialog-actions">
+          <button type="button" data-new-scene-confirm="" onClick={() => confirmNewScene()}>
+            Создать
+          </button>
+          <button type="button" data-new-scene-cancel="" onClick={() => setNewSceneOpen(false)}>
+            Отмена
+          </button>
+        </div>
+      </FloatingDialog>
 
       <FloatingDialog
         windowId="settings"
