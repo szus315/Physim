@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { formatUiNumber } from './formatNumber';
+import { formatUiGeometry, formatUiNumber } from './formatNumber';
 
 export function NumericInput({
   value,
@@ -7,19 +7,21 @@ export function NumericInput({
   max,
   step = 0.1,
   integer = false,
+  geometry = false,
   onChange,
 }: {
   value: number;
   min?: number;
   max?: number;
-  step?: number;
+  step?: number | 'any';
   integer?: boolean;
+  geometry?: boolean;
   onChange: (value: number) => void;
 }) {
   const [draft, setDraft] = useState(String(value));
   const [focused, setFocused] = useState(false);
   const [edited, setEdited] = useState(false);
-  const shown = formatUiNumber(value, integer || step >= 1);
+  const shown = geometry ? formatUiGeometry(value) : formatUiNumber(value, integer || (typeof step === 'number' && step >= 1));
 
   useEffect(() => {
     if (!focused) {
@@ -33,7 +35,7 @@ export function NumericInput({
       type="number"
       min={min}
       max={max}
-      step={step}
+      step={integer ? step : 'any'}
       value={focused ? draft : shown}
       onFocus={() => {
         setFocused(true);

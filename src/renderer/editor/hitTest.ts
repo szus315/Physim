@@ -119,6 +119,32 @@ function springHit(
   return distanceToSegment(worldX, worldY, endLeadX, endLeadY, bx, by) <= radius;
 }
 
+export function springAnchorHitRadius(pixelsPerMeter: number): number {
+  return 10 / Math.max(pixelsPerMeter, 1);
+}
+
+export function pickSpringAnchor(
+  joint: StaticJoint,
+  pose: { ax: number; ay: number; bx: number; by: number },
+  worldX: number,
+  worldY: number,
+  pixelsPerMeter: number,
+): 'A' | 'B' | null {
+  if (joint.kind !== 2) {
+    return null;
+  }
+  const radius = springAnchorHitRadius(pixelsPerMeter);
+  const distA = Math.hypot(worldX - pose.ax, worldY - pose.ay);
+  const distB = Math.hypot(worldX - pose.bx, worldY - pose.by);
+  if (distA <= radius && distA <= distB) {
+    return 'A';
+  }
+  if (distB <= radius) {
+    return 'B';
+  }
+  return null;
+}
+
 export function pickJoint(
   scene: SceneLookup,
   worldX: number,

@@ -10,6 +10,7 @@ export interface BodyPropertyUpdate {
   text?: string;
   radius?: number;
   limitRotation?: boolean;
+  collisionLayers?: number;
 }
 
 export interface PhysicsFrame {

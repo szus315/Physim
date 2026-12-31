@@ -845,6 +845,48 @@ bool PhysicsWorld::setJointProperties(std::uint32_t id, const JointPatch& patch,
   return true;
 }
 
+bool PhysicsWorld::setJointWorldAnchor(std::uint32_t id, bool first, float worldX, float worldY, bool& changed) {
+  changed = false;
+  if (!std::isfinite(worldX) || !std::isfinite(worldY)) {
+    return false;
+  }
+  const auto it = impl_->jointIndex.find(id);
+  if (it == impl_->jointIndex.end() || it->second >= joints_.size() || it->second >= impl_->jointHandles.size()) {
+    return false;
+  }
+  JointRecord& record = joints_[it->second];
+  if (record.kind != JointKind::Distance) {
+    return false;
+  }
+  const b2BodyId handle = resolveBodyHandle(impl_->groundBodyId, impl_->bodies, impl_->idToIndex, first ? record.bodyA : record.bodyB);
+  if (B2_IS_NULL(handle) || !b2Body_IsValid(handle)) {
+    return false;
+  }
+  const b2Vec2 local = b2Body_GetLocalPoint(handle, {worldX, worldY});
+  Vec2& anchor = first ? record.localAnchorA : record.localAnchorB;
+  if (std::fabs(local.x - anchor.x) < 1.0e-7f && std::fabs(local.y - anchor.y) < 1.0e-7f) {
+    return true;
+  }
+  anchor = {local.x, local.y};
+  const b2JointId jointId = impl_->jointHandles[it->second];
+  if (record.kind != JointKind::Belt) {
+    if (!b2Joint_IsValid(jointId)) {
+      return false;
+    }
+    const b2Transform frame{{anchor.x, anchor.y}, b2MakeRot(first ? record.localAngleA : record.localAngleB)};
+    if (first) {
+      b2Joint_SetLocalFrameA(jointId, frame);
+    } else {
+      b2Joint_SetLocalFrameB(jointId, frame);
+    }
+  }
+  const b2BodyId bodyA = resolveBodyHandle(impl_->groundBodyId, impl_->bodies, impl_->idToIndex, record.bodyA);
+  const b2BodyId bodyB = resolveBodyHandle(impl_->groundBodyId, impl_->bodies, impl_->idToIndex, record.bodyB);
+  wakePair(bodyA, bodyB);
+  changed = true;
+  return true;
+}
+
 bool PhysicsWorld::hasTransmissionPair(JointKind kind, std::uint32_t bodyA, std::uint32_t bodyB) const {
   if (!jointIsTransmission(kind)) {
     return false;

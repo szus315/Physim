@@ -319,6 +319,9 @@ Napi::Object propertyUpdateToJs(Napi::Env env, const physim::BodyPropertyUpdate&
   if (update.circle.hasLimitRotation) {
     out.Set("limitRotation", update.circle.limitRotation);
   }
+  if (update.hasCollisionLayers) {
+    out.Set("collisionLayers", update.collisionLayers);
+  }
   return out;
 }
 
@@ -499,6 +502,7 @@ Napi::Object captureToJs(Napi::Env env, const physim::SceneCapture& capture) {
     item.Set("angularDamping", body.angularDamping);
     item.Set("awake", body.awake);
     item.Set("limitRotation", body.desc.limitRotation);
+    item.Set("collisionLayers", body.desc.collisionLayers);
     bodies.Set(i, item);
   }
   root.Set("bodies", bodies);
@@ -690,6 +694,14 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
     body.desc.limitRotation = boolField(item, "limitRotation", true);
     if (body.desc.shape != physim::ShapeKind::Circle) {
       body.desc.limitRotation = true;
+    }
+    body.desc.collisionLayers = physim::kDefaultCollisionLayers;
+    if (item.Has("collisionLayers")) {
+      int layers = 0;
+      if (!readInt(item.Get("collisionLayers"), layers) || layers < 0 || layers > 65535) {
+        return false;
+      }
+      body.desc.collisionLayers = static_cast<std::uint16_t>(layers);
     }
     if (item.Has("vertices") && item.Get("vertices").IsArray()) {
       const Napi::Array vertices = item.Get("vertices").As<Napi::Array>();
@@ -893,6 +905,19 @@ Napi::Value DestroyJoint(const Napi::CallbackInfo& info) {
   return Napi::Boolean::New(info.Env(), sim().destroyJoint(id, epochArg(info, 1)));
 }
 
+Napi::Value SetJointWorldAnchor(const Napi::CallbackInfo& info) {
+  std::uint32_t id = 0;
+  if (!readUint32(info[0], id) || info.Length() < 4 || !info[1].IsBoolean()) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  float x = 0.0f;
+  float y = 0.0f;
+  if (!readFiniteFloat(info[2], x) || !readFiniteFloat(info[3], y)) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  return Napi::Boolean::New(info.Env(), sim().setJointWorldAnchor(id, info[1].As<Napi::Boolean>().Value(), x, y, epochArg(info, 4)));
+}
+
 Napi::Value SetJointProperties(const Napi::CallbackInfo& info) {
   std::uint32_t id = 0;
   physim::JointPatch patch;
@@ -1074,6 +1099,8 @@ Napi::Value EditorOp(const Napi::CallbackInfo& info) {
     op.kind = physim::EditorOpKind::Joints;
   } else if (kind == "circle") {
     op.kind = physim::EditorOpKind::Circle;
+  } else if (kind == "collisionLayers") {
+    op.kind = physim::EditorOpKind::CollisionLayers;
   } else {
     return out;
   }
@@ -1183,6 +1210,31 @@ Napi::Value EditorOp(const Napi::CallbackInfo& info) {
   if (obj.Has("circle") && !circlePatchFromJs(obj.Get("circle"), op.circle)) {
     return out;
   }
+  if (obj.Has("collision") && obj.Get("collision").IsObject()) {
+    const Napi::Object collision = obj.Get("collision").As<Napi::Object>();
+    if (collision.Has("mask")) {
+      int mask = 0;
+      if (!readInt(collision.Get("mask"), mask) || mask < 0 || mask > 65535) {
+        return out;
+      }
+      op.collision.hasMask = true;
+      op.collision.mask = static_cast<std::uint16_t>(mask);
+    }
+    if (collision.Has("layer")) {
+      int layer = 0;
+      if (!readInt(collision.Get("layer"), layer) || layer < 1 || layer > 16) {
+        return out;
+      }
+      op.collision.hasLayer = true;
+      op.collision.layer = layer;
+      op.collision.enabled = boolField(collision, "enabled", true);
+    }
+    if (!op.collision.hasMask && !op.collision.hasLayer) {
+      return out;
+    }
+  } else if (op.kind == physim::EditorOpKind::CollisionLayers) {
+    return out;
+  }
   const physim::EditorOpResult result = sim().editorOp(op, epochArg(info, 1));
   out.Set("ok", result.ok);
   Napi::Array created = Napi::Array::New(env, result.createdIds.size());
@@ -1256,6 +1308,7 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("createJoint", Napi::Function::New(env, CreateJoint));
   exports.Set("destroyJoint", Napi::Function::New(env, DestroyJoint));
   exports.Set("setJointProperties", Napi::Function::New(env, SetJointProperties));
+  exports.Set("setJointWorldAnchor", Napi::Function::New(env, SetJointWorldAnchor));
   exports.Set("getJointProperties", Napi::Function::New(env, GetJointProperties));
   exports.Set("editorOp", Napi::Function::New(env, EditorOp));
   exports.Set("getSnapshot", Napi::Function::New(env, GetSnapshot));

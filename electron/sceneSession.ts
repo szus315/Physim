@@ -24,6 +24,7 @@ export interface DialogPersistState {
 
 export interface UiSettings {
   dialogs: Record<string, DialogPersistState>;
+  snapGrid: boolean;
 }
 
 export interface SessionState {
@@ -67,8 +68,9 @@ const MAX_RECENT = 8;
 
 function sanitizeUiSettings(raw: unknown): UiSettings {
   const dialogs: Record<string, DialogPersistState> = {};
+  const snapGrid = Boolean(raw && typeof raw === 'object' && (raw as UiSettings).snapGrid);
   if (!raw || typeof raw !== 'object' || !('dialogs' in raw) || typeof (raw as UiSettings).dialogs !== 'object') {
-    return { dialogs };
+    return { dialogs, snapGrid };
   }
   for (const [id, value] of Object.entries((raw as UiSettings).dialogs ?? {})) {
     if (!value || typeof value !== 'object') {
@@ -84,7 +86,7 @@ function sanitizeUiSettings(raw: unknown): UiSettings {
       collapsed: Boolean(value.collapsed),
     };
   }
-  return { dialogs };
+  return { dialogs, snapGrid };
 }
 
 function defaultSimulation(): SceneSimulation {
@@ -105,6 +107,9 @@ export class SceneSession {
   private writeChain: Promise<void> = Promise.resolve();
   private lastAutosaveKey = '';
   private state: SessionState;
+  private launchFirst = false;
+  private launchRestored = false;
+  private launchError = '';
 
   constructor(
     private readonly rootDir: string,
@@ -119,7 +124,7 @@ export class SceneSession {
       sceneName: 'Демонстрационная сцена',
       origin: 'demo',
       camera: { ...DEFAULT_CAMERA },
-      ui: { dialogs: {} },
+      ui: { dialogs: {}, snapGrid: false },
     };
   }
 
@@ -147,7 +152,7 @@ export class SceneSession {
       this.state.sceneName = 'Демонстрационная сцена';
       this.state.lastOpenedPath = null;
       await this.persistState();
-      return this.snapshotBootstrap(true, false, '');
+      return this.rememberBootstrap(this.snapshotBootstrap(true, false, ''));
     }
 
     const restored = (await this.tryRestoreAutosave(this.autosavePath())) || (await this.tryRestoreAutosave(this.autosavePrevPath()));
@@ -158,11 +163,13 @@ export class SceneSession {
       this.state.sceneName = 'Пустая сцена';
       this.state.lastOpenedPath = null;
       await this.persistState();
-      return this.snapshotBootstrap(false, false, 'Не удалось восстановить рабочий сеанс. Создана пустая сцена.');
+      return this.rememberBootstrap(this.snapshotBootstrap(false, false, 'Не удалось восстановить рабочий сеанс. Создана пустая сцена.'));
     }
 
     this.native.setPaused(true);
-    return this.snapshotBootstrap(false, true, restored === 'prev' ? 'Восстановлена предыдущая корректная копия автосохранения.' : '');
+    return this.rememberBootstrap(
+      this.snapshotBootstrap(false, true, restored === 'prev' ? 'Восстановлена предыдущая корректная копия автосохранения.' : ''),
+    );
   }
 
   captureDocument(camera: SceneCamera): SceneDocument {
@@ -264,7 +271,14 @@ export class SceneSession {
   }
 
   currentState(): SessionBootstrap {
-    return this.snapshotBootstrap(false, false, '');
+    return this.snapshotBootstrap(this.launchFirst, this.launchRestored, this.launchError);
+  }
+
+  private rememberBootstrap(bootstrap: SessionBootstrap): SessionBootstrap {
+    this.launchFirst = bootstrap.firstLaunch;
+    this.launchRestored = bootstrap.restored;
+    this.launchError = bootstrap.error;
+    return bootstrap;
   }
 
   private async tryRestoreAutosave(filePath: string): Promise<false | 'current' | 'prev'> {
@@ -308,7 +322,7 @@ export class SceneSession {
   }
 
   uiSettings(): UiSettings {
-    return { dialogs: { ...this.state.ui.dialogs } };
+    return { dialogs: { ...this.state.ui.dialogs }, snapGrid: Boolean(this.state.ui.snapGrid) };
   }
 
   async setUiSettings(settings: UiSettings): Promise<UiSettings> {

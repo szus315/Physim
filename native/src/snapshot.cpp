@@ -68,6 +68,7 @@ std::vector<std::uint8_t> encodeStaticScene(
     appendBytes(out, &body.density, sizeof(float));
     appendBytes(out, &body.friction, sizeof(float));
     appendBytes(out, &body.restitution, sizeof(float));
+    appendBytes(out, &body.collisionLayers, sizeof(body.collisionLayers));
   }
 
   const std::uint32_t jointCount = static_cast<std::uint32_t>(joints.size());

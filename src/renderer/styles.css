@@ -271,6 +271,33 @@ canvas {
   margin: 8px 0;
 }
 
+.layer-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+
+.layer-btn {
+  min-width: 0;
+  padding: 5px 0;
+  border: 1px solid #46505e;
+  background: #1d222b;
+  color: #cbd4df;
+}
+
+.layer-btn.on {
+  background: #3d6f99;
+  border-color: #83a9d0;
+  color: #f4f8fc;
+}
+
+.layer-btn.mixed {
+  background: #3a3424;
+  border-color: #c2a15a;
+  color: #f0d48a;
+}
+
 .dialog-actions {
   display: flex;
   gap: 8px;
@@ -342,7 +369,7 @@ input[type="checkbox"] {
   position: absolute;
   left: calc(100% - 3px);
   top: 0;
-  z-index: 41;
+  z-index: 1;
 }
 
 .submenu.flip {

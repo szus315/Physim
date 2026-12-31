@@ -55,9 +55,11 @@ class Simulation {
   bool setBodyMaterial(std::uint32_t id, const MaterialPatch& patch, std::uint32_t sceneEpoch = 0);
   bool setBodyAppearance(std::uint32_t id, const AppearancePatch& patch, std::uint32_t sceneEpoch = 0);
   bool setBodyCircle(std::uint32_t id, const CirclePatch& patch, std::uint32_t sceneEpoch = 0);
+  bool setBodyCollisionLayers(std::uint32_t id, const CollisionPatch& patch, std::uint32_t sceneEpoch = 0);
   std::uint32_t createJoint(const JointCreateDesc& desc, std::uint32_t sceneEpoch = 0);
   bool destroyJoint(std::uint32_t id, std::uint32_t sceneEpoch = 0);
   bool setJointProperties(std::uint32_t id, const JointPatch& patch, std::uint32_t sceneEpoch = 0);
+  bool setJointWorldAnchor(std::uint32_t id, bool first, float worldX, float worldY, std::uint32_t sceneEpoch = 0);
   bool jointProperties(std::uint32_t id, JointRecord& out) const;
   EditorOpResult editorOp(const EditorOp& op, std::uint32_t sceneEpoch = 0);
 
@@ -120,6 +122,7 @@ class Simulation {
     CreateJoint,
     DestroyJoint,
     SetJointProperties,
+    SetJointWorldAnchor,
     EditorOp,
   };
 
@@ -181,6 +184,7 @@ class Simulation {
     CirclePatch circle{};
     JointPatch jointPatch{};
     std::uint32_t jointId = 0;
+    bool jointAnchorFirst = true;
     std::string text;
     std::string extra;
     std::shared_ptr<SceneRequest> sceneRequest;
@@ -210,7 +214,7 @@ class Simulation {
   EditorOpResult applyEditorOp(const EditorOp& op);
   void publishStaticScene(bool replaceScene = false);
   void publishPropertyUpdate(std::uint32_t id, const MaterialPatch* material, const AppearancePatch* appearance,
-                             const CirclePatch* circle = nullptr);
+                             const CirclePatch* circle = nullptr, const CollisionPatch* collision = nullptr);
   void publishMovedJointFrames();
   void publishJointUpdate(std::uint32_t id);
   bool coalesceCommand(Command& pending, const Command& incoming);

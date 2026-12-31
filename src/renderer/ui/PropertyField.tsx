@@ -12,6 +12,7 @@ export function PropertyField({
   sliderMax,
   step = 0.1,
   integer = false,
+  geometry = false,
   field,
   onChange,
 }: {
@@ -24,6 +25,7 @@ export function PropertyField({
   sliderMax: number;
   step?: number;
   integer?: boolean;
+  geometry?: boolean;
   field?: string;
   onChange: (value: number) => void;
 }) {
@@ -70,7 +72,15 @@ export function PropertyField({
     >
       <div className="line">
         <label>{label}</label>
-        <NumericInput value={local} min={min} max={max} step={step} integer={integer} onChange={emit} />
+        <NumericInput
+          value={local}
+          min={min}
+          max={max}
+          step={integer ? step : 'any'}
+          integer={integer}
+          geometry={geometry}
+          onChange={emit}
+        />
         <span className="unit">{unit ?? ''}</span>
       </div>
       <Slider

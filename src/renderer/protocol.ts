@@ -1,6 +1,6 @@
 export const SNAPSHOT_MAGIC = 0x4d595350;
 export const STATIC_MAGIC = 0x54415453;
-export const STATIC_SCENE_VERSION = 5;
+export const STATIC_SCENE_VERSION = 6;
 export const SNAPSHOT_VERSION = 3;
 export const SNAPSHOT_HEADER_SIZE = 132;
 export const SNAPSHOT_BODY_SIZE = 32;
@@ -62,6 +62,7 @@ export interface StaticBody {
   friction: number;
   restitution: number;
   limitRotation: boolean;
+  collisionLayers: number;
 }
 
 export interface SnapshotHeader {
@@ -168,7 +169,8 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
     const density = view.getFloat32(offset, true);
     const friction = view.getFloat32(offset + 4, true);
     const restitution = view.getFloat32(offset + 8, true);
-    offset += 12;
+    const collisionLayers = view.getUint16(offset + 12, true);
+    offset += 14;
     bodies.push({
       id,
       shape,
@@ -185,6 +187,7 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
       friction,
       restitution,
       limitRotation: shape === 0 ? limitRotation : true,
+      collisionLayers,
     });
   }
   const joints: StaticJoint[] = [];

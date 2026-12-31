@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type JointPatch, type SimulationUiParams } from './commands/SimulationCommands';
 import { TOOL_HINTS, type BodyKindUi, type EditorTool } from './editor/types';
+import { availableActions, canCreateBelt, canCreateCoupling, selectionTitle, type SelectionContext } from './editor/contextActions';
 import { findBody } from './editor/hitTest';
 import { buildBodyPoseIndex } from './editor/jointPose';
 import { radToRpm } from './editor/jointUnits';
@@ -13,14 +14,17 @@ import { Checkbox } from './ui/Checkbox';
 import { FloatingDialog } from './ui/FloatingDialog';
 import { IconButton } from './ui/IconButton';
 import { Icons } from './ui/icons';
+import { raiseLayer } from './ui/layerOrder';
 import { Menu, MenuItem, MenuSeparator, Submenu } from './ui/Menu';
 import { NumericInput } from './ui/NumericInput';
-import { formatUiNumber, formatUiReadonly } from './ui/formatNumber';
+import { formatUiGeometry, formatUiNumber, formatUiReadonly } from './ui/formatNumber';
+import { visibleGridStep } from './editor/gridSnap';
 import {
   AppearanceDialogBody,
   InfoDialogBody,
   CircleDialogBody,
   MaterialDialogBody,
+  CollisionLayersDialogBody,
   objectDialogTitle,
   TextDialogBody,
   VelocityDialogBody,
@@ -109,9 +113,11 @@ export function App() {
   const [session, setSession] = useState<SessionView | null>(null);
   const [tool, setTool] = useState<EditorTool>('drag');
   const [createKind, setCreateKind] = useState<BodyKindUi>(0);
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number; z: number } | null>(null);
+  const [snapGrid, setSnapGrid] = useState(false);
   const [contextId, setContextId] = useState<number | null>(null);
   const [contextJointId, setContextJointId] = useState<number | null>(null);
+  const [contextEpoch, setContextEpoch] = useState(0);
   const [jointWindow, setJointWindow] = useState<{
     ids: number[];
     epoch: number;
@@ -134,6 +140,7 @@ export function App() {
   const [systemDialogs, setSystemDialogs] = useState(defaultSystemDialogs);
   const [windows, setWindows] = useState<ObjectWindow[]>([]);
   const [newSceneOpen, setNewSceneOpen] = useState(false);
+  const [newSceneZ, setNewSceneZ] = useState(30);
   const [newSceneDraft, setNewSceneDraft] = useState(defaultNewScene);
   const [hud, setHud] = useState<SandboxHudState>({
     fps: 0,
@@ -159,6 +166,7 @@ export function App() {
             { x: dialog.x, y: dialog.y, open: dialog.open, collapsed: dialog.collapsed },
           ]),
         ),
+        snapGrid,
       };
       void window.physim.setUiSettings(payload);
     }, 200);
@@ -183,16 +191,22 @@ export function App() {
   const applySession = (view: SessionView): void => {
     setSession(view);
     setParams(paramsFromSession(view));
-    runtimeRef.current?.applyCamera(view.camera);
     if (view.firstLaunch) {
       runtimeRef.current?.requestFit();
+    } else {
+      runtimeRef.current?.applyCamera(view.camera);
     }
     runtimeRef.current?.setPaused(view.paused);
+  };
+
+  const openMenu = (id: string, x: number, y: number): void => {
+    setMenu({ id, x, y, z: raiseLayer() });
   };
 
   const openNewSceneDialog = (): void => {
     setNewSceneDraft({ ...defaultNewScene });
     setNewSceneOpen(true);
+    setNewSceneZ(raiseLayer());
     setMenu(null);
   };
 
@@ -261,17 +275,21 @@ export function App() {
           }
           setContextId(bodies[0] ?? null);
           setContextJointId(joints[0] ?? null);
+          setContextEpoch(runtime.scene.sceneEpoch);
           setWindows((current) => current.filter((item) => !item.attached));
-          setMenu({
-            id: bodies.length > 0 && joints.length > 0 ? 'mixed-context' : joints.length > 0 ? 'joint-context' : 'context',
-            x: clientX,
-            y: clientY,
-          });
+          openMenu(bodies.length > 0 && joints.length > 0 ? 'mixed-context' : joints.length > 0 ? 'joint-context' : 'context', clientX, clientY);
         },
       })
       .then(async () => {
-        await sessionController.start(applySession);
+        try {
+          await sessionController.start(applySession);
+        } catch {
+          runtime.requestFit();
+        }
         const stored = await window.physim.getUiSettings();
+        const nextSnap = Boolean(stored.snapGrid);
+        setSnapGrid(nextSnap);
+        runtime.setSnapGrid(nextSnap);
         setSystemDialogs((current) => {
           const next = { ...current };
           for (const [id, value] of Object.entries(stored.dialogs)) {
@@ -320,7 +338,8 @@ export function App() {
   const header: SnapshotHeader | null = hud.header;
   const speedPct = header ? header.achievedSpeed * 100 : 0;
   const sessionError = session?.error ?? '';
-  const scaleWidth = Math.max(24, Math.min(160, hud.pixelsPerMeter));
+  const gridStep = visibleGridStep(hud.pixelsPerMeter);
+  const scaleWidth = Math.max(24, Math.min(160, gridStep * hud.pixelsPerMeter));
   const poseIndex = runtimeRef.current?.scene.snapshot ? buildBodyPoseIndex(runtimeRef.current.scene.snapshot) : null;
   const poseOf = (id: number): DynamicBody | null => {
     if (!poseIndex) {
@@ -347,14 +366,13 @@ export function App() {
 
   const openSystemDialog = (id: 'settings' | 'profiler'): void => {
     updateSystemDialogs((current) => {
-      const maxZ = Math.max(current.settings.z, current.profiler.z, 10);
       return {
         ...current,
         [id]: {
           ...current[id],
           open: true,
           collapsed: false,
-          z: maxZ + 1,
+          z: raiseLayer(),
           x: current[id].x || Math.max(12, window.innerWidth - 280),
         },
       };
@@ -364,23 +382,33 @@ export function App() {
 
   const focusSystemDialog = (id: 'settings' | 'profiler'): void => {
     setSystemDialogs((current) => {
-      const maxZ = Math.max(current.settings.z, current.profiler.z, ...windows.map((item) => item.z), 10);
-      if (current[id].z === maxZ) {
-        return current;
-      }
-      return { ...current, [id]: { ...current[id], z: maxZ + 1 } };
+      return { ...current, [id]: { ...current[id], z: raiseLayer() } };
     });
   };
 
-  const nextZ = (): number =>
-    Math.max(systemDialogs.settings.z, systemDialogs.profiler.z, ...windows.map((item) => item.z), 40) + 1;
+  const nextZ = (): number => raiseLayer();
+
+  const sameIds = (left: number[], right: number[]): boolean =>
+    left.length === right.length && left.every((id, index) => id === right[index]);
 
   const openObjectWindow = (kind: ObjectDialogKind, bodyId: number, attached: boolean, x: number, y: number): string => {
-    const windowId = `win-${(windowSerial.current += 1)}`;
     const editor = runtimeRef.current?.editor;
     const bodyIds = editor && editor.selectedBodies.length > 0 ? [...editor.selectedBodies] : [bodyId];
     const jointIds = editor ? [...editor.selectedJoints] : [];
     const sceneEpoch = runtimeRef.current?.scene.sceneEpoch ?? 0;
+    const existing = windows.find(
+      (item) =>
+        item.kind === kind &&
+        item.sceneEpoch === sceneEpoch &&
+        sameIds(item.bodyIds, bodyIds) &&
+        sameIds(item.jointIds, jointIds),
+    );
+    if (existing) {
+      const z = nextZ();
+      setWindows((current) => current.map((item) => (item.windowId === existing.windowId ? { ...item, z, collapsed: false } : item)));
+      return existing.windowId;
+    }
+    const windowId = `win-${(windowSerial.current += 1)}`;
     setWindows((current) => {
       const kept = attached ? current.filter((item) => !item.attached) : current;
       const offset = (kept.length % 5) * 18;
@@ -397,7 +425,7 @@ export function App() {
           collapsed: false,
           x: x + (attached ? 0 : offset),
           y: y + (attached ? 0 : offset),
-          z: 50 + kept.length,
+          z: nextZ(),
         },
       ];
     });
@@ -410,6 +438,8 @@ export function App() {
     }
     const existing = windows.find((itemWindow) => itemWindow.attached && itemWindow.kind === kind && itemWindow.bodyId === contextId);
     if (existing) {
+      const z = raiseLayer();
+      setWindows((current) => current.map((itemWindow) => (itemWindow.windowId === existing.windowId ? { ...itemWindow, z } : itemWindow)));
       return;
     }
     const pos = placeBesideMenu(menu.x, item.getBoundingClientRect().top, 278, 280);
@@ -439,7 +469,6 @@ export function App() {
   const selectedBodyModels = selectedBodies
     .map((id) => runtimeRef.current?.staticBody(id))
     .filter((body): body is StaticBody => Boolean(body));
-  const allBoxes = selectedBodyModels.length > 0 && selectedBodyModels.every((body) => body.shape === 1);
   const flipBlocked = selectedBodies.some((id) =>
     (runtimeRef.current?.scene.staticJoints ?? []).some((joint) => {
       const aSel = joint.bodyA !== 0 && selectedBodies.includes(joint.bodyA);
@@ -450,15 +479,20 @@ export function App() {
   const convertBlocked = selectedBodyModels.some((body) => body.shape === 2) || selectedBodies.some((id) =>
     (runtimeRef.current?.scene.staticJoints ?? []).some((joint) => joint.bodyA === id || joint.bodyB === id),
   );
-  const transmissionReady =
-    selectedJoints.length === 0 &&
-    selectedBodies.length === 2 &&
-    selectedBodyModels.length === 2 &&
-    selectedBodyModels.some((body) => body.kind === 0);
-  const canCreateCoupling = transmissionReady;
-  const canCreateBelt = transmissionReady && selectedBodyModels.every((body) => body.shape === 0 && body.radius > 0);
+  const selectionContext: SelectionContext = {
+    bodies: selectedBodyModels,
+    joints: selectedJoints
+      .map((id) => runtimeRef.current?.scene.staticJoints.find((joint) => joint.id === id))
+      .filter((joint): joint is StaticJoint => Boolean(joint)),
+    bodyIds: selectedBodies,
+    jointIds: selectedJoints,
+    convertBlocked,
+    flipBlocked,
+  };
+  const couplingReady = canCreateCoupling(selectionContext);
+  const beltReady = canCreateBelt(selectionContext);
   const createTransmission = async (kind: 'coupling' | 'belt'): Promise<void> => {
-    if ((kind === 'coupling' && !canCreateCoupling) || (kind === 'belt' && !canCreateBelt)) {
+    if ((kind === 'coupling' && !couplingReady) || (kind === 'belt' && !beltReady)) {
       return;
     }
     const scene = runtimeRef.current?.scene;
@@ -487,6 +521,159 @@ export function App() {
     }
   };
 
+  const contextAlive = (): boolean => (runtimeRef.current?.scene.sceneEpoch ?? 0) === contextEpoch;
+
+  const weldSelected = (): void => {
+    const scene = runtimeRef.current?.scene;
+    if (!scene || !contextAlive()) {
+      return;
+    }
+    const joints = [];
+    for (let i = 0; i < selectedBodies.length - 1; i += 1) {
+      const a = selectedBodies[i];
+      const b = selectedBodies[i + 1];
+      const exists = scene.staticJoints.some(
+        (joint) => joint.kind === 1 && ((joint.bodyA === a && joint.bodyB === b) || (joint.bodyA === b && joint.bodyB === a)),
+      );
+      if (exists) {
+        continue;
+      }
+      const poseA = findBody(scene, a);
+      const poseB = findBody(scene, b);
+      if (!poseA || !poseB) {
+        continue;
+      }
+      joints.push({
+        kind: 'weld' as const,
+        bodyA: a,
+        bodyB: b,
+        anchorAx: (poseA.pose.x + poseB.pose.x) * 0.5,
+        anchorAy: (poseA.pose.y + poseB.pose.y) * 0.5,
+        anchorBx: (poseA.pose.x + poseB.pose.x) * 0.5,
+        anchorBy: (poseA.pose.y + poseB.pose.y) * 0.5,
+      });
+    }
+    if (joints.length > 0) {
+      void runEditor({ kind: 'createJoints', joints });
+    }
+  };
+
+  const addCenterHinges = (): void => {
+    const scene = runtimeRef.current?.scene;
+    if (!scene || !contextAlive()) {
+      return;
+    }
+    const joints = [];
+    for (const id of selectedBodies) {
+      const found = findBody(scene, id);
+      if (!found) {
+        continue;
+      }
+      const exists = scene.staticJoints.some((joint) => {
+        if (joint.kind !== 0) {
+          return false;
+        }
+        if (joint.bodyA === 0 && joint.bodyB === id) {
+          return Math.hypot(joint.localAnchorB.x, joint.localAnchorB.y) < 0.05;
+        }
+        if (joint.bodyB === 0 && joint.bodyA === id) {
+          return Math.hypot(joint.localAnchorA.x, joint.localAnchorA.y) < 0.05;
+        }
+        return false;
+      });
+      if (exists) {
+        continue;
+      }
+      joints.push({
+        kind: 'revolute' as const,
+        bodyA: 0,
+        bodyB: id,
+        anchorAx: found.pose.x,
+        anchorAy: found.pose.y,
+        anchorBx: found.pose.x,
+        anchorBy: found.pose.y,
+      });
+    }
+    if (joints.length > 0) {
+      void runEditor({ kind: 'createJoints', joints });
+    }
+  };
+
+  const runContextAction = (key: string): void => {
+    if (!menu || !contextAlive()) {
+      return;
+    }
+    if (key === 'delete') {
+      void runtimeRef.current?.editor.deleteSelected();
+      return;
+    }
+    if (key === 'clone') {
+      void runEditor({ kind: 'clone', bodyIds: selectedBodies, dx: 0.35, dy: 0.35 }).then((created) => {
+        runtimeRef.current?.editor.setSelection(created, []);
+      });
+      return;
+    }
+    if (key === 'select-all') {
+      runtimeRef.current?.editor.selectAll();
+      return;
+    }
+    if (key === 'select-none') {
+      runtimeRef.current?.editor.clearSelection();
+      return;
+    }
+    if (key === 'select-invert') {
+      runtimeRef.current?.editor.invertSelection();
+      return;
+    }
+    if (key === 'velocity') {
+      openObjectWindow('velocity', selectedBodies[0] ?? 0, false, menu.x + 12, menu.y + 12);
+      return;
+    }
+    if (key === 'info') {
+      openObjectWindow('info', selectedBodies[0] ?? 0, false, menu.x + 12, menu.y + 12);
+      return;
+    }
+    if (key === 'coupling') {
+      void createTransmission('coupling');
+      return;
+    }
+    if (key === 'belt') {
+      void createTransmission('belt');
+      return;
+    }
+    if (key === 'joint-props' || key === 'joint-appearance') {
+      openJointProps(selectedJoints, Math.max(12, menu.x + 12), Math.max(12, menu.y + 12));
+      return;
+    }
+    if (key === 'pin' || key === 'unpin') {
+      void runEditor({ kind: 'bodyKind', bodyIds: selectedBodies, bodyKind: key === 'unpin' ? 0 : 1 });
+      return;
+    }
+    if (key === 'weld-group') {
+      weldSelected();
+      return;
+    }
+    if (key === 'center-hinge') {
+      addCenterHinges();
+      return;
+    }
+    if (key === 'to-circle') {
+      void runEditor({ kind: 'convert', bodyIds: selectedBodies, shape: 0 });
+      return;
+    }
+    if (key === 'to-box') {
+      void runEditor({ kind: 'convert', bodyIds: selectedBodies, shape: 1 });
+      return;
+    }
+    if (key === 'flip-h') {
+      void runEditor({ kind: 'flip', bodyIds: selectedBodies, horizontal: true });
+      return;
+    }
+    if (key === 'flip-v') {
+      void runEditor({ kind: 'flip', bodyIds: selectedBodies, horizontal: false });
+    }
+  };
+
   const runEditor = async (op: Parameters<NonNullable<typeof runtimeRef.current>['commands']['editorOp']>[0]): Promise<number[]> => {
     const result = await runtimeRef.current?.commands.editorOp(op);
     runtimeRef.current?.editor.syncMissingSelection();
@@ -495,12 +682,17 @@ export function App() {
 
   const openJointProps = (ids: number[], x: number, y: number): void => {
     const first = runtimeRef.current?.scene.staticJoints.find((joint) => joint.id === ids[0]);
+    const epoch = runtimeRef.current?.scene.sceneEpoch ?? 0;
+    if (jointWindow && jointWindow.epoch === epoch && sameIds(jointWindow.ids, ids)) {
+      setJointWindow((current) => (current ? { ...current, z: raiseLayer(), collapsed: false } : current));
+      return;
+    }
     setJointWindow({
       ids,
-      epoch: runtimeRef.current?.scene.sceneEpoch ?? 0,
+      epoch,
       x,
       y,
-      z: 40,
+      z: raiseLayer(),
       collapsed: false,
     });
     if (first && first.kind === 2 && ids.length === 1) {
@@ -560,7 +752,7 @@ export function App() {
           type="button"
           onClick={(event) => {
             const rect = event.currentTarget.getBoundingClientRect();
-            setMenu({ id: 'file', x: rect.left, y: rect.bottom + 5 });
+            openMenu('file', rect.left, rect.bottom + 5);
           }}
         >
           Файл
@@ -569,7 +761,7 @@ export function App() {
           type="button"
           onClick={(event) => {
             const rect = event.currentTarget.getBoundingClientRect();
-            setMenu({ id: 'edit', x: rect.left, y: rect.bottom + 5 });
+            openMenu('edit', rect.left, rect.bottom + 5);
           }}
         >
           Правка
@@ -578,7 +770,7 @@ export function App() {
           type="button"
           onClick={(event) => {
             const rect = event.currentTarget.getBoundingClientRect();
-            setMenu({ id: 'view', x: rect.left, y: rect.bottom + 5 });
+            openMenu('view', rect.left, rect.bottom + 5);
           }}
         >
           Вид
@@ -637,10 +829,10 @@ export function App() {
         <IconButton title="Подвеска" active={tool === 'suspension'} onClick={() => chooseTool('suspension')}>
           {Icons.suspension}
         </IconButton>
-        <IconButton title="Муфта" disabled={!canCreateCoupling} onClick={() => void createTransmission('coupling')}>
+        <IconButton title="Муфта" disabled={!couplingReady} onClick={() => void createTransmission('coupling')}>
           {Icons.coupling}
         </IconButton>
-        <IconButton title="Ременная передача" disabled={!canCreateBelt} onClick={() => void createTransmission('belt')}>
+        <IconButton title="Ременная передача" disabled={!beltReady} onClick={() => void createTransmission('belt')}>
           {Icons.belt}
         </IconButton>
         <div className="rule" />
@@ -677,6 +869,20 @@ export function App() {
         </IconButton>
         <div className="sep" />
         <IconButton
+          title="Привязка к сетке"
+          active={snapGrid}
+          onClick={() => {
+            const next = !snapGrid;
+            setSnapGrid(next);
+            runtimeRef.current?.setSnapGrid(next);
+            void window.physim.getUiSettings().then((stored) =>
+              window.physim.setUiSettings({ dialogs: stored.dialogs, snapGrid: next }),
+            );
+          }}
+        >
+          {Icons.snap}
+        </IconButton>
+        <IconButton
           className="play"
           title="Пуск / пауза · Space"
           onClick={() => {
@@ -691,13 +897,13 @@ export function App() {
       </div>
 
       <div id="status">
-        <span>{Math.round((hud.pixelsPerMeter / 42) * 100)}% · 1 м</span>
+        <span>{Math.round((hud.pixelsPerMeter / 42) * 100)}% · {formatUiGeometry(gridStep)} м</span>
         <div id="scale" style={{ width: scaleWidth }} />
       </div>
       <div className="toolhint">{TOOL_HINTS[tool]}</div>
 
       {menu?.id === 'file' ? (
-        <Menu x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
+        <Menu x={menu.x} y={menu.y} zIndex={menu.z} onClose={() => setMenu(null)}>
           <MenuItem onSelect={() => openNewSceneDialog()} shortcut="Ctrl+N">
             Новая сцена
           </MenuItem>
@@ -726,7 +932,7 @@ export function App() {
       ) : null}
 
       {menu?.id === 'edit' ? (
-        <Menu x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
+        <Menu x={menu.x} y={menu.y} zIndex={menu.z} onClose={() => setMenu(null)}>
           <MenuItem
             onSelect={() => {
               void runtimeRef.current?.editor.deleteSelected();
@@ -739,7 +945,7 @@ export function App() {
       ) : null}
 
       {menu?.id === 'view' ? (
-        <Menu x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
+        <Menu x={menu.x} y={menu.y} zIndex={menu.z} onClose={() => setMenu(null)}>
           <MenuItem onSelect={() => runtimeRef.current?.fitScene()}>Вписать сцену</MenuItem>
           <MenuItem onSelect={() => openSystemDialog('settings')}>Симуляция</MenuItem>
           <MenuItem onSelect={() => openSystemDialog('profiler')}>Профайлер</MenuItem>
@@ -757,241 +963,52 @@ export function App() {
         </Menu>
       ) : null}
 
-      {menu?.id === 'context' && selectedBodies.length > 0 ? (
+      {menu && (menu.id === 'context' || menu.id === 'joint-context' || menu.id === 'mixed-context') && (selectedBodies.length > 0 || selectedJoints.length > 0) ? (
         <Menu
           x={menu.x}
           y={menu.y}
+          zIndex={menu.z}
           onClose={closeContext}
-          hoverCluster
+          hoverCluster={selectedBodies.length > 0 && selectedJoints.length === 0}
           onHoverIdle={closeAttachedDialogs}
           onHoverPlain={closeAttachedDialogs}
           onHoverAttach={(attachId, item) => {
-            if (attachId === 'appearance' || attachId === 'text' || attachId === 'material' || attachId === 'circle') {
+            if (attachId === 'appearance' || attachId === 'text' || attachId === 'material' || attachId === 'circle' || attachId === 'layers') {
               attachCategory(attachId, item);
             }
           }}
         >
-          <MenuItem icon="×" onSelect={() => void runtimeRef.current?.editor.deleteSelected()} shortcut="Del">
-            Удалить
-          </MenuItem>
-          <MenuItem
-            onSelect={() => {
-              void runEditor({ kind: 'clone', bodyIds: selectedBodies, dx: 0.35, dy: 0.35 }).then((created) => {
-                runtimeRef.current?.editor.setSelection(created, []);
-              });
-            }}
-          >
-            Клонировать
-          </MenuItem>
+          <MenuItem disabled>{selectionTitle(selectionContext)}</MenuItem>
+          {availableActions(selectionContext, 'main').map((action) => (
+            <MenuItem
+              key={action.key}
+              shortcut={action.shortcut}
+              attachId={action.attachId}
+              onSelect={action.attachId ? undefined : () => runContextAction(action.key)}
+            >
+              {action.label}
+            </MenuItem>
+          ))}
           <MenuSeparator />
           <Submenu label="Выделение">
-            <MenuItem onSelect={() => runtimeRef.current?.editor.selectAll()}>Выделить всё</MenuItem>
-            <MenuItem onSelect={() => runtimeRef.current?.editor.clearSelection()}>Снять выделение</MenuItem>
-            <MenuItem onSelect={() => runtimeRef.current?.editor.invertSelection()}>Инвертировать</MenuItem>
+            {availableActions(selectionContext, 'selection').map((action) => (
+              <MenuItem key={action.key} onSelect={() => runContextAction(action.key)}>
+                {action.label}
+              </MenuItem>
+            ))}
           </Submenu>
-          <MenuItem icon="◈" attachId="appearance">
-            Внешний вид
-          </MenuItem>
-          {allBoxes ? (
-            <MenuItem icon="T" attachId="text">
-              Текст
-            </MenuItem>
+          {availableActions(selectionContext, 'geometry').length > 0 ? (
+            <>
+              <MenuSeparator />
+              <Submenu icon="◇" label="Геометрия">
+                {availableActions(selectionContext, 'geometry').map((action) => (
+                  <MenuItem key={action.key} onSelect={() => runContextAction(action.key)}>
+                    {action.label}
+                  </MenuItem>
+                ))}
+              </Submenu>
+            </>
           ) : null}
-          <MenuItem icon="▧" attachId="material">
-            Материал
-          </MenuItem>
-          {selectedBodyModels.length > 0 && selectedBodyModels.every((body) => body.shape === 0) ? (
-            <MenuItem icon="○" attachId="circle">
-              Круг
-            </MenuItem>
-          ) : null}
-          <MenuItem
-            onSelect={() => {
-              if (!menu) {
-                return;
-              }
-              openObjectWindow('velocity', selectedBodies[0], false, menu.x + 12, menu.y + 12);
-            }}
-          >
-            Скорости
-          </MenuItem>
-          <MenuItem
-            onSelect={() => {
-              if (!menu) {
-                return;
-              }
-              openObjectWindow('info', selectedBodies[0], false, menu.x + 12, menu.y + 12);
-            }}
-          >
-            Информация
-          </MenuItem>
-          <MenuItem disabled={!canCreateCoupling} onSelect={() => void createTransmission('coupling')}>
-            Муфта
-          </MenuItem>
-          <MenuItem disabled={!canCreateBelt} onSelect={() => void createTransmission('belt')}>
-            Ременная передача
-          </MenuItem>
-          <MenuSeparator />
-          <Submenu icon="◇" label="Геометрия">
-            <MenuItem
-              onSelect={() => {
-                const kind = selectedBodyModels.every((body) => body.kind === 1) ? 0 : 1;
-                void runEditor({ kind: 'bodyKind', bodyIds: selectedBodies, bodyKind: kind });
-              }}
-            >
-              {selectedBodyModels.every((body) => body.kind === 1) ? 'Открепить от фона' : 'Прикрепить к фону'}
-            </MenuItem>
-            <MenuItem
-              disabled={selectedBodies.length < 2}
-              onSelect={() => {
-                const scene = runtimeRef.current?.scene;
-                if (!scene) {
-                  return;
-                }
-                const joints = [];
-                for (let i = 0; i < selectedBodies.length - 1; i += 1) {
-                  const a = selectedBodies[i];
-                  const b = selectedBodies[i + 1];
-                  const exists = scene.staticJoints.some(
-                    (joint) => joint.kind === 1 && ((joint.bodyA === a && joint.bodyB === b) || (joint.bodyA === b && joint.bodyB === a)),
-                  );
-                  if (exists) {
-                    continue;
-                  }
-                  const poseA = findBody(scene, a);
-                  const poseB = findBody(scene, b);
-                  if (!poseA || !poseB) {
-                    continue;
-                  }
-                  joints.push({
-                    kind: 'weld' as const,
-                    bodyA: a,
-                    bodyB: b,
-                    anchorAx: (poseA.pose.x + poseB.pose.x) * 0.5,
-                    anchorAy: (poseA.pose.y + poseB.pose.y) * 0.5,
-                    anchorBx: (poseA.pose.x + poseB.pose.x) * 0.5,
-                    anchorBy: (poseA.pose.y + poseB.pose.y) * 0.5,
-                  });
-                }
-                if (joints.length > 0) {
-                  void runEditor({ kind: 'createJoints', joints });
-                }
-              }}
-            >
-              Склеить вместе
-            </MenuItem>
-            <MenuItem
-              onSelect={() => {
-                const scene = runtimeRef.current?.scene;
-                if (!scene) {
-                  return;
-                }
-                const joints = [];
-                for (const id of selectedBodies) {
-                  const found = findBody(scene, id);
-                  if (!found) {
-                    continue;
-                  }
-                  const exists = scene.staticJoints.some((joint) => {
-                    if (joint.kind !== 0) {
-                      return false;
-                    }
-                    if (joint.bodyA === 0 && joint.bodyB === id) {
-                      return Math.hypot(joint.localAnchorB.x, joint.localAnchorB.y) < 0.05;
-                    }
-                    if (joint.bodyB === 0 && joint.bodyA === id) {
-                      return Math.hypot(joint.localAnchorA.x, joint.localAnchorA.y) < 0.05;
-                    }
-                    return false;
-                  });
-                  if (exists) {
-                    continue;
-                  }
-                  joints.push({
-                    kind: 'revolute' as const,
-                    bodyA: 0,
-                    bodyB: id,
-                    anchorAx: found.pose.x,
-                    anchorAy: found.pose.y,
-                    anchorBx: found.pose.x,
-                    anchorBy: found.pose.y,
-                  });
-                }
-                if (joints.length > 0) {
-                  void runEditor({ kind: 'createJoints', joints });
-                }
-              }}
-            >
-              Добавить центральный шарнир
-            </MenuItem>
-            <MenuItem
-              disabled={convertBlocked}
-              onSelect={() => void runEditor({ kind: 'convert', bodyIds: selectedBodies, shape: 0 })}
-            >
-              Преобразовать в круг
-            </MenuItem>
-            <MenuItem
-              disabled={convertBlocked}
-              onSelect={() => void runEditor({ kind: 'convert', bodyIds: selectedBodies, shape: 1 })}
-            >
-              Преобразовать в прямоугольник
-            </MenuItem>
-            <MenuItem disabled={flipBlocked} onSelect={() => void runEditor({ kind: 'flip', bodyIds: selectedBodies, horizontal: true })}>
-              Отразить по горизонтали
-            </MenuItem>
-            <MenuItem disabled={flipBlocked} onSelect={() => void runEditor({ kind: 'flip', bodyIds: selectedBodies, horizontal: false })}>
-              Отразить по вертикали
-            </MenuItem>
-            {flipBlocked ? <MenuItem disabled>Отражение недоступно: есть связь с невыбранным телом</MenuItem> : null}
-            {convertBlocked ? <MenuItem disabled>Преобразование недоступно для многоугольника или связанного тела</MenuItem> : null}
-          </Submenu>
-        </Menu>
-      ) : null}
-
-      {menu?.id === 'joint-context' && selectedJoints.length > 0 ? (
-        <Menu x={menu.x} y={menu.y} onClose={closeContext}>
-          <MenuItem icon="×" onSelect={() => void runtimeRef.current?.editor.deleteSelected()} shortcut="Del">
-            Удалить
-          </MenuItem>
-          <Submenu label="Выделение">
-            <MenuItem onSelect={() => runtimeRef.current?.editor.selectAll()}>Выделить всё</MenuItem>
-            <MenuItem onSelect={() => runtimeRef.current?.editor.clearSelection()}>Снять выделение</MenuItem>
-            <MenuItem onSelect={() => runtimeRef.current?.editor.invertSelection()}>Инвертировать</MenuItem>
-          </Submenu>
-          <MenuItem
-            onSelect={() => {
-              openJointProps(selectedJoints, Math.max(12, menu.x + 12), Math.max(12, menu.y + 12));
-            }}
-          >
-            Свойства
-          </MenuItem>
-          <MenuItem
-            onSelect={() => {
-              openJointProps(selectedJoints, Math.max(12, menu.x + 12), Math.max(12, menu.y + 12));
-            }}
-          >
-            Внешний вид
-          </MenuItem>
-          <MenuItem
-            onSelect={() => {
-              openObjectWindow('info', 0, false, menu.x + 12, menu.y + 12);
-            }}
-          >
-            Информация
-          </MenuItem>
-        </Menu>
-      ) : null}
-
-      {menu?.id === 'mixed-context' && (selectedBodies.length > 0 || selectedJoints.length > 0) ? (
-        <Menu x={menu.x} y={menu.y} onClose={closeContext}>
-          <MenuItem icon="×" onSelect={() => void runtimeRef.current?.editor.deleteSelected()} shortcut="Del">
-            Удалить
-          </MenuItem>
-          <Submenu label="Выделение">
-            <MenuItem onSelect={() => runtimeRef.current?.editor.selectAll()}>Выделить всё</MenuItem>
-            <MenuItem onSelect={() => runtimeRef.current?.editor.clearSelection()}>Снять выделение</MenuItem>
-            <MenuItem onSelect={() => runtimeRef.current?.editor.invertSelection()}>Инвертировать</MenuItem>
-          </Submenu>
         </Menu>
       ) : null}
 
@@ -1002,7 +1019,7 @@ export function App() {
         collapsed={false}
         x={Math.max(12, Math.round(window.innerWidth * 0.5 - 140))}
         y={96}
-        zIndex={30}
+        zIndex={newSceneZ}
         onClose={() => setNewSceneOpen(false)}
         onToggleCollapse={() => undefined}
         onFocus={() => undefined}
@@ -1220,8 +1237,15 @@ export function App() {
           zIndex={jointWindow.z}
           onClose={() => setJointWindow(null)}
           onToggleCollapse={() => setJointWindow((current) => (current ? { ...current, collapsed: !current.collapsed } : current))}
-          onFocus={() => setJointWindow((current) => (current ? { ...current, z: current.z + 1 } : current))}
+          onFocus={() => setJointWindow((current) => (current ? { ...current, z: raiseLayer() } : current))}
           onMove={(x, y) => setJointWindow((current) => (current ? { ...current, x, y } : current))}
+          onShowTarget={() => {
+            if (!jointWindow) {
+              return;
+            }
+            runtimeRef.current?.focusTargets([], jointWindow.ids, jointWindow.epoch);
+            setJointWindow((current) => (current ? { ...current, z: raiseLayer() } : current));
+          }}
         >
           <JointDialogBody
             joint={liveJoint}
@@ -1345,6 +1369,12 @@ export function App() {
             onMove={(x, y) =>
               setWindows((current) => current.map((entry) => (entry.windowId === item.windowId ? { ...entry, x, y } : entry)))
             }
+            onShowTarget={() => {
+              runtimeRef.current?.focusTargets(item.bodyIds, item.jointIds, item.sceneEpoch);
+              setWindows((current) =>
+                current.map((entry) => (entry.windowId === item.windowId ? { ...entry, z: nextZ() } : entry)),
+              );
+            }}
             onTitleDragStart={() => {
               if (!item.attached) {
                 return;
@@ -1383,6 +1413,25 @@ export function App() {
                     return;
                   }
                   void runtimeRef.current?.commands.editorOp({ kind: 'circle', bodyIds: item.bodyIds, circle: patch });
+                }}
+              />
+            ) : null}
+            {item.kind === 'layers' && body ? (
+              <CollisionLayersDialogBody
+                bodies={bodies}
+                onMask={(mask) => {
+                  void runtimeRef.current?.commands.editorOp({
+                    kind: 'collisionLayers',
+                    bodyIds: item.bodyIds,
+                    collision: { mask },
+                  });
+                }}
+                onLayer={(layer, enabled) => {
+                  void runtimeRef.current?.commands.editorOp({
+                    kind: 'collisionLayers',
+                    bodyIds: item.bodyIds,
+                    collision: { layer, enabled },
+                  });
                 }}
               />
             ) : null}

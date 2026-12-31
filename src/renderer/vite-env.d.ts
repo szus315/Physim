@@ -22,6 +22,9 @@ interface PhysimApi {
       color?: { r: number; g: number; b: number };
       showBorder?: boolean;
       text?: string;
+      radius?: number;
+      limitRotation?: boolean;
+      collisionLayers?: number;
     }>;
     jointUpdates: Array<{
       id: number;
@@ -132,6 +135,7 @@ interface PhysimApi {
     sceneEpoch?: number,
   ) => Promise<number>;
   destroyJoint: (id: number, sceneEpoch?: number) => Promise<boolean>;
+  setJointWorldAnchor: (id: number, first: boolean, x: number, y: number, sceneEpoch?: number) => Promise<boolean>;
   setJointProperties: (
     id: number,
     patch: {
@@ -198,11 +202,14 @@ interface PhysimApi {
   setAutosaveInterval: (seconds: number) => Promise<number>;
   getUiSettings: () => Promise<{
     dialogs: Record<string, { x: number; y: number; open: boolean; collapsed: boolean }>;
+    snapGrid: boolean;
   }>;
   setUiSettings: (settings: {
     dialogs: Record<string, { x: number; y: number; open: boolean; collapsed: boolean }>;
+    snapGrid: boolean;
   }) => Promise<{
     dialogs: Record<string, { x: number; y: number; open: boolean; collapsed: boolean }>;
+    snapGrid: boolean;
   }>;
   onQueryCamera: (handler: () => { x: number; y: number; pixelsPerMeter: number }) => void;
 }

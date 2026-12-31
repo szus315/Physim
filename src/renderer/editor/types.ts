@@ -61,6 +61,9 @@ export interface EditorOverlayState {
   previewLabel: string;
   joints: StaticJoint[];
   showJoints: boolean;
+  gridStep?: number;
+  selectedSpringEnd?: 'A' | 'B' | null;
+  springHandlePreview?: { jointId: number; ax: number; ay: number; bx: number; by: number } | null;
 }
 
 export const TOOL_HINTS: Record<EditorTool, string> = {
@@ -72,9 +75,9 @@ export const TOOL_HINTS: Record<EditorTool, string> = {
   delete: 'Удаление · клик по объекту',
   hinge: 'Шарнир · один клик по телу или пересечению',
   weld: 'Склейка · один клик по телу или пересечению',
-  spring: 'Пружина · две точки, можно начать с мира',
-  guide: 'Направляющая · две точки, затем ось',
-  suspension: 'Подвеска · две точки, затем ось',
+  spring: 'Пружина · две точки или протяните, можно начать с мира',
+  guide: 'Направляющая · две точки или протяните, затем ось',
+  suspension: 'Подвеска · две точки или протяните, затем ось',
 };
 
 export function isJointTool(tool: EditorTool): boolean {

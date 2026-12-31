@@ -1,6 +1,6 @@
 import { screenToWorld, worldToScreen, type CameraPose } from './coords';
 
-const kMaxZoomIn = 220;
+const kMaxZoomIn = 2560;
 const kViewMargin = 0.15;
 
 export class Camera implements CameraPose {
@@ -68,6 +68,41 @@ export class Camera implements CameraPose {
     this.x = (minX + maxX) * 0.5;
     this.y = (minY + maxY) * 0.5;
     this.pixelsPerMeter = this.minPixelsPerMeter();
+    this.constrain();
+  }
+
+  focusExtents(minX: number, minY: number, maxX: number, maxY: number, width: number, height: number): void {
+    this.viewportWidth = Math.max(1, width);
+    this.viewportHeight = Math.max(1, height);
+    let left = minX;
+    let right = maxX;
+    let bottom = minY;
+    let top = maxY;
+    const minSpan = 2;
+    if (!(right > left)) {
+      left -= minSpan * 0.5;
+      right += minSpan * 0.5;
+    }
+    if (!(top > bottom)) {
+      bottom -= minSpan * 0.5;
+      top += minSpan * 0.5;
+    }
+    if (right - left < minSpan) {
+      const pad = (minSpan - (right - left)) * 0.5;
+      left -= pad;
+      right += pad;
+    }
+    if (top - bottom < minSpan) {
+      const pad = (minSpan - (top - bottom)) * 0.5;
+      bottom -= pad;
+      top += pad;
+    }
+    const margin = 0.12;
+    const ppmX = (this.viewportWidth * (1 - 2 * margin)) / Math.max(1e-6, right - left);
+    const ppmY = (this.viewportHeight * (1 - 2 * margin)) / Math.max(1e-6, top - bottom);
+    this.x = (left + right) * 0.5;
+    this.y = (bottom + top) * 0.5;
+    this.pixelsPerMeter = Math.min(ppmX, ppmY);
     this.constrain();
   }
 

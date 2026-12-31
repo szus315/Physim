@@ -39,6 +39,7 @@ type NativeAddon = {
   createJoint: (desc: Record<string, unknown>, sceneEpoch?: number) => number;
   destroyJoint: (id: number, sceneEpoch?: number) => boolean;
   setJointProperties: (id: number, patch: Record<string, unknown>, sceneEpoch?: number) => boolean;
+  setJointWorldAnchor: (id: number, first: boolean, x: number, y: number, sceneEpoch?: number) => boolean;
   getJointProperties: (id: number) => unknown;
   editorOp: (op: Record<string, unknown>, sceneEpoch?: number) => { ok: boolean; createdIds: number[] };
   getSnapshot: () => Buffer;
@@ -195,7 +196,10 @@ function createWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      backgroundThrottling: process.env.PHYSIM_IDLE_PERF !== '1' && process.env.PHYSIM_EDITOR_PERF !== '1',
+      backgroundThrottling:
+        process.env.PHYSIM_IDLE_PERF !== '1' &&
+        process.env.PHYSIM_EDITOR_PERF !== '1' &&
+        process.env.PHYSIM_EDITOR_TEST !== '1',
     },
   });
 
@@ -548,6 +552,11 @@ app.whenReady().then(async () => {
       'physim:setJointProperties',
       (_event, id: number, patch: Record<string, unknown>, sceneEpoch?: number) =>
         requireNative().setJointProperties(id, patch, sceneEpoch),
+    );
+    ipcMain.handle(
+      'physim:setJointWorldAnchor',
+      (_event, id: number, first: boolean, x: number, y: number, sceneEpoch?: number) =>
+        requireNative().setJointWorldAnchor(id, first, x, y, sceneEpoch),
     );
     ipcMain.handle('physim:getJointProperties', (_event, id: number) => requireNative().getJointProperties(id));
     ipcMain.handle('physim:editorOp', (_event, op: Record<string, unknown>, sceneEpoch?: number) => requireNative().editorOp(op, sceneEpoch));

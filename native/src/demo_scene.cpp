@@ -1,5 +1,7 @@
 #include "physim/demo_scene.hpp"
 
+#include "collision_filter.hpp"
+
 #include <box2d/box2d.h>
 #include <box2d/math_functions.h>
 
@@ -76,6 +78,7 @@ b2BodyId createStaticBox(b2WorldId world, float cx, float cy, float hx, float hy
   b2ShapeDef shapeDef = b2DefaultShapeDef();
   shapeDef.material.friction = 0.7f;
   shapeDef.material.restitution = 0.05f;
+  fillCollisionFilter(shapeDef, kDefaultCollisionLayers);
   const b2Polygon box = b2MakeBox(hx, hy);
   b2CreatePolygonShape(bodyId, &shapeDef, &box);
 
@@ -251,6 +254,7 @@ DemoSceneResult buildDemoScene(b2WorldId worldId, std::uint32_t seed) {
     shapeDef.density = spec.density;
     shapeDef.material.friction = spec.friction;
     shapeDef.material.restitution = spec.restitution;
+    fillCollisionFilter(shapeDef, kDefaultCollisionLayers);
     if (spec.shape == ShapeKind::Circle) {
       b2Circle circle{{0.0f, 0.0f}, spec.radius};
       b2CreateCircleShape(bodyId, &shapeDef, &circle);
@@ -313,6 +317,7 @@ DemoSceneResult buildDemoScene(b2WorldId worldId, std::uint32_t seed) {
     shapeDef.density = spec.density;
     shapeDef.material.friction = spec.friction;
     shapeDef.material.restitution = spec.restitution;
+    fillCollisionFilter(shapeDef, kDefaultCollisionLayers);
 
     if (spec.shape == ShapeKind::Circle) {
       b2Circle circle{{0.0f, 0.0f}, spec.radius};

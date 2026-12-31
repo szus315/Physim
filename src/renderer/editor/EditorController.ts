@@ -7,10 +7,12 @@ import {
   pickBodies,
   pickBody,
   pickJoint,
+  pickSpringAnchor,
   jointIntersectsRect,
 } from './hitTest';
 import { buildBodyPoseIndex, jointWorldPose } from './jointPose';
-import { formatUiNumber } from '../ui/formatNumber';
+import { formatUiGeometry } from '../ui/formatNumber';
+import { nearestMoveSnapLocal, snapPoint, visibleGridStep } from './gridSnap';
 import { isJointTool, type BodyKindUi, type EditorOverlayState, type EditorPreview, type EditorTool } from './types';
 
 const MIN_SIZE = 0.05;
@@ -51,11 +53,13 @@ export class EditorController {
   createKind: BodyKindUi = 0;
   selectedBodies: number[] = [];
   selectedJoints: number[] = [];
+  selectedSpringEnd: 'A' | 'B' | null = null;
   preview: EditorPreview = null;
   previewLabel = '';
   paused = false;
   showJoints = true;
   pixelsPerMeter = 42;
+  snapEnabled = false;
 
   private drawing = false;
   private moving = false;
@@ -67,6 +71,8 @@ export class EditorController {
   private moveOrigin: Array<{ id: number; x: number; y: number; angle: number }> = [];
   private grabOffsetX = 0;
   private grabOffsetY = 0;
+  private moveAnchorLocalX = 0;
+  private moveAnchorLocalY = 0;
   private rotateStart: Array<{ id: number; x: number; y: number; angle: number }> = [];
   private rotateCenterX = 0;
   private rotateCenterY = 0;
@@ -98,6 +104,17 @@ export class EditorController {
   private marquee = false;
   private physicsDrag = false;
   private additive = false;
+  private snapStep = 1;
+  private pausedSelectedEdit = false;
+  private rmbArmed = false;
+  private rmbRotated = false;
+  private suppressContextMenu = false;
+  private pressSpringAnchor: 'A' | 'B' | null = null;
+  private springAnchorDragging = false;
+  private springAnchorJointId = 0;
+  private springAnchorOriginA = { x: 0, y: 0 };
+  private springAnchorOriginB = { x: 0, y: 0 };
+  private springHandlePreview: { jointId: number; ax: number; ay: number; bx: number; by: number } | null = null;
 
   constructor(
     private readonly scene: SceneModel,
@@ -120,7 +137,14 @@ export class EditorController {
       previewLabel: this.previewLabel,
       joints: this.scene.staticJoints,
       showJoints: this.showJoints,
+      gridStep: this.snapEnabled && this.snapGestureActive() ? this.snapStep : undefined,
+      selectedSpringEnd: this.selectedSpringEnd,
+      springHandlePreview: this.springHandlePreview,
     };
+  }
+
+  private snapGestureActive(): boolean {
+    return this.drawing || this.moving || this.pointerActive || this.jointStep > 0 || this.springAnchorDragging;
   }
 
   setTool(tool: EditorTool): void {
@@ -142,21 +166,25 @@ export class EditorController {
   select(id: number | null): void {
     this.selectedBodies = id === null ? [] : [id];
     this.selectedJoints = [];
+    this.selectedSpringEnd = null;
   }
 
   selectJoint(id: number | null): void {
     this.selectedJoints = id === null ? [] : [id];
     this.selectedBodies = [];
+    this.selectedSpringEnd = null;
   }
 
   setSelection(bodies: number[], joints: number[]): void {
     this.selectedBodies = unique(bodies);
     this.selectedJoints = unique(joints);
+    this.selectedSpringEnd = null;
   }
 
   clearSelection(): void {
     this.selectedBodies = [];
     this.selectedJoints = [];
+    this.selectedSpringEnd = null;
   }
 
   isSelectedBody(id: number): boolean {
@@ -172,6 +200,12 @@ export class EditorController {
     const joints = new Set(this.scene.staticJoints.map((joint) => joint.id));
     this.selectedBodies = this.selectedBodies.filter((id) => bodies.has(id));
     this.selectedJoints = this.selectedJoints.filter((id) => joints.has(id) && this.showJoints);
+    if (this.selectedJoints.length !== 1 || !this.isSelectedSpring()) {
+      this.selectedSpringEnd = null;
+    }
+    if (this.springAnchorDragging && !joints.has(this.springAnchorJointId)) {
+      this.cancelAction();
+    }
     if (this.jointStep > 0) {
       if ((this.jointBodyA !== 0 && !bodies.has(this.jointBodyA)) || (this.jointBodyB !== 0 && !bodies.has(this.jointBodyB))) {
         this.cancelAction();
@@ -188,12 +222,34 @@ export class EditorController {
     this.transformDirty = false;
     this.pendingTransforms = [];
     this.jointStep = 0;
+    this.jointBodyA = 0;
+    this.jointBodyB = 0;
     this.jointAxisDragging = false;
     this.pointerActive = false;
     this.pointerMoved = false;
     this.marquee = false;
     this.physicsDrag = false;
+    this.pausedSelectedEdit = false;
+    this.rmbArmed = false;
+    this.rmbRotated = false;
+    this.suppressContextMenu = false;
+    if (this.springAnchorDragging && this.springAnchorJointId !== 0) {
+      void this.commands.setJointWorldAnchor(this.springAnchorJointId, true, this.springAnchorOriginA.x, this.springAnchorOriginA.y);
+      void this.commands.setJointWorldAnchor(this.springAnchorJointId, false, this.springAnchorOriginB.x, this.springAnchorOriginB.y);
+    }
+    this.pressSpringAnchor = null;
+    this.springAnchorDragging = false;
+    this.springAnchorJointId = 0;
+    this.springHandlePreview = null;
     this.commands.cancelDrag();
+  }
+
+  private pausedEditTool(): boolean {
+    return this.paused && (this.tool === 'drag' || this.tool === 'move' || this.tool === 'circle' || this.tool === 'box');
+  }
+
+  private snap(x: number, y: number): { x: number; y: number } {
+    return this.snapEnabled ? snapPoint(x, y, this.snapStep) : { x, y };
   }
 
   pointerDown(worldX: number, worldY: number, mods: PointerMods = { shift: false, ctrl: false, screenX: 0, screenY: 0 }): void {
@@ -205,14 +261,30 @@ export class EditorController {
     this.pointerWorldY = worldY;
     this.pointerMods = mods;
     this.additive = mods.shift || mods.ctrl;
+    const springAnchor = isJointTool(this.tool) ? null : this.pickSelectedSpringAnchor(worldX, worldY);
     const jointHit = this.showJoints ? pickJoint(this.scene, worldX, worldY, this.pixelsPerMeter) : null;
     const bodyHit = pickBody(this.scene, worldX, worldY);
-    this.pressJoint = jointHit;
-    this.pressBody = bodyHit;
-    this.pressPreferJoint = this.preferJointTarget(bodyHit, jointHit);
+    this.pressSpringAnchor = springAnchor;
+    this.pressJoint = springAnchor !== null ? this.selectedJointId : jointHit;
+    this.pressBody = springAnchor !== null ? null : bodyHit;
+    this.pressPreferJoint = springAnchor !== null || this.preferJointTarget(bodyHit, jointHit);
+    if (!(isJointTool(this.tool) && this.jointStep > 0)) {
+      this.snapStep = visibleGridStep(this.pixelsPerMeter);
+    }
+    this.pausedSelectedEdit =
+      springAnchor === null &&
+      this.pausedEditTool() &&
+      bodyHit !== null &&
+      this.isSelectedBody(bodyHit) &&
+      !this.additive &&
+      !this.pressPreferJoint;
     if (this.tool === 'circle' || this.tool === 'box') {
-      this.startX = worldX;
-      this.startY = worldY;
+      const start = this.snap(worldX, worldY);
+      this.startX = start.x;
+      this.startY = start.y;
+      return;
+    }
+    if (this.pressSpringAnchor !== null) {
       return;
     }
     if (isJointTool(this.tool)) {
@@ -238,6 +310,13 @@ export class EditorController {
       return;
     }
     if (isJointTool(this.tool)) {
+      if (this.pointerActive && !this.pointerMoved) {
+        const dx = mods.screenX - this.pointerScreenX;
+        const dy = mods.screenY - this.pointerScreenY;
+        if (Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
+          this.pointerMoved = true;
+        }
+      }
       if (this.jointStep === 0) {
         this.updateJointHover(worldX, worldY);
         return;
@@ -254,6 +333,17 @@ export class EditorController {
       const dy = mods.screenY - this.pointerScreenY;
       if (Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
         this.pointerMoved = true;
+        if (this.pressSpringAnchor !== null) {
+          if (this.paused) {
+            this.beginSpringAnchorDrag();
+            this.applySpringAnchorDrag(worldX, worldY);
+          }
+          return;
+        }
+        if (this.pausedSelectedEdit) {
+          this.beginPausedMove(worldX, worldY);
+          return;
+        }
         if (this.tool === 'circle' || this.tool === 'box') {
           this.drawing = true;
           this.updatePreview(worldX, worldY);
@@ -275,17 +365,12 @@ export class EditorController {
       this.commands.pointerMove(worldX, worldY);
       return;
     }
+    if (this.springAnchorDragging) {
+      this.applySpringAnchorDrag(worldX, worldY);
+      return;
+    }
     if (this.moving) {
-      const dx = worldX - this.grabOffsetX;
-      const dy = worldY - this.grabOffsetY;
-      this.pendingTransforms = this.moveOrigin.map((item) => ({
-        id: item.id,
-        x: item.x + dx,
-        y: item.y + dy,
-        angle: item.angle,
-      }));
-      this.transformDirty = true;
-      this.flushTransform();
+      this.applyPausedMove(worldX, worldY);
       return;
     }
     if (this.rotating) {
@@ -312,6 +397,7 @@ export class EditorController {
     if ((this.tool === 'circle' || this.tool === 'box') && !this.pointerMoved) {
       this.applyClickSelection();
       this.pointerActive = false;
+      this.pausedSelectedEdit = false;
       return;
     }
     if (this.drawing) {
@@ -338,6 +424,27 @@ export class EditorController {
       this.pointerActive = false;
       return;
     }
+    if (isJointTool(this.tool) && this.jointStep === 1 && this.pointerMoved) {
+      this.beginJoint(worldX, worldY);
+      this.pointerActive = false;
+      this.pointerMoved = false;
+      return;
+    }
+    if (this.springAnchorDragging) {
+      this.applySpringAnchorDrag(worldX, worldY);
+      this.springAnchorDragging = false;
+      this.springHandlePreview = null;
+      this.pointerActive = false;
+      this.pointerMoved = false;
+      this.pressSpringAnchor = null;
+      return;
+    }
+    if (this.pressSpringAnchor !== null && !this.pointerMoved) {
+      this.selectedSpringEnd = this.pressSpringAnchor;
+      this.pressSpringAnchor = null;
+      this.pointerActive = false;
+      return;
+    }
     if (this.tool === 'delete' && !this.pointerMoved) {
       if (this.pressPreferJoint && this.pressJoint !== null) {
         void this.commands.editorOp({ kind: 'destroy', jointIds: [this.pressJoint] });
@@ -360,6 +467,8 @@ export class EditorController {
     this.pointerActive = false;
     this.marquee = false;
     this.physicsDrag = false;
+    this.pausedSelectedEdit = false;
+    this.pressSpringAnchor = null;
     if (this.preview?.kind === 'marquee') {
       this.preview = null;
       this.previewLabel = '';
@@ -383,6 +492,7 @@ export class EditorController {
   selectAll(): void {
     this.selectedBodies = this.scene.staticBodies.map((body) => body.id);
     this.selectedJoints = this.showJoints ? this.scene.staticJoints.map((joint) => joint.id) : [];
+    this.selectedSpringEnd = null;
   }
 
   invertSelection(): void {
@@ -390,12 +500,16 @@ export class EditorController {
     const joints = new Set(this.selectedJoints);
     this.selectedBodies = this.scene.staticBodies.map((body) => body.id).filter((id) => !bodies.has(id));
     this.selectedJoints = this.showJoints ? this.scene.staticJoints.map((joint) => joint.id).filter((id) => !joints.has(id)) : [];
+    this.selectedSpringEnd = null;
   }
 
   ensureContextTarget(worldX: number, worldY: number): void {
     const jointHit = this.showJoints ? pickJoint(this.scene, worldX, worldY, this.pixelsPerMeter) : null;
     const bodyHit = pickBody(this.scene, worldX, worldY);
     if (bodyHit !== null && this.isSelectedBody(bodyHit)) {
+      return;
+    }
+    if (jointHit !== null && this.selectedJoints.includes(jointHit) && (this.selectedBodies.length > 0 || this.selectedJoints.length > 1)) {
       return;
     }
     if (jointHit !== null && this.isSelectedJoint(jointHit) && bodyHit === null) {
@@ -408,6 +522,106 @@ export class EditorController {
     if (bodyHit !== null) {
       this.select(bodyHit);
     }
+  }
+
+  pointerRightDown(worldX: number, worldY: number, mods: PointerMods = { shift: false, ctrl: false, screenX: 0, screenY: 0 }): void {
+    this.rmbArmed = false;
+    this.rmbRotated = false;
+    if (!this.pausedEditTool()) {
+      return;
+    }
+    const bodyHit = pickBody(this.scene, worldX, worldY);
+    if (bodyHit === null || !this.isSelectedBody(bodyHit)) {
+      return;
+    }
+    this.pointerActive = true;
+    this.pointerMoved = false;
+    this.pointerScreenX = mods.screenX;
+    this.pointerScreenY = mods.screenY;
+    this.pointerWorldX = worldX;
+    this.pointerWorldY = worldY;
+    this.pointerMods = mods;
+    this.pressBody = bodyHit;
+    this.rmbArmed = true;
+    this.snapStep = visibleGridStep(this.pixelsPerMeter);
+  }
+
+  pointerRightMove(worldX: number, worldY: number, mods: PointerMods = this.pointerMods): void {
+    if (!this.rmbArmed) {
+      return;
+    }
+    if (!this.pointerMoved) {
+      const dx = mods.screenX - this.pointerScreenX;
+      const dy = mods.screenY - this.pointerScreenY;
+      if (Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
+        this.pointerMoved = true;
+        this.rmbRotated = true;
+        this.beginPausedRotate(worldX, worldY);
+      }
+      return;
+    }
+    if (this.rotating) {
+      this.pointerMove(worldX, worldY, mods);
+    }
+  }
+
+  pointerRightUp(): boolean {
+    const rotated = this.rmbRotated;
+    if (this.rotating) {
+      this.rotating = false;
+      this.flushTransform();
+    }
+    this.rmbArmed = false;
+    this.rmbRotated = false;
+    this.pointerActive = false;
+    this.pointerMoved = false;
+    if (rotated) {
+      this.suppressContextMenu = true;
+    }
+    return rotated;
+  }
+
+  consumeContextMenuSuppression(): boolean {
+    const suppress = this.suppressContextMenu;
+    this.suppressContextMenu = false;
+    return suppress;
+  }
+
+  private beginPausedMove(worldX: number, worldY: number): void {
+    if (!this.paused || this.pressBody === null || !this.isSelectedBody(this.pressBody)) {
+      return;
+    }
+    this.captureGroup();
+    this.captureMoveAnchor();
+    this.moving = true;
+    this.grabOffsetX = this.pointerWorldX;
+    this.grabOffsetY = this.pointerWorldY;
+    this.applyPausedMove(worldX, worldY);
+  }
+
+  private beginPausedRotate(worldX: number, worldY: number): void {
+    if (!this.paused || this.pressBody === null || !this.isSelectedBody(this.pressBody)) {
+      return;
+    }
+    this.captureGroup();
+    this.rotating = true;
+    this.rotatePointerAngle = Math.atan2(this.pointerWorldY - this.rotateCenterY, this.pointerWorldX - this.rotateCenterX);
+    const pointerAngle = Math.atan2(worldY - this.rotateCenterY, worldX - this.rotateCenterX);
+    const delta = pointerAngle - this.rotatePointerAngle;
+    const c = Math.cos(delta);
+    const s = Math.sin(delta);
+    this.pendingTransforms = this.rotateStart.map((item) => {
+      const rx = item.x - this.rotateCenterX;
+      const ry = item.y - this.rotateCenterY;
+      return {
+        id: item.id,
+        x: this.rotateCenterX + rx * c - ry * s,
+        y: this.rotateCenterY + rx * s + ry * c,
+        angle: item.angle + delta,
+      };
+    });
+    this.transformDirty = true;
+    this.flushTransform();
   }
 
   private beginPausedTransform(worldX: number, worldY: number): void {
@@ -424,19 +638,11 @@ export class EditorController {
     }
     this.captureGroup();
     if (this.tool === 'move') {
+      this.captureMoveAnchor();
       this.moving = true;
       this.grabOffsetX = this.pointerWorldX;
       this.grabOffsetY = this.pointerWorldY;
-      const dx = worldX - this.grabOffsetX;
-      const dy = worldY - this.grabOffsetY;
-      this.pendingTransforms = this.moveOrigin.map((item) => ({
-        id: item.id,
-        x: item.x + dx,
-        y: item.y + dy,
-        angle: item.angle,
-      }));
-      this.transformDirty = true;
-      this.flushTransform();
+      this.applyPausedMove(worldX, worldY);
       return;
     }
     this.rotating = true;
@@ -510,6 +716,73 @@ export class EditorController {
     if (!this.additive) {
       this.clearSelection();
     }
+  }
+
+  private isSelectedSpring(): boolean {
+    const id = this.selectedJointId;
+    if (id === null) {
+      return false;
+    }
+    const joint = this.scene.staticJoints.find((item) => item.id === id);
+    return Boolean(joint && joint.kind === 2);
+  }
+
+  private selectedSpringPose(): { jointId: number; ax: number; ay: number; bx: number; by: number } | null {
+    const id = this.selectedJointId;
+    const snapshot = this.scene.snapshot;
+    if (id === null || !snapshot) {
+      return null;
+    }
+    const joint = this.scene.staticJoints.find((item) => item.id === id);
+    if (!joint || joint.kind !== 2) {
+      return null;
+    }
+    const pose = jointWorldPose(joint, snapshot);
+    if (!pose) {
+      return null;
+    }
+    return { jointId: id, ax: pose.ax, ay: pose.ay, bx: pose.bx, by: pose.by };
+  }
+
+  private pickSelectedSpringAnchor(worldX: number, worldY: number): 'A' | 'B' | null {
+    if (!this.showJoints) {
+      return null;
+    }
+    const pose = this.selectedSpringPose();
+    const joint = pose ? this.scene.staticJoints.find((item) => item.id === pose.jointId) : null;
+    if (!pose || !joint) {
+      return null;
+    }
+    return pickSpringAnchor(joint, pose, worldX, worldY, this.pixelsPerMeter);
+  }
+
+  private beginSpringAnchorDrag(): void {
+    const pose = this.selectedSpringPose();
+    if (!pose || this.pressSpringAnchor === null) {
+      return;
+    }
+    this.springAnchorDragging = true;
+    this.springAnchorJointId = pose.jointId;
+    this.springAnchorOriginA = { x: pose.ax, y: pose.ay };
+    this.springAnchorOriginB = { x: pose.bx, y: pose.by };
+    this.selectedSpringEnd = this.pressSpringAnchor;
+    this.springHandlePreview = { ...pose };
+  }
+
+  private applySpringAnchorDrag(worldX: number, worldY: number): void {
+    if (!this.springAnchorDragging || this.selectedSpringEnd === null || this.springAnchorJointId === 0) {
+      return;
+    }
+    const snapped = this.snap(worldX, worldY);
+    const first = this.selectedSpringEnd === 'A';
+    if (this.springHandlePreview) {
+      if (first) {
+        this.springHandlePreview = { ...this.springHandlePreview, ax: snapped.x, ay: snapped.y };
+      } else {
+        this.springHandlePreview = { ...this.springHandlePreview, bx: snapped.x, by: snapped.y };
+      }
+    }
+    void this.commands.setJointWorldAnchor(this.springAnchorJointId, first, snapped.x, snapped.y);
   }
 
   private preferJointTarget(bodyHit: number | null, jointHit: number | null): boolean {
@@ -594,12 +867,58 @@ export class EditorController {
     this.rotateCenterY = cy / count;
   }
 
+  private captureMoveAnchor(): void {
+    this.moveAnchorLocalX = 0;
+    this.moveAnchorLocalY = 0;
+    if (this.pressBody === null) {
+      return;
+    }
+    const found = findBody(this.scene, this.pressBody);
+    if (!found) {
+      return;
+    }
+    const local = nearestMoveSnapLocal(found.desc, found.pose, this.pointerWorldX, this.pointerWorldY);
+    this.moveAnchorLocalX = local.x;
+    this.moveAnchorLocalY = local.y;
+  }
+
+  private applyPausedMove(worldX: number, worldY: number): void {
+    const rawDx = worldX - this.grabOffsetX;
+    const rawDy = worldY - this.grabOffsetY;
+    const reference = this.moveOrigin.find((item) => item.id === this.pressBody) ?? this.moveOrigin[0];
+    let dx = rawDx;
+    let dy = rawDy;
+    if (reference) {
+      const start = physicsLocalToWorld(
+        reference.x,
+        reference.y,
+        reference.angle,
+        this.moveAnchorLocalX,
+        this.moveAnchorLocalY,
+      );
+      const snapped = this.snap(start.x + rawDx, start.y + rawDy);
+      dx = snapped.x - start.x;
+      dy = snapped.y - start.y;
+    }
+    this.pendingTransforms = this.moveOrigin.map((item) => ({
+      id: item.id,
+      x: item.x + dx,
+      y: item.y + dy,
+      angle: item.angle,
+    }));
+    this.transformDirty = true;
+    this.flushTransform();
+  }
+
   private beginJoint(worldX: number, worldY: number): void {
     const kind = jointKindFromTool(this.tool);
     if (!kind) {
       return;
     }
     const hits = pickBodies(this.scene, worldX, worldY);
+    const snapped = this.snap(worldX, worldY);
+    worldX = snapped.x;
+    worldY = snapped.y;
     if (kind === 'revolute' || kind === 'weld') {
       if (hits.length === 0) {
         return;
@@ -621,6 +940,7 @@ export class EditorController {
     if (this.jointStep === 0) {
       this.jointStep = 1;
       this.jointBodyA = hits[0] ?? 0;
+      this.jointBodyB = 0;
       this.storeLocal(true, worldX, worldY);
       this.jointBx = worldX;
       this.jointBy = worldY;
@@ -684,7 +1004,7 @@ export class EditorController {
     }
   }
 
-  private refreshAnchoredPoints(): void {
+  private refreshAnchoredPoints(includeSecond = this.jointStep >= 2): void {
     const refresh = (bodyId: number, localX: number, localY: number, first: boolean) => {
       if (bodyId === 0) {
         return;
@@ -704,7 +1024,7 @@ export class EditorController {
       }
     };
     refresh(this.jointBodyA, this.jointLocalAx, this.jointLocalAy, true);
-    if (this.jointStep >= 1 && (this.jointBodyB !== 0 || this.tool === 'spring')) {
+    if (includeSecond) {
       refresh(this.jointBodyB, this.jointLocalBx, this.jointLocalBy, false);
     }
   }
@@ -715,6 +1035,7 @@ export class EditorController {
       return;
     }
     const hits = pickBodies(this.scene, worldX, worldY);
+    const snapped = this.snap(worldX, worldY);
     if ((kind === 'revolute' || kind === 'weld') && hits.length === 0) {
       this.preview = null;
       this.previewLabel = '';
@@ -723,10 +1044,10 @@ export class EditorController {
     this.preview = {
       kind: 'joint',
       jointKind: kind,
-      ax: worldX,
-      ay: worldY,
-      bx: worldX,
-      by: worldY,
+      ax: snapped.x,
+      ay: snapped.y,
+      bx: snapped.x,
+      by: snapped.y,
       axisX: 1,
       axisY: 0,
       restLength: kind === 'distance' ? 1 : 0.2,
@@ -741,6 +1062,9 @@ export class EditorController {
     if (!kind) {
       return;
     }
+    const snapped = this.snap(worldX, worldY);
+    worldX = snapped.x;
+    worldY = snapped.y;
     this.refreshAnchoredPoints();
     if (this.jointStep === 2 && this.jointAxisDragging) {
       const dx = worldX - this.jointAx;
@@ -777,7 +1101,7 @@ export class EditorController {
 
   private async commitJoint(): Promise<void> {
     const kind = jointKindFromTool(this.tool);
-    this.refreshAnchoredPoints();
+    this.refreshAnchoredPoints(true);
     const bodyA = this.jointBodyA;
     const bodyB = this.jointBodyB;
     const ax = this.jointAx;
@@ -787,6 +1111,8 @@ export class EditorController {
     const axisX = this.jointAxisX;
     const axisY = this.jointAxisY;
     this.jointStep = 0;
+    this.jointBodyA = 0;
+    this.jointBodyB = 0;
     this.preview = null;
     this.previewLabel = '';
     if (!kind || bodyA === bodyB || (bodyA === 0 && bodyB === 0)) {
@@ -810,10 +1136,13 @@ export class EditorController {
   }
 
   private updatePreview(worldX: number, worldY: number): void {
+    const snapped = this.snap(worldX, worldY);
+    worldX = snapped.x;
+    worldY = snapped.y;
     if (this.tool === 'circle') {
       const radius = Math.hypot(worldX - this.startX, worldY - this.startY);
       this.preview = { kind: 'circle', x: this.startX, y: this.startY, radius };
-      this.previewLabel = `R ${formatUiNumber(radius)} м`;
+      this.previewLabel = `R ${formatUiGeometry(radius)} м`;
       return;
     }
     const halfWidth = Math.abs(worldX - this.startX) * 0.5;
@@ -825,7 +1154,7 @@ export class EditorController {
       halfWidth,
       halfHeight,
     };
-    this.previewLabel = `${formatUiNumber(halfWidth * 2)} × ${formatUiNumber(halfHeight * 2)} м`;
+    this.previewLabel = `${formatUiGeometry(halfWidth * 2)} × ${formatUiGeometry(halfHeight * 2)} м`;
   }
 
   private async commitPreview(): Promise<void> {

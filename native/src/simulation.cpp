@@ -165,6 +165,12 @@ bool Simulation::coalesceCommand(Command& pending, const Command& incoming) {
     pending.angle = incoming.angle;
     return true;
   }
+  if (pending.type == CommandType::SetJointWorldAnchor && pending.jointId == incoming.jointId &&
+      pending.jointAnchorFirst == incoming.jointAnchorFirst) {
+    pending.x = incoming.x;
+    pending.y = incoming.y;
+    return true;
+  }
   if (pending.type == CommandType::SetJointProperties && pending.jointId == incoming.jointId) {
     const JointPatch& src = incoming.jointPatch;
     JointPatch& dst = pending.jointPatch;
@@ -481,6 +487,18 @@ EditorOpResult Simulation::applyEditorOp(const EditorOp& op) {
         result.changed = result.changed || changed;
       }
       break;
+    case EditorOpKind::CollisionLayers:
+      result.ok = !op.bodyIds.empty();
+      result.changed = false;
+      for (std::uint32_t id : op.bodyIds) {
+        bool changed = false;
+        if (!world_->setBodyCollisionLayers(id, op.collision, changed)) {
+          result.ok = false;
+          break;
+        }
+        result.changed = result.changed || changed;
+      }
+      break;
   }
   return result;
 }
@@ -512,6 +530,12 @@ EditorOpResult Simulation::editorOp(const EditorOp& op, std::uint32_t sceneEpoch
         if (request->result.changed) {
           for (std::uint32_t id : op.bodyIds) {
             publishPropertyUpdate(id, nullptr, nullptr, &op.circle);
+          }
+        }
+      } else if (op.kind == EditorOpKind::CollisionLayers) {
+        if (request->result.changed) {
+          for (std::uint32_t id : op.bodyIds) {
+            publishPropertyUpdate(id, nullptr, nullptr, nullptr, &op.collision);
           }
         }
       } else if (op.kind == EditorOpKind::Joints) {
@@ -863,6 +887,48 @@ bool Simulation::destroyJoint(std::uint32_t id, std::uint32_t sceneEpoch) {
   return request->ok;
 }
 
+bool Simulation::setBodyCollisionLayers(std::uint32_t id, const CollisionPatch& patch, std::uint32_t sceneEpoch) {
+  if ((!patch.hasMask && !patch.hasLayer) || !epochMatches(sceneEpoch)) {
+    return false;
+  }
+  if (!running_.load()) {
+    bool changed = false;
+    const bool ok = world_->setBodyCollisionLayers(id, patch, changed);
+    if (ok && changed) {
+      publishPropertyUpdate(id, nullptr, nullptr, nullptr, &patch);
+    }
+    return ok;
+  }
+  EditorOp op;
+  op.kind = EditorOpKind::CollisionLayers;
+  op.bodyIds = {id};
+  op.collision = patch;
+  return editorOp(op, sceneEpoch).ok;
+}
+
+bool Simulation::setJointWorldAnchor(std::uint32_t id, bool first, float worldX, float worldY, std::uint32_t sceneEpoch) {
+  if (!epochMatches(sceneEpoch) || !std::isfinite(worldX) || !std::isfinite(worldY)) {
+    return false;
+  }
+  if (!running_.load()) {
+    bool changed = false;
+    const bool ok = world_->setJointWorldAnchor(id, first, worldX, worldY, changed);
+    if (ok && changed) {
+      publishJointUpdate(id);
+    }
+    return ok;
+  }
+  Command command;
+  command.type = CommandType::SetJointWorldAnchor;
+  command.jointId = id;
+  command.jointAnchorFirst = first;
+  command.x = worldX;
+  command.y = worldY;
+  command.sceneEpoch = sceneEpoch;
+  enqueue(std::move(command));
+  return true;
+}
+
 bool Simulation::setJointProperties(std::uint32_t id, const JointPatch& patch, std::uint32_t sceneEpoch) {
   if (!epochMatches(sceneEpoch)) {
     return false;
@@ -1045,7 +1111,7 @@ void Simulation::publishMovedJointFrames() {
 }
 
 void Simulation::publishPropertyUpdate(std::uint32_t id, const MaterialPatch* material, const AppearancePatch* appearance,
-                                       const CirclePatch* circle) {
+                                       const CirclePatch* circle, const CollisionPatch* collision) {
   const BodyStaticDesc* body = world_->findStaticBody(id);
   if (!body) {
     return;
@@ -1090,6 +1156,10 @@ void Simulation::publishPropertyUpdate(std::uint32_t id, const MaterialPatch* ma
       update.circle.hasLimitRotation = true;
       update.circle.limitRotation = body->limitRotation;
     }
+  }
+  if (collision) {
+    update.hasCollisionLayers = true;
+    update.collisionLayers = body->collisionLayers;
   }
   propertyRevision_ += 1;
 }
@@ -1529,6 +1599,14 @@ void Simulation::processCommands() {
           }
         }
         break;
+      case CommandType::SetJointWorldAnchor:
+        if (!visualActive() && epochMatches(command.sceneEpoch)) {
+          bool changed = false;
+          if (world_->setJointWorldAnchor(command.jointId, command.jointAnchorFirst, command.x, command.y, changed) && changed) {
+            publishJointUpdate(command.jointId);
+          }
+        }
+        break;
       case CommandType::EditorOp:
         if (visualActive() || !command.editorRequest || !epochMatches(command.editorRequest->sceneEpoch)) {
           finishEditorRequest(command.editorRequest, false);
@@ -1558,6 +1636,12 @@ void Simulation::processCommands() {
               if (command.editorRequest->result.changed) {
                 for (std::uint32_t id : command.editorRequest->op.bodyIds) {
                   publishPropertyUpdate(id, nullptr, nullptr, &command.editorRequest->op.circle);
+                }
+              }
+            } else if (command.editorRequest->op.kind == EditorOpKind::CollisionLayers) {
+              if (command.editorRequest->result.changed) {
+                for (std::uint32_t id : command.editorRequest->op.bodyIds) {
+                  publishPropertyUpdate(id, nullptr, nullptr, nullptr, &command.editorRequest->op.collision);
                 }
               }
             } else {

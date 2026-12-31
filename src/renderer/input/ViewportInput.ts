@@ -21,6 +21,7 @@ export interface ViewportInputHandlers {
 
 export class ViewportInput {
   private panning = false;
+  private rotatingRight = false;
   private lastPanX = 0;
   private lastPanY = 0;
   private readonly canvas: HTMLCanvasElement;
@@ -89,9 +90,24 @@ export class ViewportInput {
       return;
     }
     if (event.button === 0) {
+      if (this.rotatingRight) {
+        this.finishRightRotate();
+      }
       const world = this.worldFromEvent(event);
       const rect = this.canvas.getBoundingClientRect();
       this.editor.pointerDown(world.x, world.y, {
+        shift: event.shiftKey,
+        ctrl: event.ctrlKey || event.metaKey,
+        screenX: event.clientX - rect.left,
+        screenY: event.clientY - rect.top,
+      });
+      return;
+    }
+    if (event.button === 2) {
+      const world = this.worldFromEvent(event);
+      const rect = this.canvas.getBoundingClientRect();
+      this.rotatingRight = true;
+      this.editor.pointerRightDown(world.x, world.y, {
         shift: event.shiftKey,
         ctrl: event.ctrlKey || event.metaKey,
         screenX: event.clientX - rect.left,
@@ -109,12 +125,20 @@ export class ViewportInput {
     }
     const world = this.worldFromEvent(event);
     const rect = this.canvas.getBoundingClientRect();
-    this.editor.pointerMove(world.x, world.y, {
+    const mods = {
       shift: event.shiftKey,
       ctrl: event.ctrlKey || event.metaKey,
       screenX: event.clientX - rect.left,
       screenY: event.clientY - rect.top,
-    });
+    };
+    if (this.rotatingRight) {
+      if ((event.buttons & 2) !== 0) {
+        this.editor.pointerRightMove(world.x, world.y, mods);
+        return;
+      }
+      this.finishRightRotate();
+    }
+    this.editor.pointerMove(world.x, world.y, mods);
     this.handlers.onPreviewLabel(this.editor.previewLabel, event.clientX, event.clientY);
   };
 
@@ -123,14 +147,31 @@ export class ViewportInput {
       this.panning = false;
       return;
     }
+    if (event.button === 2) {
+      this.finishRightRotate();
+      this.handlers.onPreviewLabel('', event.clientX, event.clientY);
+      return;
+    }
+    if (this.rotatingRight) {
+      this.finishRightRotate();
+    }
     const world = this.worldFromEvent(event);
     this.editor.pointerUp(world.x, world.y);
     this.handlers.onPreviewLabel('', event.clientX, event.clientY);
   };
 
+  private finishRightRotate(): void {
+    if (!this.rotatingRight) {
+      return;
+    }
+    this.rotatingRight = false;
+    this.editor.pointerRightUp();
+  }
+
   private readonly onPointerCancel = (): void => {
     this.editor.cancelAction();
     this.panning = false;
+    this.rotatingRight = false;
     this.handlers.onPreviewLabel('', 0, 0);
   };
 
@@ -148,6 +189,9 @@ export class ViewportInput {
 
   private readonly onContextMenu = (event: MouseEvent): void => {
     event.preventDefault();
+    if (this.editor.consumeContextMenuSuppression()) {
+      return;
+    }
     const world = this.worldFromEvent(event);
     this.handlers.onContextMenu(event.clientX, event.clientY, world.x, world.y);
   };
@@ -206,6 +250,7 @@ export class ViewportInput {
   private readonly onBlur = (): void => {
     this.editor.cancelAction();
     this.panning = false;
+    this.rotatingRight = false;
   };
 
   private readonly onResize = (): void => {

@@ -1,6 +1,7 @@
 import { Camera } from '../camera';
 import { SimulationCommands } from '../commands/SimulationCommands';
 import { EditorController } from '../editor/EditorController';
+import { selectionExtents } from '../editor/focusExtents';
 import { findBody } from '../editor/hitTest';
 import type { BodyKindUi, EditorTool } from '../editor/types';
 import { NativePhysicsGateway } from '../gateway/PhysicsGateway';
@@ -50,6 +51,7 @@ export class SandboxRuntime {
   private input: ViewportInput | null = null;
   private running = false;
   private fitted = false;
+  private cameraPolicyReady = false;
   private hudStamp = 0;
   private lastSelectionKey = '';
   private visualStamp = 0;
@@ -193,6 +195,7 @@ export class SandboxRuntime {
     this.camera.pixelsPerMeter = camera.pixelsPerMeter;
     this.syncCameraLimits();
     this.fitted = true;
+    this.cameraPolicyReady = true;
   }
 
   handleResize(): void {
@@ -202,10 +205,37 @@ export class SandboxRuntime {
 
   requestFit(): void {
     this.fitted = false;
+    this.cameraPolicyReady = true;
   }
 
   fitScene(): void {
+    this.cameraPolicyReady = true;
     this.applyFit();
+  }
+
+  setSnapGrid(enabled: boolean): void {
+    this.editor.snapEnabled = enabled;
+  }
+
+  focusTargets(bodyIds: number[], jointIds: number[], sceneEpoch: number): boolean {
+    if (sceneEpoch !== this.scene.sceneEpoch) {
+      return false;
+    }
+    const bodies = bodyIds.filter((id) => this.scene.staticBodies.some((body) => body.id === id));
+    const joints = jointIds.filter((id) => this.scene.staticJoints.some((joint) => joint.id === id));
+    if (bodies.length === 0 && joints.length === 0) {
+      return false;
+    }
+    this.editor.setSelection(bodies, joints);
+    const extents = selectionExtents(this.scene, bodies, joints);
+    if (!extents) {
+      return false;
+    }
+    const size = this.renderer.size;
+    this.camera.focusExtents(extents.minX, extents.minY, extents.maxX, extents.maxY, size.width, size.height);
+    this.fitted = true;
+    this.cameraPolicyReady = true;
+    return true;
   }
 
   staticBody(id: number): StaticBody | undefined {
@@ -356,7 +386,7 @@ export class SandboxRuntime {
         this.editor.paused = snapshot.header.paused;
         this.paused = snapshot.header.paused;
         this.syncCameraLimits();
-        if (!this.fitted) {
+        if (!this.fitted && this.cameraPolicyReady) {
           this.applyFit();
         }
         this.renderer.draw(

@@ -1,5 +1,6 @@
 #include "physim/physics_world.hpp"
 
+#include "collision_filter.hpp"
 #include "physics_world_impl.hpp"
 
 #include <box2d/box2d.h>
@@ -262,6 +263,7 @@ bool PhysicsWorld::convertBodiesShape(const std::vector<std::uint32_t>& ids, Sha
     shapeDef.density = density;
     shapeDef.material.friction = friction;
     shapeDef.material.restitution = restitution;
+    fillCollisionFilter(shapeDef, desc.collisionLayers);
     if (shape == ShapeKind::Circle) {
       desc.shape = ShapeKind::Circle;
       desc.radius = std::sqrt(area / 3.14159265358979323846f);
@@ -527,6 +529,48 @@ bool PhysicsWorld::setBodyCircle(std::uint32_t id, const CirclePatch& patch, boo
     }
     changed = true;
   }
+  return true;
+}
+
+bool PhysicsWorld::setBodyCollisionLayers(std::uint32_t id, const CollisionPatch& patch, bool& changed) {
+  changed = false;
+  if (!patch.hasMask && !patch.hasLayer) {
+    return false;
+  }
+  if (patch.hasLayer && (patch.layer < 1 || patch.layer > 16)) {
+    return false;
+  }
+  const auto it = impl_->idToIndex.find(id);
+  if (it == impl_->idToIndex.end() || it->second >= staticBodies_.size() || it->second >= impl_->bodies.size()) {
+    return false;
+  }
+  BodyStaticDesc& desc = staticBodies_[it->second];
+  std::uint16_t next = desc.collisionLayers;
+  if (patch.hasMask) {
+    next = patch.mask;
+  }
+  if (patch.hasLayer) {
+    const std::uint16_t bit = static_cast<std::uint16_t>(1u << (patch.layer - 1));
+    if (patch.enabled) {
+      next = static_cast<std::uint16_t>(next | bit);
+    } else {
+      next = static_cast<std::uint16_t>(next & static_cast<std::uint16_t>(~bit));
+    }
+  }
+  if (next == desc.collisionLayers) {
+    return true;
+  }
+  const b2BodyId bodyId = impl_->bodies[it->second];
+  if (!b2Body_IsValid(bodyId)) {
+    return false;
+  }
+  bool filterChanged = false;
+  if (!applyBodyCollisionFilter(bodyId, next, filterChanged)) {
+    return false;
+  }
+  desc.collisionLayers = next;
+  changed = true;
+  b2Body_SetAwake(bodyId, true);
   return true;
 }
 

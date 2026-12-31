@@ -1,5 +1,6 @@
 #include "physim/physics_world.hpp"
 
+#include "collision_filter.hpp"
 #include "physim/demo_scene.hpp"
 #include "physics_world_impl.hpp"
 
@@ -15,22 +16,12 @@
 namespace physim {
 namespace {
 
-struct QueryHit {
-  b2Pos point{};
-  b2BodyId bodyId = b2_nullBodyId;
-};
-
-bool overlapCallback(b2ShapeId shapeId, void* context) {
-  auto* hit = static_cast<QueryHit*>(context);
-  const b2BodyId bodyId = b2Shape_GetBody(shapeId);
-  if (b2Body_GetType(bodyId) != b2_dynamicBody) {
-    return true;
-  }
-  if (b2Shape_TestPoint(shapeId, hit->point)) {
-    hit->bodyId = bodyId;
+bool bodyContainsWorldPoint(b2BodyId bodyId, b2Pos point) {
+  b2ShapeId shapeId = b2_nullShapeId;
+  if (b2Body_GetShapes(bodyId, &shapeId, 1) <= 0) {
     return false;
   }
-  return true;
+  return b2Shape_TestPoint(shapeId, point);
 }
 
 std::uint32_t bodyUserId(b2BodyId bodyId) {
@@ -173,6 +164,7 @@ void PhysicsWorld::rebuildWalls() {
     b2ShapeDef shapeDef = b2DefaultShapeDef();
     shapeDef.material.friction = 0.7f;
     shapeDef.material.restitution = 0.05f;
+    fillCollisionFilter(shapeDef, kAllCollisionLayers);
     const b2Polygon box = b2MakeBox(halfW[i], halfH[i]);
     b2CreatePolygonShape(bodyId, &shapeDef, &box);
     impl_->walls[i] = bodyId;
@@ -274,6 +266,7 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
   shapeDef.density = record.density;
   shapeDef.material.friction = record.friction;
   shapeDef.material.restitution = record.restitution;
+  fillCollisionFilter(shapeDef, record.desc.collisionLayers);
 
   if (record.desc.shape == ShapeKind::Circle) {
     if (!(record.desc.radius > 0.0f) || !std::isfinite(record.desc.radius)) {
@@ -324,6 +317,7 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
   desc.friction = record.friction;
   desc.restitution = record.restitution;
   desc.limitRotation = desc.shape == ShapeKind::Circle ? record.desc.limitRotation : true;
+  desc.collisionLayers = record.desc.collisionLayers;
   if (desc.shape == ShapeKind::Box && desc.vertices.empty()) {
     desc.vertices = {{-desc.halfWidth, -desc.halfHeight},
                      {desc.halfWidth, -desc.halfHeight},
@@ -683,12 +677,19 @@ bool PhysicsWorld::pointerDown(float worldX, float worldY) {
   }
   pointerUp();
 
-  QueryHit hit;
-  hit.point = {worldX, worldY};
-  const b2Vec2 d{0.001f, 0.001f};
-  const b2AABB box{b2Neg(d), d};
-  b2World_OverlapAABB(impl_->worldId, hit.point, box, b2DefaultQueryFilter(), overlapCallback, &hit);
-  if (B2_IS_NULL(hit.bodyId)) {
+  b2BodyId grabbed = b2_nullBodyId;
+  const b2Pos point{worldX, worldY};
+  for (int i = static_cast<int>(impl_->bodies.size()) - 1; i >= 0; --i) {
+    const b2BodyId bodyId = impl_->bodies[static_cast<std::size_t>(i)];
+    if (!b2Body_IsValid(bodyId) || b2Body_GetType(bodyId) != b2_dynamicBody) {
+      continue;
+    }
+    if (bodyContainsWorldPoint(bodyId, point)) {
+      grabbed = bodyId;
+      break;
+    }
+  }
+  if (B2_IS_NULL(grabbed)) {
     return false;
   }
 
@@ -696,8 +697,8 @@ bool PhysicsWorld::pointerDown(float worldX, float worldY) {
   pendingCursorY_ = worldY;
   impl_->mouseCursorX = worldX;
   impl_->mouseCursorY = worldY;
-  impl_->grabbedBodyId = hit.bodyId;
-  impl_->localGrab = b2Body_GetLocalPoint(hit.bodyId, hit.point);
+  impl_->grabbedBodyId = grabbed;
+  impl_->localGrab = b2Body_GetLocalPoint(grabbed, point);
 
   b2BodyDef bodyDef = b2DefaultBodyDef();
   bodyDef.type = b2_kinematicBody;
@@ -705,13 +706,13 @@ bool PhysicsWorld::pointerDown(float worldX, float worldY) {
   bodyDef.enableSleep = false;
   impl_->mouseBodyId = b2CreateBody(impl_->worldId, &bodyDef);
 
-  const b2MassData massData = b2Body_GetMassData(hit.bodyId);
+  const b2MassData massData = b2Body_GetMassData(grabbed);
   const float g = std::max(0.1f, b2Length(b2World_GetGravity(impl_->worldId)));
   const float mg = std::max(0.05f, massData.mass) * g;
 
   b2MotorJointDef jointDef = b2DefaultMotorJointDef();
   jointDef.base.bodyIdA = impl_->mouseBodyId;
-  jointDef.base.bodyIdB = hit.bodyId;
+  jointDef.base.bodyIdB = grabbed;
   jointDef.base.localFrameA.p = {0.0f, 0.0f};
   jointDef.base.localFrameB.p = impl_->localGrab;
   jointDef.base.collideConnected = false;
@@ -725,7 +726,7 @@ bool PhysicsWorld::pointerDown(float worldX, float worldY) {
   impl_->mouseJointId = b2CreateMotorJoint(impl_->worldId, &jointDef);
 
   drag_.active = true;
-  drag_.bodyId = bodyUserId(hit.bodyId);
+  drag_.bodyId = bodyUserId(grabbed);
   drag_.grabX = worldX;
   drag_.grabY = worldY;
   drag_.cursorX = worldX;
@@ -737,19 +738,22 @@ bool PhysicsWorld::findDynamicBody(float worldX, float worldY, std::uint32_t& bo
   if (B2_IS_NULL(impl_->worldId)) {
     return false;
   }
-  QueryHit hit;
-  hit.point = {worldX, worldY};
-  const b2Vec2 d{0.001f, 0.001f};
-  const b2AABB box{b2Neg(d), d};
-  b2World_OverlapAABB(impl_->worldId, hit.point, box, b2DefaultQueryFilter(), overlapCallback, &hit);
-  if (B2_IS_NULL(hit.bodyId)) {
-    return false;
+  const b2Pos point{worldX, worldY};
+  for (int i = static_cast<int>(impl_->bodies.size()) - 1; i >= 0; --i) {
+    const b2BodyId handle = impl_->bodies[static_cast<std::size_t>(i)];
+    if (!b2Body_IsValid(handle) || b2Body_GetType(handle) != b2_dynamicBody) {
+      continue;
+    }
+    if (!bodyContainsWorldPoint(handle, point)) {
+      continue;
+    }
+    bodyId = bodyUserId(handle);
+    const b2Pos p = b2Body_GetPosition(handle);
+    bodyX = static_cast<float>(p.x);
+    bodyY = static_cast<float>(p.y);
+    return true;
   }
-  bodyId = bodyUserId(hit.bodyId);
-  const b2Pos p = b2Body_GetPosition(hit.bodyId);
-  bodyX = static_cast<float>(p.x);
-  bodyY = static_cast<float>(p.y);
-  return true;
+  return false;
 }
 
 void PhysicsWorld::applyForceToCenter(std::uint32_t bodyId, float fx, float fy) {

@@ -37,12 +37,14 @@ class PhysicsWorld {
   bool setBodyMaterial(std::uint32_t id, const MaterialPatch& patch, bool& changed);
   bool setBodyAppearance(std::uint32_t id, const AppearancePatch& patch, bool& changed);
   bool setBodyCircle(std::uint32_t id, const CirclePatch& patch, bool& changed);
+  bool setBodyCollisionLayers(std::uint32_t id, const CollisionPatch& patch, bool& changed);
   const std::vector<std::uint32_t>& lastJointFrameUpdates() const { return lastJointFrameUpdates_; }
   std::uint32_t nextBodyId() const;
   std::uint32_t createJoint(const JointCreateDesc& desc);
   std::uint32_t restoreJoint(const JointRecord& record);
   bool destroyJoint(std::uint32_t id);
   bool setJointProperties(std::uint32_t id, const JointPatch& patch, bool& changed);
+  bool setJointWorldAnchor(std::uint32_t id, bool first, float worldX, float worldY, bool& changed);
   const JointRecord* findJoint(std::uint32_t id) const;
   const std::vector<JointRecord>& joints() const { return joints_; }
   std::uint32_t nextJointId() const;

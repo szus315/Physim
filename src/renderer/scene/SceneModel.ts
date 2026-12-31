@@ -55,6 +55,9 @@ export class SceneModel {
       if (update.limitRotation !== undefined) {
         body.limitRotation = update.limitRotation;
       }
+      if (update.collisionLayers !== undefined) {
+        body.collisionLayers = update.collisionLayers;
+      }
       changed = true;
     }
     return changed;

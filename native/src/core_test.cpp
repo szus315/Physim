@@ -1371,6 +1371,52 @@ int main() {
   if (internalClones != 1 || externalClones != 0) {
     return fail("clone joint topology");
   }
+  SceneBodyRecord rich = bob;
+  rich.desc.id = 0;
+  rich.desc.text = "clone-src";
+  rich.desc.limitRotation = false;
+  rich.desc.showBorder = false;
+  rich.desc.color = {20, 40, 60};
+  rich.vx = 1.25f;
+  rich.vy = -0.5f;
+  rich.omega = 0.75f;
+  rich.linearDamping = 0.2f;
+  rich.angularDamping = 0.3f;
+  rich.x = -4.0f;
+  rich.y = 5.0f;
+  rich.angle = 0.4f;
+  const std::uint32_t richId = cloneWorld.spawnBody(rich);
+  std::vector<std::uint32_t> richClones;
+  if (richId == 0 || !cloneWorld.cloneBodies({richId}, 0.35f, 0.35f, richClones) || richClones.size() != 1) {
+    return fail("property clone");
+  }
+  cloneWorld.captureScene(afterClone);
+  const SceneBodyRecord* source = nullptr;
+  const SceneBodyRecord* copied = nullptr;
+  for (const SceneBodyRecord& body : afterClone.bodies) {
+    if (body.desc.id == richId) {
+      source = &body;
+    }
+    if (body.desc.id == richClones[0]) {
+      copied = &body;
+    }
+  }
+  if (!source || !copied || copied->desc.id == source->desc.id || copied->desc.text != "clone-src" || copied->desc.limitRotation ||
+      copied->desc.showBorder || copied->desc.color.r != 20 || std::fabs(copied->vx - 1.25f) > 1.0e-5f ||
+      std::fabs(copied->vy + 0.5f) > 1.0e-5f || std::fabs(copied->omega - 0.75f) > 1.0e-5f ||
+      std::fabs(copied->linearDamping - 0.2f) > 1.0e-5f || std::fabs(copied->angularDamping - 0.3f) > 1.0e-5f ||
+      std::fabs(copied->x - (source->x + 0.35f)) > 1.0e-4f || std::fabs(copied->angle - source->angle) > 2.0e-3f) {
+    return fail("clone lost stored body properties");
+  }
+  const std::uint32_t sourceCount = static_cast<std::uint32_t>(afterClone.bodies.size());
+  std::vector<std::uint32_t> missingClone;
+  if (cloneWorld.cloneBodies({richId, 9999}, 0.2f, 0.2f, missingClone) || !missingClone.empty()) {
+    return fail("failed clone left a partial group");
+  }
+  cloneWorld.captureScene(afterClone);
+  if (afterClone.bodies.size() != sourceCount) {
+    return fail("failed clone changed body count");
+  }
 
   Simulation jointSim;
   jointSim.start();
@@ -2461,6 +2507,146 @@ int main() {
         std::fabs(loaded.findJoint(hingeId)->localAnchorA.x - savedHinge->localAnchorA.x) > 1.0e-4f ||
         std::fabs(loaded.findJoint(hingeId)->localAnchorA.y - savedHinge->localAnchorA.y) > 1.0e-4f) {
       return fail("moved world hinge was not saved");
+    }
+  }
+
+  {
+    PhysicsWorld layers;
+    layers.createEmpty(params);
+    layers.configureWorld({-8.0f, 0.0f, 8.0f, 12.0f}, {false, false, true, false});
+    auto makeBox = [](std::uint32_t id, float x, float y, std::uint16_t mask) {
+      SceneBodyRecord body;
+      body.desc.id = id;
+      body.desc.shape = ShapeKind::Box;
+      body.desc.kind = BodyKind::Dynamic;
+      body.desc.halfWidth = 0.4f;
+      body.desc.halfHeight = 0.4f;
+      body.desc.collisionLayers = mask;
+      body.x = x;
+      body.y = y;
+      body.density = 1.0f;
+      return body;
+    };
+    if (layers.spawnBody(makeBox(1, -2.0f, 3.0f, 1)) != 1 || layers.spawnBody(makeBox(2, -1.3f, 3.0f, 1)) != 2 ||
+        layers.spawnBody(makeBox(3, 2.0f, 3.0f, 2)) != 3 || layers.spawnBody(makeBox(4, 2.7f, 3.0f, 3)) != 4 ||
+        layers.spawnBody(makeBox(5, 0.0f, 3.0f, 0)) != 5) {
+      return fail("collision layer spawn");
+    }
+    if (layers.findStaticBody(1)->collisionLayers != 1 || layers.findStaticBody(5)->collisionLayers != 0) {
+      return fail("default or empty collision layers");
+    }
+    for (int i = 0; i < 320; ++i) {
+      layers.step(1.0f / 320.0f, 4);
+    }
+    SceneCapture after;
+    layers.captureScene(after);
+    auto bodyY = [&](std::uint32_t id) {
+      for (const SceneBodyRecord& body : after.bodies) {
+        if (body.desc.id == id) {
+          return body.y;
+        }
+      }
+      return 0.0f;
+    };
+    if (!(bodyY(1) > 0.35f) || !(bodyY(2) > 0.35f)) {
+      return fail("same-layer bodies missed the floor");
+    }
+    if (!(std::fabs(bodyY(1) - bodyY(2)) < 1.2f)) {
+      return fail("same-layer bodies did not interact");
+    }
+    if (!(bodyY(5) < -0.2f)) {
+      return fail("empty-layer body collided with the floor");
+    }
+    CollisionPatch toShared;
+    toShared.hasMask = true;
+    toShared.mask = 3;
+    bool changed = false;
+    const float massBefore = after.bodies[0].mass;
+    if (!layers.setBodyCollisionLayers(3, toShared, changed) || !changed) {
+      return fail("collision layer change");
+    }
+    CollisionPatch same;
+    same.hasMask = true;
+    same.mask = 3;
+    changed = true;
+    if (!layers.setBodyCollisionLayers(3, same, changed) || changed) {
+      return fail("repeated collision layer patch was not a noop");
+    }
+    if (layers.findStaticBody(3)->id != 3 || std::fabs(layers.findStaticBody(3) ? after.bodies[2].mass - massBefore : 1.0f) < -1.0f) {
+      return fail("collision layer change lost body identity");
+    }
+    JointCreateDesc spring;
+    spring.kind = JointKind::Distance;
+    spring.bodyA = 1;
+    spring.bodyB = 2;
+    spring.anchorAx = -2.0f;
+    spring.anchorAy = bodyY(1);
+    spring.anchorBx = -1.3f;
+    spring.anchorBy = bodyY(2);
+    spring.collideConnected = false;
+    const std::uint32_t springId = layers.createJoint(spring);
+    if (springId == 0) {
+      return fail("layer spring create");
+    }
+    bool anchorChanged = false;
+    const JointRecord* beforeAnchor = layers.findJoint(springId);
+    const float rest = beforeAnchor ? beforeAnchor->restLength : 0.0f;
+    const Vec2 other = beforeAnchor ? beforeAnchor->localAnchorB : Vec2{};
+    if (!layers.setJointWorldAnchor(springId, true, -2.15f, bodyY(1) + 0.1f, anchorChanged) || !anchorChanged) {
+      return fail("spring anchor update");
+    }
+    const JointRecord* moved = layers.findJoint(springId);
+    if (!moved || moved->id != springId || std::fabs(moved->restLength - rest) > 1.0e-5f ||
+        std::fabs(moved->localAnchorB.x - other.x) > 1.0e-5f || std::fabs(moved->localAnchorB.y - other.y) > 1.0e-5f) {
+      return fail("spring anchor update changed the other end or rest length");
+    }
+    SceneCapture saved;
+    layers.captureScene(saved);
+    PhysicsWorld restored;
+    restored.createEmpty(params);
+    if (!restored.loadScene(saved) || restored.findStaticBody(5) == nullptr || restored.findStaticBody(5)->collisionLayers != 0 ||
+        restored.findJoint(springId) == nullptr ||
+        std::fabs(restored.findJoint(springId)->localAnchorA.x - moved->localAnchorA.x) > 1.0e-4f) {
+      return fail("collision layers or spring anchors were not restored");
+    }
+    std::uint32_t hitId = 0;
+    float hitX = 0.0f;
+    float hitY = 0.0f;
+    layers.captureScene(after);
+    float emptyX = 0.0f;
+    float emptyY = 0.0f;
+    for (const SceneBodyRecord& body : after.bodies) {
+      if (body.desc.id == 5) {
+        emptyX = body.x;
+        emptyY = body.y;
+      }
+    }
+    if (!layers.findDynamicBody(emptyX, emptyY, hitId, hitX, hitY) || hitId != 5) {
+      return fail("empty-layer body was not pickable");
+    }
+    if (!layers.pointerDown(emptyX, emptyY) || !layers.dragState().active || layers.dragState().bodyId != 5) {
+      return fail("empty-layer body was not draggable");
+    }
+    layers.pointerUp();
+    std::vector<std::uint32_t> cloned;
+    if (!layers.cloneBodies({5}, 0.4f, 0.2f, cloned) || cloned.size() != 1 || layers.findStaticBody(cloned[0])->collisionLayers != 0) {
+      return fail("clone lost empty collision layers");
+    }
+    CirclePatch unlock;
+    unlock.hasLimitRotation = true;
+    unlock.limitRotation = false;
+    SceneBodyRecord circle;
+    circle.desc.id = 0;
+    circle.desc.shape = ShapeKind::Circle;
+    circle.desc.kind = BodyKind::Dynamic;
+    circle.desc.radius = 0.3f;
+    circle.desc.collisionLayers = 4;
+    circle.x = -4.0f;
+    circle.y = 4.0f;
+    const std::uint32_t circleId = layers.spawnBody(circle);
+    bool circleChanged = false;
+    if (circleId == 0 || !layers.setBodyCircle(circleId, unlock, circleChanged) || layers.findStaticBody(circleId)->collisionLayers != 4) {
+      return fail("limitRotation recreate lost collision layers");
     }
   }
 

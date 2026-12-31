@@ -7,6 +7,8 @@ import {
   worldToBodyLocal,
   worldToScreen,
 } from './coords';
+import { nearestMoveSnapLocal, snapWorld, snappedMoveTranslation, visibleGridStep } from './editor/gridSnap';
+import { formatUiGeometry, formatUiNumber } from './ui/formatNumber';
 import { pickBody } from './editor/hitTest';
 import { beltContour, springCoilCount } from './editor/jointPose';
 import type { DynamicBody, Snapshot, SnapshotHeader, StaticBody } from './protocol';
@@ -102,6 +104,7 @@ function rectBody(id: number, kind: number, halfWidth: number, halfHeight: numbe
     friction: 0.4,
     restitution: 0.1,
     limitRotation: true,
+    collisionLayers: 1,
   };
 }
 
@@ -122,6 +125,7 @@ function circleBody(id: number, kind: number, radius: number): StaticBody {
     friction: 0.4,
     restitution: 0.1,
     limitRotation: true,
+    collisionLayers: 1,
   };
 }
 
@@ -142,6 +146,7 @@ function polygonBody(id: number, kind: number): StaticBody {
     friction: 0.4,
     restitution: 0.1,
     limitRotation: true,
+    collisionLayers: 1,
   };
 }
 
@@ -241,6 +246,164 @@ function checkCameraLimits(): void {
   camera.setViewport(640, 360);
   if (camera.pixelsPerMeter + 1e-4 < camera.minPixelsPerMeter()) {
     fail('resize did not keep zoom-out limit');
+  }
+
+  camera.fitBounds(-50, 0, 50, 60, 1280, 720);
+  const worldMin = camera.minPixelsPerMeter();
+  camera.focusExtents(4, 8, 4, 8, 1280, 720);
+  if (camera.pixelsPerMeter > 2560 + 1e-4 || camera.pixelsPerMeter + 1e-4 < worldMin) {
+    fail('point focus zoom left camera limits');
+  }
+  camera.focusExtents(-2, 3, 2, 7, 1280, 720);
+  if (Math.abs(camera.x) > 1e-4 || Math.abs(camera.y - 5) > 1e-4) {
+    fail('focus did not center the target extents');
+  }
+  camera.x = 1000;
+  camera.constrain();
+  if (camera.x > 50) {
+    fail('focus changed world camera limits');
+  }
+}
+
+function checkGridSnap(): void {
+  const samples = [8.4, 12, 20, 40, 42, 80, 139.8, 220, 320, 2560, 3000];
+  let previous = visibleGridStep(samples[0]);
+  for (const ppm of samples) {
+    const step = visibleGridStep(ppm);
+    const screen = step * ppm;
+    if (!(step > 0) || Math.abs(Math.log2(step) - Math.round(Math.log2(step))) > 1e-9) {
+      fail(`grid step is not a power of two at ${ppm} px/m`);
+    }
+    if (screen < 40 - 1e-6 || screen > 80 + 1e-6) {
+      fail(`grid screen spacing ${screen} px is outside 40-80 at ${ppm} px/m`);
+    }
+    if (ppm > samples[0] && step > previous + 1e-12) {
+      fail('grid step increased while zooming in');
+    }
+    previous = step;
+  }
+  if (visibleGridStep(42) !== 1 || visibleGridStep(20) !== 2 || visibleGridStep(80) !== 0.5 || visibleGridStep(3000) !== 0.015625) {
+    fail('adaptive grid step levels');
+  }
+  if (visibleGridStep(220) !== 0.25 || visibleGridStep(320) !== 0.125 || visibleGridStep(2560) !== 0.015625) {
+    fail('max zoom grid step');
+  }
+  if (!almost(snapWorld(-1.4, 1), -1) || !almost(snapWorld(1.6, 1), 2) || !almost(snapWorld(-3.2, 2), -4)) {
+    fail('grid snap rounding');
+  }
+  const fine = 0.015625;
+  if (!almost(snapWorld(-0.02, fine), -0.015625) || !almost(snapWorld(0.03, fine), 0.03125) || !almost(snapWorld(-0.007, fine), -0.0)) {
+    fail('fine grid snap rounding');
+  }
+  if (formatUiNumber(1500) !== '1500' || formatUiNumber(12.5) !== '12.5' || formatUiNumber(0.75) !== '0.75') {
+    fail('adaptive formatting changed ordinary values');
+  }
+  if (formatUiNumber(0.025) !== '0.025' || formatUiNumber(0.00365) !== '0.00365' || formatUiNumber(0.015625) !== '0.0156') {
+    fail('adaptive formatting lost a small physical value');
+  }
+  if (formatUiGeometry(0.015625) !== '0.015625' || formatUiGeometry(0.25) !== '0.25') {
+    fail('geometry formatting lost a fine size');
+  }
+  if (formatUiGeometry(1) !== '1' || formatUiGeometry(1.5) !== '1.5') {
+    fail('geometry formatting changed ordinary sizes');
+  }
+
+  const box = {
+    shape: 1,
+    halfWidth: 0.5,
+    halfHeight: 1,
+    vertices: [
+      { x: -0.5, y: -1 },
+      { x: 0.5, y: -1 },
+      { x: 0.5, y: 1 },
+      { x: -0.5, y: 1 },
+    ],
+  };
+  const boxPose = { x: 0.2, y: 0.3, angle: 0 };
+  const boxLocal = nearestMoveSnapLocal(box, boxPose, -0.15, -0.62);
+  if (!almost(boxLocal.x, -0.5) || !almost(boxLocal.y, -1)) {
+    fail('rectangle snap anchor is not the nearest corner');
+  }
+  const boxStart = physicsLocalToWorld(boxPose.x, boxPose.y, boxPose.angle, boxLocal.x, boxLocal.y);
+  const boxDelta = snappedMoveTranslation(boxStart.x, boxStart.y, 0.42, 0.41, 1, true);
+  const boxX = boxPose.x + boxDelta.x;
+  const boxY = boxPose.y + boxDelta.y;
+  if (!almost(boxX - 0.5, Math.round(boxX - 0.5)) || !almost(boxY - 1, Math.round(boxY - 1))) {
+    fail('1x2 rectangle did not land on cell boundaries');
+  }
+
+  const odd = {
+    shape: 1,
+    halfWidth: 0.35,
+    halfHeight: 0.65,
+    vertices: [],
+  };
+  const oddPose = { x: -2.2, y: -1.4, angle: 0 };
+  const oddLocal = nearestMoveSnapLocal(odd, oddPose, -2.5, -2.0);
+  const oddStart = physicsLocalToWorld(oddPose.x, oddPose.y, oddPose.angle, oddLocal.x, oddLocal.y);
+  const oddDelta = snappedMoveTranslation(oddStart.x, oddStart.y, 0.37, 0.28, 1, true);
+  const oddAnchorX = oddStart.x + oddDelta.x;
+  const oddAnchorY = oddStart.y + oddDelta.y;
+  if (!almost(oddAnchorX, Math.round(oddAnchorX)) || !almost(oddAnchorY, Math.round(oddAnchorY))) {
+    fail('non-multiple rectangle corner did not snap to the grid');
+  }
+  if (!almost(odd.halfWidth, 0.35) || !almost(odd.halfHeight, 0.65)) {
+    fail('non-multiple rectangle size changed');
+  }
+
+  const rotatedPose = { x: 1.2, y: -0.8, angle: 30 * DEG };
+  const rotatedLocal = nearestMoveSnapLocal(box, rotatedPose, 1.7, -1.6);
+  const rotatedStart = physicsLocalToWorld(rotatedPose.x, rotatedPose.y, rotatedPose.angle, rotatedLocal.x, rotatedLocal.y);
+  const rotatedDelta = snappedMoveTranslation(rotatedStart.x, rotatedStart.y, -0.33, 0.27, 1, true);
+  const rotatedAnchor = physicsLocalToWorld(
+    rotatedPose.x + rotatedDelta.x,
+    rotatedPose.y + rotatedDelta.y,
+    rotatedPose.angle,
+    rotatedLocal.x,
+    rotatedLocal.y,
+  );
+  if (!almost(rotatedAnchor.x, Math.round(rotatedAnchor.x)) || !almost(rotatedAnchor.y, Math.round(rotatedAnchor.y))) {
+    fail('rotated rectangle corner did not snap to the grid');
+  }
+
+  const polygon = {
+    shape: 2,
+    halfWidth: 1.05,
+    halfHeight: 0.92,
+    vertices: [
+      { x: -0.95, y: -0.42 },
+      { x: 1.05, y: -0.28 },
+      { x: 0.18, y: 0.92 },
+    ],
+  };
+  const polygonPose = { x: -1.1, y: 2.4, angle: -0.3 };
+  const polygonLocal = nearestMoveSnapLocal(polygon, polygonPose, -0.2, 3.1);
+  if (!almost(polygonLocal.x, 0.18) || !almost(polygonLocal.y, 0.92)) {
+    fail('polygon snap anchor is not the nearest vertex');
+  }
+
+  const circle = { shape: 0, halfWidth: 0, halfHeight: 0, vertices: [] };
+  const circleLocal = nearestMoveSnapLocal(circle, { x: -3.2, y: 4.6, angle: 0.4 }, -2.9, 4.8);
+  if (!almost(circleLocal.x, 0) || !almost(circleLocal.y, 0)) {
+    fail('circle snap anchor is not the center');
+  }
+  const circleDelta = snappedMoveTranslation(-3.2, 4.6, 0.31, -0.22, 1, true);
+  if (!almost(-3.2 + circleDelta.x, -3) || !almost(4.6 + circleDelta.y, 4)) {
+    fail('circle center did not snap to the grid');
+  }
+
+  const fineLocal = nearestMoveSnapLocal(box, { x: -0.02, y: 0.03, angle: 0 }, -0.5, -0.9);
+  const fineStart = physicsLocalToWorld(-0.02, 0.03, 0, fineLocal.x, fineLocal.y);
+  const fineDelta = snappedMoveTranslation(fineStart.x, fineStart.y, 0.01, -0.012, fine, true);
+  const fineX = -0.02 + fineDelta.x;
+  const fineY = 0.03 + fineDelta.y;
+  if (!almost((fineX - 0.5) / fine, Math.round((fineX - 0.5) / fine)) || !almost((fineY - 1) / fine, Math.round((fineY - 1) / fine))) {
+    fail('fine rectangle snap did not keep cell boundaries');
+  }
+
+  const unsnapped = snappedMoveTranslation(boxStart.x, boxStart.y, 0.42, 0.41, 1, false);
+  if (!almost(unsnapped.x, 0.42) || !almost(unsnapped.y, 0.41)) {
+    fail('disabled snap changed the raw move delta');
   }
 }
 
@@ -517,6 +680,7 @@ async function main(): Promise<void> {
   camera.pixelsPerMeter = 72;
   checkMathTransforms(camera, renderer.size.width, renderer.size.height);
   checkCameraLimits();
+  checkGridSnap();
 
   let generation = 1;
   const cases: Array<{ label: string; body: StaticBody; pose: DynamicBody }> = [];

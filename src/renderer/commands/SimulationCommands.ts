@@ -61,7 +61,7 @@ export interface JointPatch {
 }
 
 export interface EditorOpRequest {
-  kind: 'destroy' | 'clone' | 'transform' | 'velocity' | 'bodyKind' | 'convert' | 'flip' | 'createJoints' | 'material' | 'appearance' | 'joints' | 'circle';
+  kind: 'destroy' | 'clone' | 'transform' | 'velocity' | 'bodyKind' | 'convert' | 'flip' | 'createJoints' | 'material' | 'appearance' | 'joints' | 'circle' | 'collisionLayers';
   bodyIds?: number[];
   jointIds?: number[];
   jointPatchIds?: number[];
@@ -72,6 +72,7 @@ export interface EditorOpRequest {
   material?: MaterialPatch;
   appearance?: AppearancePatch;
   circle?: { radius?: number; limitRotation?: boolean };
+  collision?: { mask?: number; layer?: number; enabled?: boolean };
   bodyKind?: number;
   shape?: number;
   dx?: number;
@@ -168,6 +169,10 @@ export class SimulationCommands {
 
   setJointProperties(id: number, patch: JointPatch): Promise<boolean> {
     return window.physim.setJointProperties(id, patch, this.sceneEpoch);
+  }
+
+  setJointWorldAnchor(id: number, first: boolean, x: number, y: number): Promise<boolean> {
+    return window.physim.setJointWorldAnchor(id, first, x, y, this.sceneEpoch);
   }
 
   editorOp(op: EditorOpRequest): Promise<EditorOpResult> {

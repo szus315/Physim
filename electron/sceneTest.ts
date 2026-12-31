@@ -655,6 +655,45 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
       throw new Error('missing circle limit did not default to enabled');
     }
 
+    native.newEmptyScene();
+    native.setPaused(true);
+    await sleep(40);
+    const layerId = native.spawnBody({ shape: 1, kind: 0, x: 0, y: 3, halfWidth: 0.3, halfHeight: 0.3 });
+    const layerOp = native.editorOp({ kind: 'collisionLayers', bodyIds: [layerId], collision: { mask: 0 } });
+    if (layerId <= 0 || !layerOp.ok) {
+      throw new Error('collision layer setup failed');
+    }
+    const layerDoc = documentFromCapture(native.captureScene() as unknown as NativeSceneCapture, {
+      id: 'collision-layers',
+      name: 'Collision layers',
+      camera: { x: 0, y: 6, pixelsPerMeter: 42 },
+    });
+    if (layerDoc.bodies[0]?.collisionLayers !== 0) {
+      throw new Error('empty collision layers were not saved');
+    }
+    const layerPath = path.join(userData, 'collision-layers.physcene');
+    fs.writeFileSync(layerPath, serializeScene(layerDoc));
+    const openedLayers = await session.openFile(layerPath);
+    if (!openedLayers.ok) {
+      throw new Error(openedLayers.error || 'collision layer scene failed to open');
+    }
+    const restoredLayers = (native.captureScene() as unknown as NativeSceneCapture).bodies.find((body) => body.id === layerId);
+    if (!restoredLayers || restoredLayers.collisionLayers !== 0) {
+      throw new Error('empty collision layers were not restored');
+    }
+    const legacyLayers = JSON.parse(serializeScene(layerDoc)) as SceneDocument;
+    delete legacyLayers.bodies[0].collisionLayers;
+    const legacyLayerPath = path.join(userData, 'collision-layers-default.physcene');
+    fs.writeFileSync(legacyLayerPath, serializeScene(legacyLayers));
+    const openedLegacyLayers = await session.openFile(legacyLayerPath);
+    if (!openedLegacyLayers.ok) {
+      throw new Error(openedLegacyLayers.error || 'legacy collision layer scene failed to open');
+    }
+    const defaultLayers = (native.captureScene() as unknown as NativeSceneCapture).bodies[0];
+    if (!defaultLayers || defaultLayers.collisionLayers !== 1) {
+      throw new Error('missing collision layers did not default to layer 1');
+    }
+
     const snap = native.getSnapshot();
     const bodyCount = snap.readUInt32LE(16);
     if (snap.readUInt32LE(4) !== 3 || snap.length !== 132 + bodyCount * 32) {

@@ -91,6 +91,8 @@ const api = {
   destroyJoint: (id: number, sceneEpoch?: number): Promise<boolean> => ipcRenderer.invoke('physim:destroyJoint', id, sceneEpoch),
   setJointProperties: (id: number, patch: Record<string, unknown>, sceneEpoch?: number): Promise<boolean> =>
     ipcRenderer.invoke('physim:setJointProperties', id, patch, sceneEpoch),
+  setJointWorldAnchor: (id: number, first: boolean, x: number, y: number, sceneEpoch?: number): Promise<boolean> =>
+    ipcRenderer.invoke('physim:setJointWorldAnchor', id, first, x, y, sceneEpoch),
   getJointProperties: (id: number): Promise<unknown> => ipcRenderer.invoke('physim:getJointProperties', id),
   editorOp: (op: Record<string, unknown>, sceneEpoch?: number): Promise<{ ok: boolean; createdIds: number[] }> =>
     ipcRenderer.invoke('physim:editorOp', op, sceneEpoch),

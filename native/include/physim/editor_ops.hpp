@@ -21,6 +21,7 @@ enum class EditorOpKind : std::uint8_t {
   Appearance = 9,
   Joints = 10,
   Circle = 11,
+  CollisionLayers = 12,
 };
 
 struct BodyTransformEdit {
@@ -56,6 +57,7 @@ struct EditorOp {
   MaterialPatch material{};
   AppearancePatch appearance{};
   CirclePatch circle{};
+  CollisionPatch collision{};
   BodyKind bodyKind = BodyKind::Dynamic;
   ShapeKind shape = ShapeKind::Circle;
   float dx = 0.4f;

@@ -44,6 +44,7 @@ export class SessionController {
     this.applyBootstrap(bootstrap);
     this.restartTimer(onChange);
     onChange(this.view);
+    this.view = { ...this.view, firstLaunch: false };
     return this.view;
   }
 

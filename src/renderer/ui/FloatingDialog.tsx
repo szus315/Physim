@@ -16,6 +16,7 @@ export interface FloatingDialogProps {
   onFocus: () => void;
   onMove: (x: number, y: number) => void;
   onTitleDragStart?: () => void;
+  onShowTarget?: () => void;
   children: ReactNode;
 }
 
@@ -38,6 +39,7 @@ export function FloatingDialog({
   onFocus,
   onMove,
   onTitleDragStart,
+  onShowTarget,
   children,
 }: FloatingDialogProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -158,6 +160,14 @@ export function FloatingDialog({
         <button type="button" title="Свернуть" onClick={onToggleCollapse}>
           −
         </button>
+        {onShowTarget ? (
+          <button type="button" title="Показать объект" onClick={onShowTarget}>
+            <svg viewBox="0 0 24 24" aria-hidden="true" width="12" height="12">
+              <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" strokeWidth="2" />
+              <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" strokeWidth="2" />
+            </svg>
+          </button>
+        ) : null}
         <button type="button" title="Закрыть" onClick={onClose}>
           ×
         </button>

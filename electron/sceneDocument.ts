@@ -46,6 +46,7 @@ export interface SceneBodyDocument {
   angularDamping: number;
   awake: boolean;
   limitRotation?: boolean;
+  collisionLayers?: number;
 }
 
 export interface SceneWalls {
@@ -137,6 +138,7 @@ export interface NativeSceneCapture {
     angularDamping: number;
     awake: boolean;
     limitRotation?: boolean;
+    collisionLayers?: number;
   }>;
   joints?: Array<{
     id: number;
@@ -309,6 +311,7 @@ export function documentFromCapture(
       angularDamping: body.angularDamping,
       awake: body.awake,
       limitRotation: body.shape === 0 ? body.limitRotation !== false : true,
+      collisionLayers: body.collisionLayers ?? 1,
     })),
     joints: (capture.joints ?? []).map((joint) => ({
       id: joint.id,
@@ -383,6 +386,7 @@ export function captureFromDocument(document: SceneDocument): NativeSceneCapture
       angularDamping: body.angularDamping,
       awake: body.awake,
       limitRotation: body.shape === 'circle' ? body.limitRotation !== false : true,
+      collisionLayers: body.collisionLayers ?? 1,
     })),
     joints: document.joints.map((joint) => ({
       id: joint.id,
@@ -597,6 +601,11 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
       if (body.limitRotation !== undefined && typeof body.limitRotation !== 'boolean') {
         errors.push(`Тело ${body.id}: некорректный флаг ограничения вращения.`);
       }
+      if (body.collisionLayers !== undefined) {
+        if (!isFiniteNumber(body.collisionLayers) || !Number.isInteger(body.collisionLayers) || body.collisionLayers < 0 || body.collisionLayers > 65535) {
+          errors.push(`Тело ${body.id}: слои столкновений должны быть целым числом от 0 до 65535.`);
+        }
+      }
       if (body.shape === 'circle' && isFiniteNumber(body.radius) && !(body.radius > 0)) {
         errors.push(`Тело ${body.id}: радиус должен быть положительным.`);
       }
@@ -640,6 +649,7 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
           angularDamping: Number(body.angularDamping),
           awake: Boolean(body.awake),
           limitRotation: body.shape === 'circle' ? body.limitRotation !== false : true,
+          collisionLayers: body.collisionLayers === undefined ? 1 : Number(body.collisionLayers),
         });
       }
     });

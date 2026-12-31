@@ -122,6 +122,11 @@ export const Icons = {
       <path d="M7 8.8h10M7 15.2h10" />
     </Icon>
   ),
+  snap: (
+    <Icon>
+      <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" />
+    </Icon>
+  ),
   fit: (
     <Icon>
       <path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6" />

@@ -1,6 +1,7 @@
 import { Application, Container, Graphics, Rectangle } from 'pixi.js';
 import type { Camera } from '../camera';
 import { physicsLocalToWorld, worldContainerScale } from '../coords';
+import { visibleGridStep } from '../editor/gridSnap';
 import type { EditorOverlayState } from '../editor/types';
 import { beltContour, beltPhaseOffset, buildBodyPoseIndex, jointRgb, jointWorldPose, springCoilCount } from '../editor/jointPose';
 import type { Snapshot, StaticBody, StaticJoint } from '../protocol';
@@ -132,7 +133,7 @@ export class PixiWebglRenderer {
     }
     this.syncCamera(camera);
     this.shapes.setPixelsPerMeter(camera.pixelsPerMeter);
-    this.syncGrid(camera);
+    this.syncGrid(camera, editor);
     this.syncWorldFrame(camera, snapshot);
     if (snapshot) {
       this.syncStaticBodies(staticBodies, snapshot.header.staticGeneration, propertyRevision);
@@ -163,7 +164,9 @@ export class PixiWebglRenderer {
           ? `marquee:${preview.x0}:${preview.y0}:${preview.x1}:${preview.y1}`
           : `${preview.kind}:${preview.x}:${preview.y}:${preview.kind === 'circle' ? preview.radius : `${preview.halfWidth}:${preview.halfHeight}`}`
       : '';
-    return `${(editor?.selectedBodies ?? []).join(',')}:${(editor?.selectedJoints ?? []).join(',')}:${editor?.showJoints === false ? 0 : 1}:${editor?.joints.length ?? 0}:${previewKey}:${snapshot?.header.dragActive ? 1 : 0}:${snapshot?.header.grabX ?? 0}:${snapshot?.header.grabY ?? 0}:${snapshot?.header.cursorX ?? 0}:${snapshot?.header.cursorY ?? 0}`;
+    const handle = editor?.springHandlePreview;
+    const handleKey = handle ? `${handle.jointId}:${handle.ax}:${handle.ay}:${handle.bx}:${handle.by}` : '';
+    return `${(editor?.selectedBodies ?? []).join(',')}:${(editor?.selectedJoints ?? []).join(',')}:${editor?.showJoints === false ? 0 : 1}:${editor?.joints.length ?? 0}:${previewKey}:${editor?.gridStep ?? 0}:${editor?.selectedSpringEnd ?? ''}:${handleKey}:${snapshot?.header.dragActive ? 1 : 0}:${snapshot?.header.grabX ?? 0}:${snapshot?.header.grabY ?? 0}:${snapshot?.header.cursorX ?? 0}:${snapshot?.header.cursorY ?? 0}`;
   }
 
   destroy(): void {
@@ -240,7 +243,7 @@ export class PixiWebglRenderer {
     }
   }
 
-  private syncGrid(camera: Camera): void {
+  private syncGrid(camera: Camera, editor?: EditorOverlayState): void {
     const width = this.cssWidth;
     const height = this.cssHeight;
     const topLeft = camera.screenToWorld(0, 0, width, height);
@@ -249,24 +252,20 @@ export class PixiWebglRenderer {
     const maxX = Math.max(topLeft.x, bottomRight.x);
     const minY = Math.min(topLeft.y, bottomRight.y);
     const maxY = Math.max(topLeft.y, bottomRight.y);
-    let step = 1;
-    if (camera.pixelsPerMeter < 18) {
-      step = 2;
-    }
-    if (camera.pixelsPerMeter < 10) {
-      step = 5;
-    }
+    const step = editor?.gridStep && editor.gridStep > 0 ? editor.gridStep : visibleGridStep(camera.pixelsPerMeter);
     this.grid.clear();
     this.grid.setStrokeStyle({ width: 1, color: 0xffffff, alpha: 0.05 });
-    const startX = Math.floor(minX / step) * step;
-    for (let x = startX; x <= maxX; x += step) {
-      const p = camera.worldToScreen(x, 0, width, height);
+    const iMinX = Math.floor(minX / step);
+    const iMaxX = Math.ceil(maxX / step);
+    for (let i = iMinX; i <= iMaxX; i += 1) {
+      const p = camera.worldToScreen(i * step, 0, width, height);
       this.grid.moveTo(p.x, 0);
       this.grid.lineTo(p.x, height);
     }
-    const startY = Math.floor(minY / step) * step;
-    for (let y = startY; y <= maxY; y += step) {
-      const p = camera.worldToScreen(0, y, width, height);
+    const iMinY = Math.floor(minY / step);
+    const iMaxY = Math.ceil(maxY / step);
+    for (let i = iMinY; i <= iMaxY; i += 1) {
+      const p = camera.worldToScreen(0, i * step, width, height);
       this.grid.moveTo(0, p.y);
       this.grid.lineTo(width, p.y);
     }
@@ -386,7 +385,8 @@ export class PixiWebglRenderer {
     }
     const poses = buildBodyPoseIndex(snapshot);
     if (editor.showJoints !== false) {
-      this.drawJoints(camera, snapshot, staticBodies, editor.joints ?? [], editor.selectedJoints ?? [], poses);
+      this.drawJoints(camera, snapshot, staticBodies, editor.joints ?? [], editor.selectedJoints ?? [], poses, editor.springHandlePreview);
+      this.drawSpringHandles(camera, snapshot, editor, poses);
     }
     for (const id of editor.selectedBodies ?? []) {
       const desc = staticBodies.find((body) => body.id === id);
@@ -458,6 +458,7 @@ export class PixiWebglRenderer {
             friction: 0.4,
             restitution: 0.1,
             limitRotation: true,
+            collisionLayers: 1,
           },
           editor.preview.x,
           editor.preview.y,
@@ -477,10 +478,15 @@ export class PixiWebglRenderer {
     joints: StaticJoint[],
     selectedJoints: number[],
     poses: ReturnType<typeof buildBodyPoseIndex>,
+    springHandlePreview?: EditorOverlayState['springHandlePreview'],
   ): void {
     const selected = new Set(selectedJoints);
     for (const joint of joints) {
-      const pose = jointWorldPose(joint, snapshot, poses);
+      const live = jointWorldPose(joint, snapshot, poses);
+      const pose =
+        live && springHandlePreview?.jointId === joint.id
+          ? { ...live, ax: springHandlePreview.ax, ay: springHandlePreview.ay, bx: springHandlePreview.bx, by: springHandlePreview.by }
+          : live;
       if (!pose) {
         continue;
       }
@@ -527,6 +533,40 @@ export class PixiWebglRenderer {
         joint.brake,
       );
     }
+  }
+
+  private drawSpringHandles(
+    camera: Camera,
+    snapshot: Snapshot,
+    editor: EditorOverlayState,
+    poses: ReturnType<typeof buildBodyPoseIndex>,
+  ): void {
+    if ((editor.selectedJoints ?? []).length !== 1 || (editor.selectedBodies ?? []).length !== 0) {
+      return;
+    }
+    const jointId = editor.selectedJoints[0];
+    const joint = (editor.joints ?? []).find((item) => item.id === jointId);
+    if (!joint || joint.kind !== 2) {
+      return;
+    }
+    const pose = editor.springHandlePreview?.jointId === jointId ? editor.springHandlePreview : jointWorldPose(joint, snapshot, poses);
+    if (!pose) {
+      return;
+    }
+    const drawHandle = (x: number, y: number, square: boolean, selected: boolean) => {
+      const screen = camera.worldToScreen(x, y, this.cssWidth, this.cssHeight);
+      const size = selected ? 7.5 : 6;
+      if (square) {
+        this.overlay.rect(screen.x - size, screen.y - size, size * 2, size * 2);
+      } else {
+        this.overlay.circle(screen.x, screen.y, size);
+      }
+      this.overlay.fill({ color: selected ? 0xffe08a : square ? 0xf0c27a : 0xd7e7f7, alpha: 0.95 });
+      this.overlay.setStrokeStyle({ width: 1.4, color: 0x1b2430, alpha: 0.95 });
+      this.overlay.stroke();
+    };
+    drawHandle(pose.ax, pose.ay, false, editor.selectedSpringEnd === 'A');
+    drawHandle(pose.bx, pose.by, true, editor.selectedSpringEnd === 'B');
   }
 
   private strokeJoint(

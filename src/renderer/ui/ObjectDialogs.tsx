@@ -6,7 +6,7 @@ import { PropertyField } from './PropertyField';
 import { bodyArea, hexToRgb, rgbToHex } from './bodyArea';
 import { MATERIAL_PRESETS } from './materials';
 
-export type ObjectDialogKind = 'appearance' | 'text' | 'material' | 'circle' | 'velocity' | 'info';
+export type ObjectDialogKind = 'appearance' | 'text' | 'material' | 'circle' | 'velocity' | 'info' | 'layers';
 
 export function objectDialogTitle(kind: ObjectDialogKind): string {
   if (kind === 'material') {
@@ -23,6 +23,9 @@ export function objectDialogTitle(kind: ObjectDialogKind): string {
   }
   if (kind === 'info') {
     return 'Информация';
+  }
+  if (kind === 'layers') {
+    return 'Слои столкновений';
   }
   return 'Внешний вид';
 }
@@ -198,7 +201,7 @@ export function MaterialDialogBody({
         value={density}
         min={0.001}
         sliderMin={0}
-        step={0.1}
+        step={0.01}
         sliderMax={25}
         onChange={(next) => {
           const densityValue = Math.max(0.001, next);
@@ -215,7 +218,7 @@ export function MaterialDialogBody({
         value={mass}
         min={0.001}
         sliderMin={0}
-        step={0.1}
+        step={0.01}
         sliderMax={Math.max(50, mass * 1.25)}
         onChange={(nextMass) => {
           const densityValue = Math.max(0.001, nextMass / area);
@@ -231,6 +234,7 @@ export function MaterialDialogBody({
         label="Трение"
         value={friction}
         min={0}
+        step={0.01}
         sliderMax={2}
         onChange={(next) => {
           pendingFriction.current = next;
@@ -245,6 +249,7 @@ export function MaterialDialogBody({
         value={restitution}
         min={0}
         max={1}
+        step={0.01}
         sliderMax={1}
         onChange={(next) => {
           const value = Math.min(1, next);
@@ -299,6 +304,7 @@ export function CircleDialogBody({
         min={0.05}
         sliderMin={0.05}
         sliderMax={Math.max(4, radius * 1.5)}
+        geometry
         onChange={(next) => {
           const radiusValue = Math.max(0.05, next);
           pendingRadius.current = radiusValue;
@@ -371,6 +377,59 @@ export function VelocityDialogBody({
       <button type="button" onClick={onStop}>
         Остановить
       </button>
+    </>
+  );
+}
+
+export function CollisionLayersDialogBody({
+  bodies,
+  onMask,
+  onLayer,
+}: {
+  bodies: StaticBody[];
+  onMask: (mask: number) => void;
+  onLayer: (layer: number, enabled: boolean) => void;
+}) {
+  const masks = bodies.map((body) => body.collisionLayers ?? 1);
+  const stateOf = (layer: number): 'on' | 'off' | 'mixed' => {
+    const bit = 1 << (layer - 1);
+    const on = masks.filter((mask) => (mask & bit) !== 0).length;
+    if (on === 0) {
+      return 'off';
+    }
+    if (on === masks.length) {
+      return 'on';
+    }
+    return 'mixed';
+  };
+  return (
+    <>
+      <div className="layer-grid">
+        {Array.from({ length: 16 }, (_, index) => {
+          const layer = index + 1;
+          const state = stateOf(layer);
+          return (
+            <button
+              key={layer}
+              type="button"
+              className={`layer-btn ${state}`}
+              data-layer={layer}
+              aria-pressed={state === 'on'}
+              onClick={() => onLayer(layer, state !== 'on')}
+            >
+              {layer}
+            </button>
+          );
+        })}
+      </div>
+      <div className="dialog-actions">
+        <button type="button" data-layers-all="" onClick={() => onMask(0xffff)}>
+          Все
+        </button>
+        <button type="button" data-layers-none="" onClick={() => onMask(0)}>
+          Ни одного
+        </button>
+      </div>
     </>
   );
 }

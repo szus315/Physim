@@ -68,11 +68,24 @@ struct CirclePatch {
   bool limitRotation = true;
 };
 
+inline constexpr std::uint16_t kDefaultCollisionLayers = 1;
+inline constexpr std::uint16_t kAllCollisionLayers = 0xFFFFu;
+
+struct CollisionPatch {
+  bool hasMask = false;
+  bool hasLayer = false;
+  std::uint16_t mask = kDefaultCollisionLayers;
+  int layer = 1;
+  bool enabled = true;
+};
+
 struct BodyPropertyUpdate {
   std::uint32_t id = 0;
   MaterialPatch material{};
   AppearancePatch appearance{};
   CirclePatch circle{};
+  bool hasCollisionLayers = false;
+  std::uint16_t collisionLayers = kDefaultCollisionLayers;
 };
 
 struct Vec2 {
@@ -96,6 +109,7 @@ struct BodyStaticDesc {
   float friction = 0.4f;
   float restitution = 0.1f;
   bool limitRotation = true;
+  std::uint16_t collisionLayers = kDefaultCollisionLayers;
 };
 
 struct BodyDynamicState {
