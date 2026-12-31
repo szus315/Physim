@@ -14,6 +14,7 @@ export function PropertyField({
   integer = false,
   geometry = false,
   field,
+  disabled = false,
   onChange,
 }: {
   label: string;
@@ -27,6 +28,7 @@ export function PropertyField({
   integer?: boolean;
   geometry?: boolean;
   field?: string;
+  disabled?: boolean;
   onChange: (value: number) => void;
 }) {
   const [local, setLocal] = useState(value);
@@ -47,6 +49,9 @@ export function PropertyField({
   }, [editing, min, sliderMax, sliderMin, value]);
 
   const emit = (next: number): void => {
+    if (disabled) {
+      return;
+    }
     setLocal(next);
     if (next === lastSent.current) {
       return;
@@ -79,6 +84,7 @@ export function PropertyField({
           step={integer ? step : 'any'}
           integer={integer}
           geometry={geometry}
+          disabled={disabled}
           onChange={emit}
         />
         <span className="unit">{unit ?? ''}</span>
@@ -88,6 +94,7 @@ export function PropertyField({
         min={shownMin}
         max={shownMax}
         step={step}
+        disabled={disabled}
         onDragStart={() => {
           frozenMin.current = Math.min(rangeMin, local);
           frozenMax.current = Math.max(sliderMax, local);

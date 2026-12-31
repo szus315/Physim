@@ -676,6 +676,28 @@ export async function runEditorTest(
         if (!createdBelt) return { error: 'belt was not created from selection' };
         const selected = window.physimDebug?.selection?.();
         if (!selected || !(selected.joints || []).includes(createdBelt.id)) return { error: 'created belt was not selected' };
+        const fitted = await fittedCamera();
+        const menuPoint = toClient(0, 6.2, fitted.camera, fitted.rect);
+        document.querySelector('canvas')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: menuPoint.x, clientY: menuPoint.y, button: 2 }));
+        await sleep(80);
+        const labels = [...document.querySelectorAll('.menu-item')].map((button) => (button.textContent || '').trim());
+        const props = [...document.querySelectorAll('.menu-item')].find((button) => (button.textContent || '').includes('Свойства'));
+        if (!(props instanceof HTMLElement)) return { error: 'belt properties missing: ' + labels.join('|') };
+        props.click();
+        await sleep(120);
+        const rigidBox = [...document.querySelectorAll('label, .checkbox, button, span')].find((node) => (node.textContent || '').includes('Жёсткая синхронизация'));
+        if (!rigidBox) return { error: 'rigid sync checkbox missing' };
+        const limit = document.querySelector('[data-field="transmissionLimit"] input');
+        if (!(limit instanceof HTMLInputElement) || limit.disabled) return { error: 'ordinary transmission limit was disabled' };
+        const clickable = rigidBox instanceof HTMLElement ? rigidBox : null;
+        clickable?.click();
+        await sleep(160);
+        capture = await window.physim.captureScene();
+        const rigidBelt = (capture.joints || []).find((joint) => joint.id === createdBelt.id);
+        if (!rigidBelt?.rigidSync) return { error: 'rigid sync checkbox did not enable the belt' };
+        const disabledLimit = document.querySelector('[data-field="transmissionLimit"] input');
+        if (!(disabledLimit instanceof HTMLInputElement) || !disabledLimit.disabled) return { error: 'rigid transmission limit stayed editable' };
+        if (Math.abs((rigidBelt.maxMotorForce ?? 0) - (createdBelt.maxMotorForce ?? 0)) > 1e-4) return { error: 'rigid sync reset the force limit' };
         return { ok: true };
       })()
     `)) as { ok?: boolean; error?: string };

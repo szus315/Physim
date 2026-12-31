@@ -53,6 +53,7 @@ export interface JointPatch {
   angularDampingRatio?: number;
   target?: number;
   brake?: boolean;
+  rigidSync?: boolean;
   lowerSpringForce?: number;
   upperSpringForce?: number;
   stiffnessNm?: number;
@@ -171,8 +172,8 @@ export class SimulationCommands {
     return window.physim.setJointProperties(id, patch, this.sceneEpoch);
   }
 
-  setJointWorldAnchor(id: number, first: boolean, x: number, y: number): Promise<boolean> {
-    return window.physim.setJointWorldAnchor(id, first, x, y, this.sceneEpoch);
+  setJointWorldAnchor(id: number, first: boolean, x: number, y: number, sceneEpoch = this.sceneEpoch): Promise<boolean> {
+    return window.physim.setJointWorldAnchor(id, first, x, y, sceneEpoch);
   }
 
   editorOp(op: EditorOpRequest): Promise<EditorOpResult> {

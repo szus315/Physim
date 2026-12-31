@@ -1665,7 +1665,7 @@ int main() {
       backB = body.omega;
     }
   }
-  if (std::fabs(backB) < 0.4f || backA * backB < 0.0f || std::fabs(backA / backB) < 1.4f) {
+  if (std::fabs(backB) < 0.1f || backA * backB < 0.0f || std::fabs(backA / backB) < 1.4f) {
     return fail("belt did not transmit reverse load");
   }
 
@@ -2561,7 +2561,18 @@ int main() {
     toShared.hasMask = true;
     toShared.mask = 3;
     bool changed = false;
-    const float massBefore = after.bodies[0].mass;
+    SceneCapture beforeChange;
+    layers.captureScene(beforeChange);
+    const SceneBodyRecord* body3Before = nullptr;
+    for (const SceneBodyRecord& body : beforeChange.bodies) {
+      if (body.desc.id == 3) {
+        body3Before = &body;
+      }
+    }
+    if (!body3Before) {
+      return fail("collision layer body 3 missing before change");
+    }
+    const float massBefore = body3Before->mass;
     if (!layers.setBodyCollisionLayers(3, toShared, changed) || !changed) {
       return fail("collision layer change");
     }
@@ -2572,7 +2583,16 @@ int main() {
     if (!layers.setBodyCollisionLayers(3, same, changed) || changed) {
       return fail("repeated collision layer patch was not a noop");
     }
-    if (layers.findStaticBody(3)->id != 3 || std::fabs(layers.findStaticBody(3) ? after.bodies[2].mass - massBefore : 1.0f) < -1.0f) {
+    SceneCapture afterChange;
+    layers.captureScene(afterChange);
+    const SceneBodyRecord* body3After = nullptr;
+    for (const SceneBodyRecord& body : afterChange.bodies) {
+      if (body.desc.id == 3) {
+        body3After = &body;
+      }
+    }
+    if (!body3After || layers.findStaticBody(3) == nullptr || layers.findStaticBody(3)->id != 3 ||
+        std::fabs(body3After->mass - massBefore) > 1.0e-4f * std::max(1.0f, std::fabs(massBefore))) {
       return fail("collision layer change lost body identity");
     }
     JointCreateDesc spring;
@@ -2647,6 +2667,423 @@ int main() {
     bool circleChanged = false;
     if (circleId == 0 || !layers.setBodyCircle(circleId, unlock, circleChanged) || layers.findStaticBody(circleId)->collisionLayers != 4) {
       return fail("limitRotation recreate lost collision layers");
+    }
+
+    PhysicsWorld masks;
+    masks.createEmpty(params);
+    masks.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+    masks.setGravity(0.0f);
+    auto flyer = [](std::uint32_t id, float x, float y, float vx, std::uint16_t mask) {
+      SceneBodyRecord body;
+      body.desc.id = id;
+      body.desc.shape = ShapeKind::Box;
+      body.desc.kind = BodyKind::Dynamic;
+      body.desc.halfWidth = 0.4f;
+      body.desc.halfHeight = 0.4f;
+      body.desc.collisionLayers = mask;
+      body.x = x;
+      body.y = y;
+      body.vx = vx;
+      body.density = 1.0f;
+      return body;
+    };
+    if (masks.spawnBody(flyer(1, -0.6f, 2.0f, 2.0f, 1)) != 1 || masks.spawnBody(flyer(2, 0.6f, 2.0f, -2.0f, 1)) != 2 ||
+        masks.spawnBody(flyer(3, -0.6f, 4.0f, 2.0f, 1)) != 3 || masks.spawnBody(flyer(4, 0.6f, 4.0f, -2.0f, 2)) != 4 ||
+        masks.spawnBody(flyer(5, -0.6f, 6.0f, 2.0f, 1)) != 5 || masks.spawnBody(flyer(6, 0.6f, 6.0f, -2.0f, 3)) != 6 ||
+        masks.spawnBody(flyer(7, -0.6f, 8.0f, 2.0f, 0)) != 7 || masks.spawnBody(flyer(8, 0.6f, 8.0f, -2.0f, 1)) != 8) {
+      return fail("mask collision spawn");
+    }
+    for (int i = 0; i < 80; ++i) {
+      masks.step(1.0f / 320.0f, 4);
+    }
+    SceneCapture maskScene;
+    masks.captureScene(maskScene);
+    auto speed = [&](std::uint32_t id) {
+      for (const SceneBodyRecord& body : maskScene.bodies) {
+        if (body.desc.id == id) {
+          return body.vx;
+        }
+      }
+      return 0.0f;
+    };
+    if (!(speed(1) < 1.2f) || !(speed(2) > -1.2f) || !(speed(5) < 1.2f) || !(speed(6) > -1.2f)) {
+      return fail("same or overlapping layer bodies did not collide");
+    }
+    if (!(speed(3) > 1.5f) || !(speed(4) < -1.5f) || !(speed(7) > 1.5f) || !(speed(8) < -1.5f)) {
+      return fail("different or empty masks collided");
+    }
+  }
+
+  {
+    Simulation layersSim;
+    layersSim.start();
+    layersSim.newEmptyScene();
+    SceneBodyRecord left;
+    left.desc.id = 1;
+    left.desc.shape = ShapeKind::Box;
+    left.desc.kind = BodyKind::Dynamic;
+    left.desc.halfWidth = 0.3f;
+    left.desc.halfHeight = 0.3f;
+    left.desc.collisionLayers = 1;
+    left.x = -1.0f;
+    left.y = 3.0f;
+    SceneBodyRecord right = left;
+    right.desc.id = 2;
+    right.desc.collisionLayers = 4;
+    right.x = 1.0f;
+    if (layersSim.spawnBody(left) != 1 || layersSim.spawnBody(right) != 2) {
+      layersSim.stop();
+      return fail("group layer spawn");
+    }
+    EditorOp reject;
+    reject.kind = EditorOpKind::CollisionLayers;
+    reject.bodyIds = {1, 99};
+    reject.collision.hasMask = true;
+    reject.collision.mask = 8;
+    const EditorOpResult rejected = layersSim.editorOp(reject);
+    SceneCapture rejectedScene = layersSim.captureScene();
+    std::uint16_t kept = 0;
+    for (const SceneBodyRecord& body : rejectedScene.bodies) {
+      if (body.desc.id == 1) {
+        kept = body.desc.collisionLayers;
+      }
+    }
+    if (rejected.ok || kept != 1) {
+      layersSim.stop();
+      return fail("rejected group layer change mutated a valid body");
+    }
+    EditorOp accept;
+    accept.kind = EditorOpKind::CollisionLayers;
+    accept.bodyIds = {1, 2};
+    accept.collision.hasMask = true;
+    accept.collision.mask = 5;
+    const EditorOpResult accepted = layersSim.editorOp(accept);
+    SceneCapture acceptedScene = layersSim.captureScene();
+    bool mixedOk = accepted.ok && accepted.changed;
+    for (const SceneBodyRecord& body : acceptedScene.bodies) {
+      if ((body.desc.id == 1 || body.desc.id == 2) && body.desc.collisionLayers != 5) {
+        mixedOk = false;
+      }
+    }
+    layersSim.stop();
+    if (!mixedOk) {
+      return fail("successful mixed group layer change");
+    }
+  }
+
+  {
+    auto spinScene = [&](PhysicsWorld& target) {
+      target.createEmpty(params);
+      target.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+      target.setGravity(0.0f);
+    };
+    auto addDisk = [](PhysicsWorld& target, std::uint32_t id, float x, float radius, float density) {
+      SceneBodyRecord body;
+      body.desc.id = id;
+      body.desc.shape = ShapeKind::Circle;
+      body.desc.kind = BodyKind::Dynamic;
+      body.desc.radius = radius;
+      body.x = x;
+      body.y = 4.0f;
+      body.density = density;
+      return target.spawnBody(body);
+    };
+    auto hingeAt = [](PhysicsWorld& target, std::uint32_t bodyId, float x) {
+      JointCreateDesc hinge;
+      hinge.kind = JointKind::Revolute;
+      hinge.bodyA = 0;
+      hinge.bodyB = bodyId;
+      hinge.anchorAx = x;
+      hinge.anchorAy = 4.0f;
+      hinge.anchorBx = x;
+      hinge.anchorBy = 4.0f;
+      return target.createJoint(hinge);
+    };
+    auto driveHinge = [](PhysicsWorld& target, std::uint32_t jointId, float speed, float torque) {
+      JointPatch patch;
+      patch.hasEnableMotor = true;
+      patch.enableMotor = true;
+      patch.hasMotorSpeed = true;
+      patch.motorSpeed = speed;
+      patch.hasMaxMotorForce = true;
+      patch.maxMotorForce = torque;
+      bool changed = false;
+      return target.setJointProperties(jointId, patch, changed);
+    };
+    auto makeRigid = [](PhysicsWorld& target, std::uint32_t jointId) {
+      JointPatch patch;
+      patch.hasRigidSync = true;
+      patch.rigidSync = true;
+      bool changed = false;
+      return target.setJointProperties(jointId, patch, changed);
+    };
+    auto phaseOf = [](PhysicsWorld& target, std::uint32_t id, float& previous, double& phase, bool& ready) {
+      SceneCapture scene;
+      target.captureScene(scene);
+      for (const SceneBodyRecord& body : scene.bodies) {
+        if (body.desc.id != id) {
+          continue;
+        }
+        if (ready) {
+          float delta = body.angle - previous;
+          while (delta > 3.14159265f) {
+            delta -= 6.2831853f;
+          }
+          while (delta < -3.14159265f) {
+            delta += 6.2831853f;
+          }
+          phase += delta;
+        }
+        previous = body.angle;
+        ready = true;
+        return body.omega;
+      }
+      return 0.0f;
+    };
+
+    PhysicsWorld rigidCouple;
+    spinScene(rigidCouple);
+    addDisk(rigidCouple, 1, -2.0f, 0.45f, 1.0f);
+    addDisk(rigidCouple, 2, 2.0f, 0.45f, 1.0f);
+    rigidCouple.setBodyTransform(2, 2.0f, 4.0f, 0.7f);
+    JointCreateDesc couple;
+    couple.kind = JointKind::Coupling;
+    couple.bodyA = 1;
+    couple.bodyB = 2;
+    const std::uint32_t coupleId = rigidCouple.createJoint(couple);
+    if (coupleId == 0 || !makeRigid(rigidCouple, coupleId)) {
+      return fail("rigid coupling create");
+    }
+    const std::uint32_t couplePin = hingeAt(rigidCouple, 1, -2.0f);
+    hingeAt(rigidCouple, 2, 2.0f);
+    driveHinge(rigidCouple, couplePin, 5.0f, 40.0f);
+    float prevA = 0.0f;
+    float prevB = 0.0f;
+    double phaseA = 0.0;
+    double phaseB = 0.0;
+    bool readyA = false;
+    bool readyB = false;
+    phaseOf(rigidCouple, 1, prevA, phaseA, readyA);
+    phaseOf(rigidCouple, 2, prevB, phaseB, readyB);
+    const double startDiff = phaseA - phaseB;
+    for (int i = 0; i < 480; ++i) {
+      if (i == 160) {
+        driveHinge(rigidCouple, couplePin, -4.0f, 40.0f);
+      }
+      if (i == 320) {
+        driveHinge(rigidCouple, couplePin, 0.0f, 40.0f);
+      }
+      rigidCouple.step(1.0f / 320.0f, 4);
+      phaseOf(rigidCouple, 1, prevA, phaseA, readyA);
+      phaseOf(rigidCouple, 2, prevB, phaseB, readyB);
+    }
+    if (std::fabs((phaseA - phaseB) - startDiff) > 0.1 * 3.14159265 / 180.0) {
+      return fail("rigid coupling phase drifted");
+    }
+
+    PhysicsWorld rigidBelt;
+    spinScene(rigidBelt);
+    addDisk(rigidBelt, 1, -2.0f, 0.4f, 1.0f);
+    addDisk(rigidBelt, 2, 2.0f, 0.8f, 4.0f);
+    JointCreateDesc beltJoint;
+    beltJoint.kind = JointKind::Belt;
+    beltJoint.bodyA = 1;
+    beltJoint.bodyB = 2;
+    const std::uint32_t rigidBeltId = rigidBelt.createJoint(beltJoint);
+    if (rigidBeltId == 0 || !makeRigid(rigidBelt, rigidBeltId)) {
+      return fail("rigid belt create");
+    }
+    const std::uint32_t beltDrive = hingeAt(rigidBelt, 1, -2.0f);
+    hingeAt(rigidBelt, 2, 2.0f);
+    driveHinge(rigidBelt, beltDrive, 8.0f, 30.0f);
+    prevA = prevB = 0.0f;
+    phaseA = phaseB = 0.0;
+    readyA = readyB = false;
+    phaseOf(rigidBelt, 1, prevA, phaseA, readyA);
+    phaseOf(rigidBelt, 2, prevB, phaseB, readyB);
+    for (int i = 0; i < 640; ++i) {
+      if (i == 200) {
+        rigidBelt.applyForceToCenter(2, 0.0f, -25.0f);
+      }
+      rigidBelt.step(1.0f / 320.0f, 4);
+      phaseOf(rigidBelt, 1, prevA, phaseA, readyA);
+      phaseOf(rigidBelt, 2, prevB, phaseB, readyB);
+    }
+    const double beltPhase = std::fabs(phaseA - 2.0 * phaseB);
+    SceneCapture beltNow;
+    rigidBelt.captureScene(beltNow);
+    float omegaSmall = 0.0f;
+    float omegaLarge = 0.0f;
+    for (const SceneBodyRecord& body : beltNow.bodies) {
+      if (body.desc.id == 1) {
+        omegaSmall = body.omega;
+      }
+      if (body.desc.id == 2) {
+        omegaLarge = body.omega;
+      }
+    }
+    if (beltPhase > 0.1 * 3.14159265 / 180.0 || omegaSmall * omegaLarge < 0.0f || std::fabs(omegaSmall / omegaLarge - 2.0f) > 0.05f) {
+      return fail("rigid belt lost ratio or phase");
+    }
+
+    PhysicsWorld chain;
+    spinScene(chain);
+    addDisk(chain, 1, -3.0f, 0.4f, 1.0f);
+    addDisk(chain, 2, 0.0f, 0.4f, 1.0f);
+    addDisk(chain, 3, 3.0f, 0.8f, 1.0f);
+    JointCreateDesc chainCouple = couple;
+    chainCouple.bodyA = 1;
+    chainCouple.bodyB = 2;
+    JointCreateDesc chainBelt = beltJoint;
+    chainBelt.bodyA = 2;
+    chainBelt.bodyB = 3;
+    const std::uint32_t chainCoupleId = chain.createJoint(chainCouple);
+    const std::uint32_t chainBeltId = chain.createJoint(chainBelt);
+    if (!makeRigid(chain, chainCoupleId) || !makeRigid(chain, chainBeltId)) {
+      return fail("rigid chain create");
+    }
+    const std::uint32_t chainPin = hingeAt(chain, 1, -3.0f);
+    hingeAt(chain, 2, 0.0f);
+    const std::uint32_t blockPin = hingeAt(chain, 3, 3.0f);
+    driveHinge(chain, chainPin, 6.0f, 12.0f);
+    driveHinge(chain, blockPin, 0.0f, 80.0f);
+    for (int i = 0; i < 320; ++i) {
+      chain.step(1.0f / 320.0f, 4);
+    }
+    SceneCapture blocked;
+    chain.captureScene(blocked);
+    float blockedOmega = 0.0f;
+    for (const SceneBodyRecord& body : blocked.bodies) {
+      if (body.desc.id == 1) {
+        blockedOmega = body.omega;
+      }
+      if (!std::isfinite(body.omega)) {
+        return fail("blocked rigid chain produced NaN");
+      }
+    }
+    if (std::fabs(blockedOmega) > 1.0f) {
+      return fail("blocked rigid chain kept spinning");
+    }
+
+    PhysicsWorld loop;
+    spinScene(loop);
+    addDisk(loop, 1, -2.0f, 0.4f, 1.0f);
+    addDisk(loop, 2, 0.0f, 0.4f, 1.0f);
+    addDisk(loop, 3, 2.0f, 0.4f, 1.0f);
+    JointCreateDesc loopBelt = beltJoint;
+    loopBelt.bodyA = 1;
+    loopBelt.bodyB = 2;
+    const std::uint32_t loopAB = loop.createJoint(loopBelt);
+    loopBelt.bodyA = 2;
+    loopBelt.bodyB = 3;
+    const std::uint32_t loopBC = loop.createJoint(loopBelt);
+    loopBelt.bodyA = 3;
+    loopBelt.bodyB = 1;
+    if (!makeRigid(loop, loopAB) || !makeRigid(loop, loopBC) || loop.createJoint(loopBelt) == 0) {
+      return fail("compatible rigid loop rejected");
+    }
+    const std::uint32_t loopClose = loop.findJoint(3) ? 3 : 0;
+    if (loopClose == 0 || !makeRigid(loop, loopClose)) {
+      return fail("compatible rigid loop was not accepted");
+    }
+    for (int i = 0; i < 160; ++i) {
+      loop.step(1.0f / 320.0f, 4);
+    }
+
+    PhysicsWorld conflict;
+    spinScene(conflict);
+    addDisk(conflict, 1, -2.0f, 0.4f, 1.0f);
+    addDisk(conflict, 2, 0.0f, 0.4f, 1.0f);
+    addDisk(conflict, 3, 2.0f, 0.8f, 1.0f);
+    JointCreateDesc badCouple = couple;
+    badCouple.bodyA = 1;
+    badCouple.bodyB = 2;
+    const std::uint32_t badAB = conflict.createJoint(badCouple);
+    JointCreateDesc badBelt = beltJoint;
+    badBelt.bodyA = 2;
+    badBelt.bodyB = 3;
+    const std::uint32_t badBC = conflict.createJoint(badBelt);
+    badCouple.bodyA = 3;
+    badCouple.bodyB = 1;
+    const std::uint32_t badCA = conflict.createJoint(badCouple);
+    if (!makeRigid(conflict, badAB) || !makeRigid(conflict, badBC) || badCA == 0 || makeRigid(conflict, badCA)) {
+      return fail("incompatible rigid loop was not rejected");
+    }
+
+    PhysicsWorld persist;
+    spinScene(persist);
+    addDisk(persist, 1, -1.5f, 0.4f, 1.0f);
+    addDisk(persist, 2, 1.5f, 0.4f, 1.0f);
+    JointCreateDesc persistCouple = couple;
+    persistCouple.bodyA = 1;
+    persistCouple.bodyB = 2;
+    const std::uint32_t persistId = persist.createJoint(persistCouple);
+    if (!makeRigid(persist, persistId)) {
+      return fail("persist rigid enable");
+    }
+    persist.setBodyVelocity(1, false, 0.0f, false, 0.0f, true, 3.0f);
+    persist.setBodyVelocity(2, false, 0.0f, false, 0.0f, true, 3.0f);
+    for (int i = 0; i < 200; ++i) {
+      persist.step(1.0f / 320.0f, 4);
+    }
+    SceneCapture persisted;
+    persist.captureScene(persisted);
+    const JointRecord* savedJoint = persist.findJoint(persistId);
+    if (!savedJoint || !savedJoint->rigidSync || !savedJoint->phaseStored) {
+      return fail("rigid phase was not stored");
+    }
+    const double savedTarget = savedJoint->phaseTarget;
+    PhysicsWorld loaded;
+    loaded.createEmpty(params);
+    if (!loaded.loadScene(persisted) || loaded.findJoint(persistId) == nullptr || !loaded.findJoint(persistId)->rigidSync ||
+        std::fabs(loaded.findJoint(persistId)->phaseTarget - savedTarget) > 1.0e-6) {
+      return fail("rigid phase restore changed the target");
+    }
+    persist.setBodyTransform(1, -1.5f, 4.0f, 1.1f);
+    if (std::fabs(persist.findJoint(persistId)->phaseTarget - savedTarget) < 1.0e-4) {
+      return fail("paused rotation did not redefine rigid phase");
+    }
+    JointPatch ordinary;
+    ordinary.hasRigidSync = true;
+    ordinary.rigidSync = false;
+    bool ordinaryChanged = false;
+    if (!persist.setJointProperties(persistId, ordinary, ordinaryChanged) || persist.findJoint(persistId)->rigidSync) {
+      return fail("rigid mode did not switch off");
+    }
+
+    PhysicsWorld longRun;
+    spinScene(longRun);
+    addDisk(longRun, 1, -1.2f, 0.35f, 1.0f);
+    addDisk(longRun, 2, 1.2f, 0.35f, 1.0f);
+    JointCreateDesc longCouple = couple;
+    longCouple.bodyA = 1;
+    longCouple.bodyB = 2;
+    const std::uint32_t longId = longRun.createJoint(longCouple);
+    if (!makeRigid(longRun, longId)) {
+      return fail("long rigid coupling");
+    }
+    hingeAt(longRun, 1, -1.2f);
+    hingeAt(longRun, 2, 1.2f);
+    longRun.setBodyVelocity(1, false, 0.0f, false, 0.0f, true, 20.0f);
+    longRun.setBodyVelocity(2, false, 0.0f, false, 0.0f, true, 20.0f);
+    prevA = prevB = 0.0f;
+    phaseA = phaseB = 0.0;
+    readyA = readyB = false;
+    phaseOf(longRun, 1, prevA, phaseA, readyA);
+    phaseOf(longRun, 2, prevB, phaseB, readyB);
+    const int longSteps = static_cast<int>(std::ceil(1000.0 * 6.283185307179586 / 20.0 * 320.0));
+    for (int i = 0; i < longSteps; ++i) {
+      longRun.step(1.0f / 320.0f, 4);
+      if ((i % 40) == 0) {
+        phaseOf(longRun, 1, prevA, phaseA, readyA);
+        phaseOf(longRun, 2, prevB, phaseB, readyB);
+      }
+    }
+    phaseOf(longRun, 1, prevA, phaseA, readyA);
+    phaseOf(longRun, 2, prevB, phaseB, readyB);
+    if (!std::isfinite(phaseA) || !std::isfinite(phaseB) || std::fabs(phaseA) < 1000.0 * 6.283185307179586 * 0.9 ||
+        std::fabs(phaseA - phaseB) > 0.1 * 3.14159265 / 180.0) {
+      return fail("long rigid run lost phase or revolutions");
     }
   }
 

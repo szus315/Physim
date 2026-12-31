@@ -490,13 +490,29 @@ EditorOpResult Simulation::applyEditorOp(const EditorOp& op) {
     case EditorOpKind::CollisionLayers:
       result.ok = !op.bodyIds.empty();
       result.changed = false;
-      for (std::uint32_t id : op.bodyIds) {
-        bool changed = false;
-        if (!world_->setBodyCollisionLayers(id, op.collision, changed)) {
-          result.ok = false;
-          break;
+      if (result.ok) {
+        for (std::uint32_t id : op.bodyIds) {
+          if (world_->findStaticBody(id) == nullptr) {
+            result.ok = false;
+            break;
+          }
         }
-        result.changed = result.changed || changed;
+      }
+      if (result.ok && !op.collision.hasMask && !op.collision.hasLayer) {
+        result.ok = false;
+      }
+      if (result.ok && op.collision.hasLayer && (op.collision.layer < 1 || op.collision.layer > 16)) {
+        result.ok = false;
+      }
+      if (result.ok) {
+        for (std::uint32_t id : op.bodyIds) {
+          bool changed = false;
+          if (!world_->setBodyCollisionLayers(id, op.collision, changed)) {
+            result.ok = false;
+            break;
+          }
+          result.changed = result.changed || changed;
+        }
       }
       break;
   }

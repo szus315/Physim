@@ -38,6 +38,11 @@ struct JointRecord {
   bool enableMotor = false;
   bool enableSpring = false;
   bool brake = false;
+  bool rigidSync = false;
+  bool phaseStored = false;
+  double phaseA = 0.0;
+  double phaseB = 0.0;
+  double phaseTarget = 0.0;
   float restLength = 1.0f;
   float lowerLimit = 0.0f;
   float upperLimit = 0.0f;
@@ -92,11 +97,13 @@ struct JointPatch {
   bool hasStiffnessNm = false;
   bool hasColor = false;
   bool hasDisplayWidth = false;
+  bool hasRigidSync = false;
   bool collideConnected = false;
   bool enableLimit = false;
   bool enableMotor = false;
   bool enableSpring = false;
   bool brake = false;
+  bool rigidSync = false;
   float restLength = 1.0f;
   float lowerLimit = 0.0f;
   float upperLimit = 0.0f;
@@ -135,7 +142,7 @@ inline bool jointPatchEmpty(const JointPatch& patch) {
          !patch.hasRestLength && !patch.hasLowerLimit && !patch.hasUpperLimit && !patch.hasMotorSpeed && !patch.hasMaxMotorForce &&
          !patch.hasHertz && !patch.hasDampingRatio && !patch.hasLinearHertz && !patch.hasLinearDampingRatio && !patch.hasAngularHertz &&
          !patch.hasAngularDampingRatio && !patch.hasTarget && !patch.hasLowerSpringForce && !patch.hasUpperSpringForce &&
-         !patch.hasStiffnessNm && !patch.hasColor && !patch.hasDisplayWidth;
+         !patch.hasStiffnessNm && !patch.hasColor && !patch.hasDisplayWidth && !patch.hasRigidSync;
 }
 
 }  // namespace physim

@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
+#include <vector>
 
 namespace physim {
 namespace {
@@ -91,6 +93,7 @@ void applyDefaults(JointRecord& record) {
       record.maxMotorForce = kDefaultTransmissionLimit;
       record.motorSpeed = 0.0f;
       record.collideConnected = true;
+      record.rigidSync = false;
       break;
   }
 }
@@ -395,6 +398,10 @@ bool PhysicsWorld::createNativeJoint(const JointRecord& record) {
       if (!transmissionBodiesValid(record)) {
         return false;
       }
+      if (record.rigidSync) {
+        impl_->jointHandles.push_back(b2_nullJointId);
+        return true;
+      }
       b2MotorJointDef def = b2DefaultMotorJointDef();
       fillBase(def.base, bodyA, bodyB, record);
       def.linearVelocity = {0.0f, 0.0f};
@@ -438,7 +445,7 @@ bool PhysicsWorld::rebuildJointHandle(std::size_t index) {
   }
   impl_->jointHandles[index] = impl_->jointHandles.back();
   impl_->jointHandles.pop_back();
-  return joints_[index].kind == JointKind::Belt || b2Joint_IsValid(impl_->jointHandles[index]);
+  return joints_[index].kind == JointKind::Belt || joints_[index].rigidSync || b2Joint_IsValid(impl_->jointHandles[index]);
 }
 
 bool PhysicsWorld::syncNativeJoint(const JointRecord& record) {
@@ -447,7 +454,7 @@ bool PhysicsWorld::syncNativeJoint(const JointRecord& record) {
     return false;
   }
   const b2JointId jointId = impl_->jointHandles[it->second];
-  if (record.kind == JointKind::Belt) {
+  if (record.kind == JointKind::Belt || (record.kind == JointKind::Coupling && record.rigidSync)) {
     return true;
   }
   if (!b2Joint_IsValid(jointId)) {
@@ -599,7 +606,7 @@ bool PhysicsWorld::applyJointPatch(JointRecord& record, const JointPatch& patch,
                             patch.hasLowerLimit || patch.hasUpperLimit || patch.hasMotorSpeed || patch.hasMaxMotorForce || patch.hasHertz ||
                             patch.hasDampingRatio || patch.hasLinearHertz || patch.hasLinearDampingRatio || patch.hasAngularHertz ||
                             patch.hasAngularDampingRatio || patch.hasTarget || patch.hasLowerSpringForce || patch.hasUpperSpringForce ||
-                            patch.hasStiffnessNm;
+                            patch.hasStiffnessNm || patch.hasRigidSync;
 
   if (physicsPatch) {
     switch (record.kind) {
@@ -641,6 +648,7 @@ bool PhysicsWorld::applyJointPatch(JointRecord& record, const JointPatch& patch,
       case JointKind::Coupling:
       case JointKind::Belt:
         takeBool(patch.hasEnableMotor, patch.enableMotor, next.enableMotor);
+        takeBool(patch.hasRigidSync, patch.rigidSync, next.rigidSync);
         if (patch.hasEnableLimit || patch.hasEnableSpring || patch.hasBrake || patch.hasRestLength || patch.hasLowerLimit ||
             patch.hasUpperLimit || patch.hasMotorSpeed || patch.hasHertz || patch.hasDampingRatio || patch.hasLinearHertz ||
             patch.hasLinearDampingRatio || patch.hasAngularHertz || patch.hasAngularDampingRatio || patch.hasTarget ||
@@ -648,6 +656,9 @@ bool PhysicsWorld::applyJointPatch(JointRecord& record, const JointPatch& patch,
           return false;
         }
         if (!takeFloat(patch.hasMaxMotorForce, patch.maxMotorForce, next.maxMotorForce)) {
+          return false;
+        }
+        if (next.rigidSync && !rigidTransmissionCompatible(next)) {
           return false;
         }
         break;
@@ -699,14 +710,24 @@ bool PhysicsWorld::applyJointPatch(JointRecord& record, const JointPatch& patch,
       next.linearHertz == record.linearHertz && next.linearDampingRatio == record.linearDampingRatio && next.angularHertz == record.angularHertz &&
       next.angularDampingRatio == record.angularDampingRatio && next.target == record.target && next.lowerSpringForce == record.lowerSpringForce &&
       next.upperSpringForce == record.upperSpringForce && next.color.r == record.color.r && next.color.g == record.color.g &&
-      next.color.b == record.color.b && next.displayWidth == record.displayWidth;
+      next.color.b == record.color.b && next.displayWidth == record.displayWidth && next.rigidSync == record.rigidSync;
   if (same) {
     return true;
   }
-  if (!syncNativeJoint(next)) {
+  const bool modeChanged = next.rigidSync != record.rigidSync;
+  if (modeChanged) {
+    record.rigidSync = next.rigidSync;
+    if (!rebuildJointHandle(impl_->jointIndex[record.id])) {
+      record.rigidSync = !next.rigidSync;
+      return false;
+    }
+  } else if (!syncNativeJoint(next)) {
     return false;
   }
   record = next;
+  if (record.rigidSync && modeChanged) {
+    recaptureTransmissionPhases(record.bodyA);
+  }
   changed = true;
   return true;
 }
@@ -727,11 +748,32 @@ std::uint32_t PhysicsWorld::restoreJoint(const JointRecord& incoming) {
   if (jointIsTransmission(record.kind) && (!transmissionBodiesValid(record) || hasTransmissionPair(record.kind, record.bodyA, record.bodyB))) {
     return 0;
   }
+  if (record.rigidSync && !rigidTransmissionCompatible(record)) {
+    return 0;
+  }
   if (!createNativeJoint(record)) {
     return 0;
   }
   joints_.push_back(record);
   impl_->jointIndex[record.id] = joints_.size() - 1;
+  if (jointIsTransmission(record.kind)) {
+    JointRecord& stored = joints_.back();
+    if (stored.phaseStored) {
+      auto seed = [&](std::uint32_t bodyId, double phase) {
+        Impl::AngleTrack& track = impl_->angleTracks[bodyId];
+        track.continuous = phase;
+        const auto bodyIt = impl_->idToIndex.find(bodyId);
+        if (bodyIt != impl_->idToIndex.end() && bodyIt->second < impl_->bodies.size() && b2Body_IsValid(impl_->bodies[bodyIt->second])) {
+          track.wrapped = b2Rot_GetAngle(b2Body_GetRotation(impl_->bodies[bodyIt->second]));
+          track.ready = true;
+        }
+      };
+      seed(stored.bodyA, stored.phaseA);
+      seed(stored.bodyB, stored.phaseB);
+    } else {
+      recaptureTransmissionPhases(stored.bodyA);
+    }
+  }
   return record.id;
 }
 
@@ -816,7 +858,11 @@ std::uint32_t PhysicsWorld::createJoint(const JointCreateDesc& desc) {
   if (jointIsTransmission(desc.kind) && !transmissionBodiesValid(record)) {
     return 0;
   }
-  return restoreJoint(record);
+  const std::uint32_t id = restoreJoint(record);
+  if (id != 0 && jointIsTransmission(desc.kind)) {
+    recaptureTransmissionPhases(record.bodyA);
+  }
+  return id;
 }
 
 bool PhysicsWorld::setJointProperties(std::uint32_t id, const JointPatch& patch, bool& changed) {
@@ -836,7 +882,7 @@ bool PhysicsWorld::setJointProperties(std::uint32_t id, const JointPatch& patch,
                           !patch.hasRestLength && !patch.hasLowerLimit && !patch.hasUpperLimit && !patch.hasMotorSpeed && !patch.hasMaxMotorForce &&
                           !patch.hasHertz && !patch.hasDampingRatio && !patch.hasLinearHertz && !patch.hasLinearDampingRatio && !patch.hasAngularHertz &&
                           !patch.hasAngularDampingRatio && !patch.hasTarget && !patch.hasLowerSpringForce && !patch.hasUpperSpringForce &&
-                          !patch.hasStiffnessNm;
+                          !patch.hasStiffnessNm && !patch.hasRigidSync;
   if (changed && !visualOnly) {
     const b2BodyId bodyA = resolveBodyHandle(impl_->groundBodyId, impl_->bodies, impl_->idToIndex, record.bodyA);
     const b2BodyId bodyB = resolveBodyHandle(impl_->groundBodyId, impl_->bodies, impl_->idToIndex, record.bodyB);
@@ -963,20 +1009,150 @@ bool PhysicsWorld::transmissionBodiesValid(const JointRecord& record) const {
   return canRespond(bodyA, descA.kind) || canRespond(bodyB, descB.kind);
 }
 
-void PhysicsWorld::solveBeltJoints(float dt) {
+bool PhysicsWorld::transmissionRadii(const JointRecord& record, float& radiusA, float& radiusB) const {
+  if (record.kind == JointKind::Coupling) {
+    radiusA = 1.0f;
+    radiusB = 1.0f;
+    return true;
+  }
+  const auto indexA = impl_->idToIndex.find(record.bodyA);
+  const auto indexB = impl_->idToIndex.find(record.bodyB);
+  if (indexA == impl_->idToIndex.end() || indexB == impl_->idToIndex.end() || indexA->second >= staticBodies_.size() ||
+      indexB->second >= staticBodies_.size()) {
+    return false;
+  }
+  radiusA = staticBodies_[indexA->second].radius;
+  radiusB = staticBodies_[indexB->second].radius;
+  return radiusA > 0.0f && radiusB > 0.0f && std::isfinite(radiusA) && std::isfinite(radiusB);
+}
+
+void PhysicsWorld::updateAngleTracks() {
+  for (std::size_t i = 0; i < staticBodies_.size() && i < impl_->bodies.size(); ++i) {
+    const b2BodyId bodyId = impl_->bodies[i];
+    if (!b2Body_IsValid(bodyId)) {
+      continue;
+    }
+    const float wrapped = b2Rot_GetAngle(b2Body_GetRotation(bodyId));
+    Impl::AngleTrack& track = impl_->angleTracks[staticBodies_[i].id];
+    if (!track.ready) {
+      track.continuous = wrapped;
+      track.wrapped = wrapped;
+      track.ready = true;
+      continue;
+    }
+    float delta = wrapped - track.wrapped;
+    while (delta > kPi) {
+      delta -= 2.0f * kPi;
+    }
+    while (delta < -kPi) {
+      delta += 2.0f * kPi;
+    }
+    track.continuous += static_cast<double>(delta);
+    track.wrapped = wrapped;
+  }
+}
+
+void PhysicsWorld::resetAngleTrack(std::uint32_t bodyId) {
+  const auto it = impl_->idToIndex.find(bodyId);
+  Impl::AngleTrack& track = impl_->angleTracks[bodyId];
+  if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size() || !b2Body_IsValid(impl_->bodies[it->second])) {
+    track = {};
+    return;
+  }
+  const float wrapped = b2Rot_GetAngle(b2Body_GetRotation(impl_->bodies[it->second]));
+  track.continuous = wrapped;
+  track.wrapped = wrapped;
+  track.ready = true;
+}
+
+void PhysicsWorld::recaptureTransmissionPhases(std::uint32_t bodyId) {
+  resetAngleTrack(bodyId);
+  for (JointRecord& joint : joints_) {
+    if (!jointIsTransmission(joint.kind) || (joint.bodyA != bodyId && joint.bodyB != bodyId)) {
+      continue;
+    }
+    resetAngleTrack(joint.bodyA);
+    resetAngleTrack(joint.bodyB);
+    float radiusA = 1.0f;
+    float radiusB = 1.0f;
+    if (!transmissionRadii(joint, radiusA, radiusB)) {
+      continue;
+    }
+    joint.phaseA = impl_->angleTracks[joint.bodyA].continuous;
+    joint.phaseB = impl_->angleTracks[joint.bodyB].continuous;
+    joint.phaseTarget = static_cast<double>(radiusA) * joint.phaseA - static_cast<double>(radiusB) * joint.phaseB;
+    joint.phaseStored = true;
+  }
+}
+
+bool PhysicsWorld::rigidTransmissionCompatible(const JointRecord& candidate) const {
+  float radiusA = 1.0f;
+  float radiusB = 1.0f;
+  if (!transmissionRadii(candidate, radiusA, radiusB) || !(radiusA > 0.0f)) {
+    return false;
+  }
+  std::unordered_map<std::uint32_t, double> ratio;
+  ratio[candidate.bodyA] = 1.0;
+  std::vector<std::uint32_t> queue{candidate.bodyA};
+  auto link = [&](const JointRecord& joint) {
+    float rA = 1.0f;
+    float rB = 1.0f;
+    if (!joint.rigidSync || !jointIsTransmission(joint.kind) || !transmissionRadii(joint, rA, rB) || !(rA > 0.0f)) {
+      return true;
+    }
+    const bool haveA = ratio.find(joint.bodyA) != ratio.end();
+    const bool haveB = ratio.find(joint.bodyB) != ratio.end();
+    if (!haveA && !haveB) {
+      return true;
+    }
+    if (haveA && !haveB) {
+      ratio[joint.bodyB] = ratio[joint.bodyA] * static_cast<double>(rA) / static_cast<double>(rB);
+      queue.push_back(joint.bodyB);
+      return true;
+    }
+    if (!haveA && haveB) {
+      ratio[joint.bodyA] = ratio[joint.bodyB] * static_cast<double>(rB) / static_cast<double>(rA);
+      queue.push_back(joint.bodyA);
+      return true;
+    }
+    const double expected = ratio[joint.bodyA] * static_cast<double>(rA) / static_cast<double>(rB);
+    return std::fabs(expected - ratio[joint.bodyB]) <= 1.0e-4 * std::max(1.0, std::fabs(expected));
+  };
+  if (!link(candidate)) {
+    return false;
+  }
+  for (std::size_t cursor = 0; cursor < queue.size(); ++cursor) {
+    const std::uint32_t body = queue[cursor];
+    for (const JointRecord& joint : joints_) {
+      if (joint.id == candidate.id || !joint.rigidSync || !jointIsTransmission(joint.kind)) {
+        continue;
+      }
+      if (joint.bodyA != body && joint.bodyB != body) {
+        continue;
+      }
+      if (!link(joint)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+void PhysicsWorld::solveTransmissions(float dt) {
   if (!(dt > 0.0f) || !std::isfinite(dt) || joints_.empty()) {
     return;
   }
-  bool anyBelt = false;
+  bool any = false;
   for (const JointRecord& joint : joints_) {
-    if (joint.kind == JointKind::Belt) {
-      anyBelt = true;
+    if (jointIsTransmission(joint.kind) && (joint.kind == JointKind::Belt || joint.rigidSync)) {
+      any = true;
       break;
     }
   }
-  if (!anyBelt) {
+  if (!any) {
     return;
   }
+  updateAngleTracks();
 
   auto invInertia = [](b2BodyId bodyId) {
     if (B2_IS_NULL(bodyId) || !b2Body_IsValid(bodyId) || b2Body_GetType(bodyId) != b2_dynamicBody) {
@@ -989,55 +1165,92 @@ void PhysicsWorld::solveBeltJoints(float dt) {
     return 1.0f / inertia;
   };
 
-  for (const JointRecord& joint : joints_) {
-    if (joint.kind != JointKind::Belt || !joint.enableMotor || !(joint.maxMotorForce > 0.0f)) {
+  std::vector<float> remaining(joints_.size(), 0.0f);
+  for (std::size_t i = 0; i < joints_.size(); ++i) {
+    if (!joints_[i].rigidSync && jointIsTransmission(joints_[i].kind)) {
+      remaining[i] = std::max(0.0f, joints_[i].maxMotorForce * dt);
+    }
+  }
+  const int iterations = 8;
+  for (int iteration = 0; iteration < iterations; ++iteration) {
+    for (std::size_t jointIndex = 0; jointIndex < joints_.size(); ++jointIndex) {
+      JointRecord& joint = joints_[jointIndex];
+      const bool solve = jointIsTransmission(joint.kind) && joint.enableMotor && (joint.kind == JointKind::Belt || joint.rigidSync);
+      if (!solve) {
+        continue;
+      }
+      float rA = 1.0f;
+      float rB = 1.0f;
+      if (!transmissionRadii(joint, rA, rB) || !std::isfinite(joint.maxMotorForce)) {
+        continue;
+      }
+      const auto indexA = impl_->idToIndex.find(joint.bodyA);
+      const auto indexB = impl_->idToIndex.find(joint.bodyB);
+      if (indexA == impl_->idToIndex.end() || indexB == impl_->idToIndex.end()) {
+        continue;
+      }
+      const b2BodyId bodyA = impl_->bodies[indexA->second];
+      const b2BodyId bodyB = impl_->bodies[indexB->second];
+      if (B2_IS_NULL(bodyA) || B2_IS_NULL(bodyB) || !b2Body_IsValid(bodyA) || !b2Body_IsValid(bodyB)) {
+        continue;
+      }
+      const float omegaA = b2Body_GetAngularVelocity(bodyA);
+      const float omegaB = b2Body_GetAngularVelocity(bodyB);
+      if (!std::isfinite(omegaA) || !std::isfinite(omegaB)) {
+        continue;
+      }
+      const float invIA = invInertia(bodyA);
+      const float invIB = invInertia(bodyB);
+      const float denom = rA * rA * invIA + rB * rB * invIB;
+      if (!(denom > 1.0e-12f) || !std::isfinite(denom)) {
+        continue;
+      }
+      float bias = 0.0f;
+      if (joint.rigidSync) {
+        const double phaseA = impl_->angleTracks[joint.bodyA].continuous;
+        const double phaseB = impl_->angleTracks[joint.bodyB].continuous;
+        const double phaseError = static_cast<double>(rA) * phaseA - static_cast<double>(rB) * phaseB - joint.phaseTarget;
+        bias = static_cast<float>(std::max(-8.0, std::min(8.0, 0.2 * phaseError / static_cast<double>(dt))));
+      }
+      const float error = rA * omegaA - rB * omegaB + bias;
+      if (!std::isfinite(error)) {
+        continue;
+      }
+      float impulse = error / denom;
+      if (!joint.rigidSync) {
+        const float limit = remaining[jointIndex];
+        if (!(limit >= 0.0f)) {
+          continue;
+        }
+        impulse = std::max(-limit, std::min(limit, impulse));
+        remaining[jointIndex] = std::max(0.0f, limit - std::fabs(impulse));
+      }
+      if (!std::isfinite(impulse) || std::fabs(impulse) < 1.0e-10f) {
+        continue;
+      }
+      if (invIA > 0.0f) {
+        b2Body_ApplyAngularImpulse(bodyA, -rA * impulse, true);
+      }
+      if (invIB > 0.0f) {
+        b2Body_ApplyAngularImpulse(bodyB, rB * impulse, true);
+      }
+    }
+  }
+
+  for (JointRecord& joint : joints_) {
+    if (!jointIsTransmission(joint.kind)) {
       continue;
     }
-    const auto indexA = impl_->idToIndex.find(joint.bodyA);
-    const auto indexB = impl_->idToIndex.find(joint.bodyB);
-    if (indexA == impl_->idToIndex.end() || indexB == impl_->idToIndex.end() || indexA->second >= staticBodies_.size() ||
-        indexB->second >= staticBodies_.size()) {
+    float rA = 1.0f;
+    float rB = 1.0f;
+    if (!transmissionRadii(joint, rA, rB)) {
       continue;
     }
-    const float rA = staticBodies_[indexA->second].radius;
-    const float rB = staticBodies_[indexB->second].radius;
-    if (!(rA > 0.0f) || !(rB > 0.0f) || !std::isfinite(rA) || !std::isfinite(rB) || !std::isfinite(joint.maxMotorForce)) {
-      continue;
-    }
-    const b2BodyId bodyA = impl_->bodies[indexA->second];
-    const b2BodyId bodyB = impl_->bodies[indexB->second];
-    if (B2_IS_NULL(bodyA) || B2_IS_NULL(bodyB) || !b2Body_IsValid(bodyA) || !b2Body_IsValid(bodyB)) {
-      continue;
-    }
-    const float omegaA = b2Body_GetAngularVelocity(bodyA);
-    const float omegaB = b2Body_GetAngularVelocity(bodyB);
-    if (!std::isfinite(omegaA) || !std::isfinite(omegaB)) {
-      continue;
-    }
-    const float invIA = invInertia(bodyA);
-    const float invIB = invInertia(bodyB);
-    const float denom = rA * rA * invIA + rB * rB * invIB;
-    if (!(denom > 1.0e-12f) || !std::isfinite(denom)) {
-      continue;
-    }
-    const float error = rA * omegaA - rB * omegaB;
-    if (!std::isfinite(error) || std::fabs(error) < 1.0e-6f) {
-      continue;
-    }
-    float impulse = error / denom;
-    const float limit = joint.maxMotorForce * dt;
-    if (!std::isfinite(impulse) || !(limit >= 0.0f)) {
-      continue;
-    }
-    impulse = std::max(-limit, std::min(limit, impulse));
-    if (std::fabs(impulse) < 1.0e-8f) {
-      continue;
-    }
-    if (invIA > 0.0f) {
-      b2Body_ApplyAngularImpulse(bodyA, -rA * impulse, true);
-    }
-    if (invIB > 0.0f) {
-      b2Body_ApplyAngularImpulse(bodyB, rB * impulse, true);
+    joint.phaseA = impl_->angleTracks[joint.bodyA].continuous;
+    joint.phaseB = impl_->angleTracks[joint.bodyB].continuous;
+    if (!joint.phaseStored) {
+      joint.phaseTarget = static_cast<double>(rA) * joint.phaseA - static_cast<double>(rB) * joint.phaseB;
+      joint.phaseStored = true;
     }
   }
 }

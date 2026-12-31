@@ -56,6 +56,9 @@ export function JointDialogBody({
     omegaA: number;
     omegaB: number;
     slip: number;
+    speedError?: number;
+    phaseErrorDeg?: number;
+    rigidSync?: boolean;
   } | null;
   commonOnly?: boolean;
   groupCount?: number;
@@ -169,6 +172,12 @@ export function JointDialogBody({
           <Checkbox checked={joint.enableMotor} onChange={(enableMotor) => onPatch({ enableMotor })}>
             Передача включена
           </Checkbox>
+          <Checkbox checked={joint.rigidSync} onChange={(rigidSync) => onPatch({ rigidSync })}>
+            Жёсткая синхронизация
+          </Checkbox>
+          {joint.rigidSync ? (
+            <p className="hint">Сохраняется отношение углов. Пользовательского ограничения силы нет.</p>
+          ) : null}
           <PropertyField
             label={kind === 'coupling' ? 'Макс. момент' : 'Макс. сила'}
             unit={kind === 'coupling' ? 'Н·м' : 'Н'}
@@ -177,13 +186,16 @@ export function JointDialogBody({
             sliderMax={400}
             step={1}
             integer
+            disabled={joint.rigidSync}
             field="transmissionLimit"
             onChange={(maxMotorForce) => onPatch({ maxMotorForce })}
           />
-          {kind === 'belt' && beltInfo ? (
+          {beltInfo ? (
             <p className="hint">
-              Радиусы {formatUiReadonly(beltInfo.radiusA)} / {formatUiReadonly(beltInfo.radiusB)} м · отношение {formatUiReadonly(beltInfo.ratio)} · ω{' '}
-              {formatUiReadonly(beltInfo.omegaA)} / {formatUiReadonly(beltInfo.omegaB)} рад/с · скольжение {formatUiReadonly(beltInfo.slip)} м/с
+              {kind === 'belt'
+                ? `Радиусы ${formatUiReadonly(beltInfo.radiusA)} / ${formatUiReadonly(beltInfo.radiusB)} м · отношение ${formatUiReadonly(beltInfo.ratio)} · ω ${formatUiReadonly(beltInfo.omegaA)} / ${formatUiReadonly(beltInfo.omegaB)} рад/с · скольжение ${formatUiReadonly(beltInfo.slip)} м/с`
+                : `Ошибка скорости ${formatUiReadonly(beltInfo.speedError ?? 0)} рад/с`}
+              {joint.rigidSync ? ` · ошибка фазы ${formatUiReadonly(beltInfo.phaseErrorDeg ?? 0)}°` : ''}
             </p>
           ) : null}
         </>

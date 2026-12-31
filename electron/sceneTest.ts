@@ -526,6 +526,9 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     if (!native.setJointProperties(beltId, { enableMotor: false, maxMotorForce: 40, displayWidth: 2.4 })) {
       throw new Error('belt patch failed');
     }
+    if (!native.setJointProperties(couplingId, { rigidSync: true, maxMotorForce: 40 })) {
+      throw new Error('rigid coupling patch failed');
+    }
     const transmissionDoc = documentFromCapture(native.captureScene() as unknown as NativeSceneCapture, {
       id: 'transmissions',
       name: 'Transmissions',
@@ -540,7 +543,14 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     const restoredTransmission = native.captureScene() as unknown as NativeSceneCapture;
     const restoredCoupling = (restoredTransmission.joints ?? []).find((joint) => joint.kind === 5);
     const restoredBelt = (restoredTransmission.joints ?? []).find((joint) => joint.kind === 6);
-    if (!restoredCoupling?.enableMotor || restoredBelt?.enableMotor || Math.abs((restoredBelt?.maxMotorForce ?? 0) - 40) > 1e-4) {
+    if (
+      !restoredCoupling?.enableMotor ||
+      restoredCoupling.rigidSync !== true ||
+      restoredBelt?.enableMotor ||
+      restoredBelt?.rigidSync === true ||
+      Math.abs((restoredBelt?.maxMotorForce ?? 0) - 40) > 1e-4 ||
+      Math.abs((restoredCoupling.maxMotorForce ?? 0) - 40) > 1e-4
+    ) {
       throw new Error('transmission save/restore lost parameters');
     }
     const badBelt = cloneDocument(transmissionDoc);

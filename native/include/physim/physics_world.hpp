@@ -74,6 +74,7 @@ class PhysicsWorld {
   void setCcd(bool enabled);
   void setSleeping(bool enabled);
   void step(float dt, int substeps);
+  static void onSubStep(float subStepDt, void* context);
 
   bool pointerDown(float worldX, float worldY);
   void pointerMove(float worldX, float worldY);
@@ -121,7 +122,12 @@ class PhysicsWorld {
                          const std::vector<float>& oldAngle);
   bool syncNativeJoint(const JointRecord& record);
   bool applyJointPatch(JointRecord& record, const JointPatch& patch, bool& changed);
-  void solveBeltJoints(float dt);
+  void solveTransmissions(float dt);
+  void updateAngleTracks();
+  void resetAngleTrack(std::uint32_t bodyId);
+  void recaptureTransmissionPhases(std::uint32_t bodyId);
+  bool transmissionRadii(const JointRecord& record, float& radiusA, float& radiusB) const;
+  bool rigidTransmissionCompatible(const JointRecord& candidate) const;
   bool transmissionBodiesValid(const JointRecord& record) const;
   bool hasTransmissionPair(JointKind kind, std::uint32_t bodyA, std::uint32_t bodyB) const;
   Vec2 bodyGeometricCenter(std::uint32_t id) const;

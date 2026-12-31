@@ -86,6 +86,10 @@ export interface SceneJointDocument {
   angularDampingRatio: number;
   target: number;
   brake: boolean;
+  rigidSync: boolean;
+  phaseA?: number;
+  phaseB?: number;
+  phaseTarget?: number;
   lowerSpringForce: number;
   upperSpringForce: number;
   color: { r: number; g: number; b: number };
@@ -168,6 +172,11 @@ export interface NativeSceneCapture {
     angularDampingRatio: number;
     target: number;
     brake?: boolean;
+    rigidSync?: boolean;
+    phaseStored?: boolean;
+    phaseA?: number;
+    phaseB?: number;
+    phaseTarget?: number;
     lowerSpringForce?: number;
     upperSpringForce?: number;
     colorR?: number;
@@ -341,6 +350,10 @@ export function documentFromCapture(
       angularDampingRatio: joint.angularDampingRatio,
       target: joint.target,
       brake: Boolean(joint.brake),
+      rigidSync: joint.rigidSync === true,
+      ...(joint.phaseStored
+        ? { phaseA: Number(joint.phaseA), phaseB: Number(joint.phaseB), phaseTarget: Number(joint.phaseTarget) }
+        : {}),
       lowerSpringForce: joint.lowerSpringForce ?? -1e30,
       upperSpringForce: joint.upperSpringForce ?? 1e30,
       color: { r: joint.colorR ?? 215, g: joint.colorG ?? 231, b: joint.colorB ?? 247 },
@@ -416,6 +429,10 @@ export function captureFromDocument(document: SceneDocument): NativeSceneCapture
       angularDampingRatio: joint.angularDampingRatio,
       target: joint.target,
       brake: joint.brake,
+      rigidSync: joint.rigidSync === true,
+      ...(joint.phaseA !== undefined && joint.phaseB !== undefined && joint.phaseTarget !== undefined
+        ? { phaseA: joint.phaseA, phaseB: joint.phaseB, phaseTarget: joint.phaseTarget, phaseStored: true }
+        : {}),
       lowerSpringForce: joint.lowerSpringForce,
       upperSpringForce: joint.upperSpringForce,
       colorR: joint.color.r,
@@ -728,6 +745,14 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
           errors.push(`Соединение ${joint.id}: поле ${key} должно быть конечным числом.`);
         }
       }
+      if (joint.rigidSync !== undefined && typeof joint.rigidSync !== 'boolean') {
+        errors.push(`Соединение ${joint.id}: поле rigidSync должно быть логическим.`);
+      }
+      for (const key of ['phaseA', 'phaseB', 'phaseTarget'] as const) {
+        if (joint[key] !== undefined && !isFiniteNumber(joint[key])) {
+          errors.push(`Соединение ${joint.id}: поле ${key} должно быть конечным числом.`);
+        }
+      }
       if (joint.lowerSpringForce !== undefined && !isFiniteNumber(joint.lowerSpringForce)) {
         errors.push(`Соединение ${joint.id}: поле lowerSpringForce должно быть конечным числом.`);
       }
@@ -771,6 +796,10 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
         angularDampingRatio: Number(joint.angularDampingRatio ?? 0),
         target: Number(joint.target ?? 0),
         brake: Boolean(joint.brake),
+        rigidSync: joint.rigidSync === true,
+        ...(isFiniteNumber(joint.phaseA) && isFiniteNumber(joint.phaseB) && isFiniteNumber(joint.phaseTarget)
+          ? { phaseA: Number(joint.phaseA), phaseB: Number(joint.phaseB), phaseTarget: Number(joint.phaseTarget) }
+          : {}),
         lowerSpringForce: Number(joint.lowerSpringForce ?? -1e30),
         upperSpringForce: Number(joint.upperSpringForce ?? 1e30),
         color: readJointColor(joint.color),

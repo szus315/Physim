@@ -1,0 +1,83 @@
+diff --git a/include/box2d/box2d.h b/include/box2d/box2d.h
+index 64d77f2..03f2176 100644
+--- a/include/box2d/box2d.h
++++ b/include/box2d/box2d.h
+@@ -181,6 +181,15 @@ B2_API void b2World_SetPreSolveCallback( b2WorldId worldId, b2PreSolveCallbackFc
+ 										 b2PreContinuousCallbackFcn* preContinuousFcn,
+ 										 void* context );
+ 
++/// Physim extension: called after each solver sub-step while the world is still locked.
++/// The callback may read body motion and apply angular impulses. It must not create or destroy bodies.
++B2_API void b2World_SetSubStepCallback( b2WorldId worldId, b2SubStepCallbackFcn* fcn, void* context );
++
++/// Physim extension: called after each solver sub-step while the world is still locked.
++/// The callback may read body motion and apply angular impulses. It must not create or destroy bodies.
++typedef void b2SubStepCallbackFcn( b2WorldId worldId, float subStepDt, void* context );
++B2_API void b2World_SetSubStepCallback( b2WorldId worldId, b2SubStepCallbackFcn* fcn, void* context );
++
+ /// Set the gravity vector for the entire world. Box2D has no concept of an up direction and this is
+ /// left as a decision for the application. Usually in m/s^2.
+ /// @see b2WorldDef
+diff --git a/include/box2d/types.h b/include/box2d/types.h
+index 678b045..78fdf92 100644
+--- a/include/box2d/types.h
++++ b/include/box2d/types.h
+@@ -1290,6 +1290,9 @@ typedef bool b2CustomFilterCallbackFcn( b2ShapeId shapeIdA, b2ShapeId shapeIdB,
+ typedef void b2PreSolveCallbackFcn( b2ShapeId shapeIdA, b2ShapeId shapeIdB, b2Manifold* manifold,
+ 									void* context );
+ 
++/// Physim extension. Called after each solver sub-step while the world is locked.
++typedef void b2SubStepCallbackFcn( b2WorldId worldId, float subStepDt, void* context );
++
+ /// Prototype for a pre-continuous callback. This is called when a time of impact event is computed
+ /// in continuous collision. This function can be used to skip the event. Unlike the pre-solve
+ /// callback, this only supplies the point and normal. At this stage of the solver the manifold may
+diff --git a/src/physics_world.c b/src/physics_world.c
+index 6b001ff..61345c2 100644
+--- a/src/physics_world.c
++++ b/src/physics_world.c
+@@ -3090,6 +3090,13 @@ void b2World_SetPreSolveCallback( b2WorldId worldId, b2PreSolveCallbackFcn* preS
+ 	world->preSolveContext = context;
+ }
+ 
++void b2World_SetSubStepCallback( b2WorldId worldId, b2SubStepCallbackFcn* fcn, void* context )
++{
++	b2World* world = b2GetWorldFromId( worldId );
++	world->subStepFcn = fcn;
++	world->subStepContext = context;
++}
++
+ void b2World_SetGravity( b2WorldId worldId, b2Vec2 gravity )
+ {
+ 	B2_CHECK_INPUT( b2IsValidVec2( gravity ) );
+diff --git a/src/physics_world.h b/src/physics_world.h
+index 15c55ae..dfdc00f 100644
+--- a/src/physics_world.h
++++ b/src/physics_world.h
+@@ -187,6 +187,9 @@ typedef struct b2World
+ 	b2PreContinuousCallbackFcn* preContinuousFcn;
+ 	void* preSolveContext;
+ 
++	b2SubStepCallbackFcn* subStepFcn;
++	void* subStepContext;
++
+ 	b2CustomFilterCallbackFcn* customFilterFcn;
+ 	void* customFilterContext;
+ 
+diff --git a/src/solver.c b/src/solver.c
+index 64cdae0..eb55012 100644
+--- a/src/solver.c
++++ b/src/solver.c
+@@ -1165,6 +1165,12 @@ static void b2SolverTask( void* taskContext )
+ 			}
+ 
+ 			profile->relaxImpulses += b2GetMillisecondsAndReset( &ticks );
++
++			if ( context->world->subStepFcn != NULL )
++			{
++				b2WorldId worldId = { (uint16_t)( context->world->worldId + 1 ), context->world->generation };
++				context->world->subStepFcn( worldId, context->h, context->world->subStepContext );
++			}
+ 		}
+ 
+ 		// Advance the stage according to the sub-stepping tasks just completed

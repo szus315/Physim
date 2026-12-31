@@ -3,6 +3,7 @@ export function Slider({
   min,
   max,
   step = 0.01,
+  disabled = false,
   onChange,
   onDragStart,
   onDragEnd,
@@ -11,6 +12,7 @@ export function Slider({
   min: number;
   max: number;
   step?: number;
+  disabled?: boolean;
   onChange: (value: number) => void;
   onDragStart?: () => void;
   onDragEnd?: () => void;
@@ -21,6 +23,7 @@ export function Slider({
       min={min}
       max={max}
       step={step}
+      disabled={disabled}
       value={Math.min(max, Math.max(min, value))}
       onPointerDown={() => onDragStart?.()}
       onPointerUp={() => onDragEnd?.()}

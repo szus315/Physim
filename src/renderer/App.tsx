@@ -134,6 +134,8 @@ export function App() {
       omegaA: number;
       omegaB: number;
       slip: number;
+      speedError?: number;
+      phaseErrorDeg?: number;
     } | null;
   } | null>(null);
   const [showJoints, setShowJoints] = useState(true);
@@ -709,7 +711,7 @@ export function App() {
         );
       });
     }
-    if (first && first.kind === 6 && ids.length === 1) {
+    if (first && (first.kind === 5 || first.kind === 6) && ids.length === 1) {
       void window.physim.getJointProperties(first.id).then((value) => {
         const props = value as {
           radiusA?: number;
@@ -718,22 +720,25 @@ export function App() {
           omegaA?: number;
           omegaB?: number;
           slip?: number;
+          speedError?: number;
+          phaseErrorDeg?: number;
         } | null;
         setJointWindow((current) =>
           current
             ? {
                 ...current,
-                beltInfo:
-                  props && props.radiusA !== undefined && props.radiusB !== undefined
-                    ? {
-                        radiusA: props.radiusA,
-                        radiusB: props.radiusB,
-                        ratio: props.ratio ?? 0,
-                        omegaA: props.omegaA ?? 0,
-                        omegaB: props.omegaB ?? 0,
-                        slip: props.slip ?? 0,
-                      }
-                    : null,
+                beltInfo: props
+                  ? {
+                      radiusA: props.radiusA ?? 0,
+                      radiusB: props.radiusB ?? 0,
+                      ratio: props.ratio ?? 0,
+                      omegaA: props.omegaA ?? 0,
+                      omegaB: props.omegaB ?? 0,
+                      slip: props.slip ?? 0,
+                      speedError: props.speedError ?? 0,
+                      phaseErrorDeg: props.phaseErrorDeg ?? 0,
+                    }
+                  : null,
               }
             : current,
         );

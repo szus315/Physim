@@ -8,6 +8,7 @@ export function NumericInput({
   step = 0.1,
   integer = false,
   geometry = false,
+  disabled = false,
   onChange,
 }: {
   value: number;
@@ -16,6 +17,7 @@ export function NumericInput({
   step?: number | 'any';
   integer?: boolean;
   geometry?: boolean;
+  disabled?: boolean;
   onChange: (value: number) => void;
 }) {
   const [draft, setDraft] = useState(String(value));
@@ -36,6 +38,7 @@ export function NumericInput({
       min={min}
       max={max}
       step={integer ? step : 'any'}
+      disabled={disabled}
       value={focused ? draft : shown}
       onFocus={() => {
         setFocused(true);

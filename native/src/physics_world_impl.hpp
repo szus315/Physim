@@ -23,6 +23,12 @@ struct PhysicsWorld::Impl {
   b2BodyId groundBodyId = b2_nullBodyId;
   std::vector<b2JointId> jointHandles;
   std::unordered_map<std::uint32_t, std::size_t> jointIndex;
+  struct AngleTrack {
+    double continuous = 0.0;
+    float wrapped = 0.0f;
+    bool ready = false;
+  };
+  std::unordered_map<std::uint32_t, AngleTrack> angleTracks;
 };
 
 }  // namespace physim

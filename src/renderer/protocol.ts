@@ -40,6 +40,7 @@ export interface StaticJoint {
   angularDampingRatio: number;
   target: number;
   brake: boolean;
+  rigidSync: boolean;
   lowerSpringForce: number;
   upperSpringForce: number;
   color: string;
@@ -231,6 +232,7 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
       angularDampingRatio: view.getFloat32(offset + 80, true),
       target: view.getFloat32(offset + 84, true),
       brake: (flags & 16) !== 0,
+      rigidSync: (flags & 32) !== 0,
       lowerSpringForce: view.getFloat32(offset + 88, true),
       upperSpringForce: view.getFloat32(offset + 92, true),
       color: `rgb(${view.getUint8(offset + 96)}, ${view.getUint8(offset + 97)}, ${view.getUint8(offset + 98)})`,

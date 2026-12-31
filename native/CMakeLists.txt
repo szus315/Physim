@@ -27,6 +27,22 @@ set(BOX2D_BENCHMARKS OFF CACHE BOOL "" FORCE)
 set(BOX2D_DOCS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(box2d)
 
+# Keep the fetched tree on v3.2.0 and apply the repo patch on every clean configure.
+set(PHYSIM_BOX2D_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/patches/box2d-3.2.0-substep-callback.patch")
+set(PHYSIM_BOX2D_PATCH_MARK "${box2d_SOURCE_DIR}/include/box2d/box2d.h")
+file(READ "${PHYSIM_BOX2D_PATCH_MARK}" PHYSIM_BOX2D_HEADER)
+if(NOT PHYSIM_BOX2D_HEADER MATCHES "b2World_SetSubStepCallback")
+  find_package(Git REQUIRED)
+  execute_process(
+    COMMAND "${GIT_EXECUTABLE}" apply --whitespace=nowarn "${PHYSIM_BOX2D_PATCH}"
+    WORKING_DIRECTORY "${box2d_SOURCE_DIR}"
+    RESULT_VARIABLE PHYSIM_BOX2D_PATCH_RESULT
+  )
+  if(NOT PHYSIM_BOX2D_PATCH_RESULT EQUAL 0)
+    message(FATAL_ERROR "Failed to apply Box2D substep callback patch")
+  endif()
+endif()
+
 add_library(physim_core STATIC
   src/physics_world.cpp
   src/physics_joints.cpp

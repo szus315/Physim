@@ -94,7 +94,7 @@ export class SandboxRuntime {
       onTogglePause: () => {
         const next = !this.paused;
         this.paused = next;
-        this.editor.paused = next;
+        this.editor.setPaused(next);
         void this.commands.setPaused(next);
       },
       onReset: () => {
@@ -167,7 +167,7 @@ export class SandboxRuntime {
 
   setPaused(paused: boolean): void {
     this.paused = paused;
-    this.editor.paused = paused;
+    this.editor.setPaused(paused);
     void this.commands.setPaused(paused);
   }
 
@@ -373,7 +373,7 @@ export class SandboxRuntime {
         this.commands.sceneEpoch = this.scene.sceneEpoch;
         if (previousEpoch !== 0 && this.scene.sceneEpoch !== previousEpoch) {
           this.editor.select(null);
-          this.editor.cancelAction();
+          this.editor.abandonAction();
           this.onSceneReplace?.();
         }
         const staticChanged =
@@ -383,7 +383,7 @@ export class SandboxRuntime {
           frame.jointUpdates.length > 0;
         const snapshot = this.scene.snapshot;
         this.editor.syncMissingSelection();
-        this.editor.paused = snapshot.header.paused;
+        this.editor.setPaused(snapshot.header.paused);
         this.paused = snapshot.header.paused;
         this.syncCameraLimits();
         if (!this.fitted && this.cameraPolicyReady) {

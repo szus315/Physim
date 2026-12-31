@@ -73,6 +73,7 @@ export class NativePhysicsGateway {
         angularDampingRatio: joint.angularDampingRatio,
         target: joint.target,
         brake: Boolean(joint.brake),
+        rigidSync: Boolean(joint.rigidSync),
         lowerSpringForce: joint.lowerSpringForce ?? -1e30,
         upperSpringForce: joint.upperSpringForce ?? 1e30,
         color: `rgb(${joint.colorR ?? 215}, ${joint.colorG ?? 231}, ${joint.colorB ?? 247})`,

@@ -92,6 +92,9 @@ std::vector<std::uint8_t> encodeStaticScene(
     if (joint.brake) {
       flags |= 16u;
     }
+    if (joint.rigidSync) {
+      flags |= 32u;
+    }
     appendBytes(out, &id, sizeof(id));
     appendBytes(out, &kind, 1);
     appendBytes(out, &flags, 1);

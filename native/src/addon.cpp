@@ -389,6 +389,7 @@ Napi::Value GetFrame(const Napi::CallbackInfo& info) {
     item.Set("angularDampingRatio", joint.angularDampingRatio);
     item.Set("target", joint.target);
     item.Set("brake", joint.brake);
+    item.Set("rigidSync", joint.rigidSync);
     item.Set("lowerSpringForce", joint.lowerSpringForce);
     item.Set("upperSpringForce", joint.upperSpringForce);
     item.Set("colorR", joint.color.r);
@@ -538,6 +539,11 @@ Napi::Object captureToJs(Napi::Env env, const physim::SceneCapture& capture) {
     item.Set("angularDampingRatio", joint.angularDampingRatio);
     item.Set("target", joint.target);
     item.Set("brake", joint.brake);
+    item.Set("rigidSync", joint.rigidSync);
+    item.Set("phaseStored", joint.phaseStored);
+    item.Set("phaseA", joint.phaseA);
+    item.Set("phaseB", joint.phaseB);
+    item.Set("phaseTarget", joint.phaseTarget);
     item.Set("lowerSpringForce", joint.lowerSpringForce);
     item.Set("upperSpringForce", joint.upperSpringForce);
     item.Set("colorR", joint.color.r);
@@ -760,6 +766,19 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
         return false;
       }
       joint.brake = boolField(item, "brake", false);
+      joint.rigidSync = boolField(item, "rigidSync", false);
+      if (item.Has("phaseA") || item.Has("phaseB") || item.Has("phaseTarget")) {
+        if (!item.Get("phaseA").IsNumber() || !item.Get("phaseB").IsNumber() || !item.Get("phaseTarget").IsNumber()) {
+          return false;
+        }
+        joint.phaseA = item.Get("phaseA").As<Napi::Number>().DoubleValue();
+        joint.phaseB = item.Get("phaseB").As<Napi::Number>().DoubleValue();
+        joint.phaseTarget = item.Get("phaseTarget").As<Napi::Number>().DoubleValue();
+        if (!std::isfinite(joint.phaseA) || !std::isfinite(joint.phaseB) || !std::isfinite(joint.phaseTarget)) {
+          return false;
+        }
+        joint.phaseStored = true;
+      }
       int colorR = physim::kDefaultJointColorR;
       int colorG = physim::kDefaultJointColorG;
       int colorB = physim::kDefaultJointColorB;
@@ -866,6 +885,7 @@ bool jointPatchFromJs(const Napi::Value& value, physim::JointPatch& patch) {
          readNum("angularHertz", patch.hasAngularHertz, patch.angularHertz) &&
          readNum("angularDampingRatio", patch.hasAngularDampingRatio, patch.angularDampingRatio) &&
          readNum("target", patch.hasTarget, patch.target) && readBool("brake", patch.hasBrake, patch.brake) &&
+         readBool("rigidSync", patch.hasRigidSync, patch.rigidSync) &&
          readNum("lowerSpringForce", patch.hasLowerSpringForce, patch.lowerSpringForce) &&
          readNum("upperSpringForce", patch.hasUpperSpringForce, patch.upperSpringForce) &&
          readNum("stiffnessNm", patch.hasStiffnessNm, patch.stiffnessNm) &&
@@ -961,6 +981,10 @@ Napi::Value GetJointProperties(const Napi::CallbackInfo& info) {
   item.Set("colorG", joint.color.g);
   item.Set("colorB", joint.color.b);
   item.Set("displayWidth", joint.displayWidth);
+  item.Set("rigidSync", joint.rigidSync);
+  item.Set("phaseA", joint.phaseA);
+  item.Set("phaseB", joint.phaseB);
+  item.Set("phaseTarget", joint.phaseTarget);
   if (joint.kind == physim::JointKind::Distance) {
     const physim::SceneCapture capture = sim().captureScene();
     float currentLength = joint.restLength;
@@ -1038,6 +1062,27 @@ Napi::Value GetJointProperties(const Napi::CallbackInfo& info) {
     item.Set("omegaA", omegaA);
     item.Set("omegaB", omegaB);
     item.Set("slip", radiusA * omegaA - radiusB * omegaB);
+  }
+  if (joint.kind == physim::JointKind::Coupling || joint.kind == physim::JointKind::Belt) {
+    float radiusA = joint.kind == physim::JointKind::Coupling ? 1.0f : 0.0f;
+    float radiusB = radiusA;
+    float omegaA = 0.0f;
+    float omegaB = 0.0f;
+    const physim::SceneCapture capture = sim().captureScene();
+    for (const physim::SceneBodyRecord& body : capture.bodies) {
+      if (body.desc.id == joint.bodyA) {
+        radiusA = joint.kind == physim::JointKind::Coupling ? 1.0f : body.desc.radius;
+        omegaA = body.omega;
+      }
+      if (body.desc.id == joint.bodyB) {
+        radiusB = joint.kind == physim::JointKind::Coupling ? 1.0f : body.desc.radius;
+        omegaB = body.omega;
+      }
+    }
+    item.Set("speedError", radiusA * omegaA - radiusB * omegaB);
+    const double phaseError = static_cast<double>(radiusA) * joint.phaseA - static_cast<double>(radiusB) * joint.phaseB - joint.phaseTarget;
+    item.Set("phaseError", phaseError);
+    item.Set("phaseErrorDeg", phaseError * 180.0 / 3.14159265358979323846 / std::max(1.0e-6f, radiusA));
   }
   return item;
 }

@@ -57,6 +57,23 @@ export class EditorController {
   preview: EditorPreview = null;
   previewLabel = '';
   paused = false;
+
+  setPaused(paused: boolean): void {
+    if (this.paused && !paused && this.springAnchorDragging) {
+      this.springAnchorDragging = false;
+      this.springAnchorJointId = 0;
+      this.springHandlePreview = null;
+      this.pointerActive = false;
+    }
+    this.paused = paused;
+  }
+
+  abandonAction(): void {
+    this.springAnchorDragging = false;
+    this.springAnchorJointId = 0;
+    this.springHandlePreview = null;
+    this.cancelAction();
+  }
   showJoints = true;
   pixelsPerMeter = 42;
   snapEnabled = false;
@@ -112,6 +129,7 @@ export class EditorController {
   private pressSpringAnchor: 'A' | 'B' | null = null;
   private springAnchorDragging = false;
   private springAnchorJointId = 0;
+  private springAnchorEpoch = 0;
   private springAnchorOriginA = { x: 0, y: 0 };
   private springAnchorOriginB = { x: 0, y: 0 };
   private springHandlePreview: { jointId: number; ax: number; ay: number; bx: number; by: number } | null = null;
@@ -234,8 +252,20 @@ export class EditorController {
     this.rmbRotated = false;
     this.suppressContextMenu = false;
     if (this.springAnchorDragging && this.springAnchorJointId !== 0) {
-      void this.commands.setJointWorldAnchor(this.springAnchorJointId, true, this.springAnchorOriginA.x, this.springAnchorOriginA.y);
-      void this.commands.setJointWorldAnchor(this.springAnchorJointId, false, this.springAnchorOriginB.x, this.springAnchorOriginB.y);
+      void this.commands.setJointWorldAnchor(
+        this.springAnchorJointId,
+        true,
+        this.springAnchorOriginA.x,
+        this.springAnchorOriginA.y,
+        this.springAnchorEpoch,
+      );
+      void this.commands.setJointWorldAnchor(
+        this.springAnchorJointId,
+        false,
+        this.springAnchorOriginB.x,
+        this.springAnchorOriginB.y,
+        this.springAnchorEpoch,
+      );
     }
     this.pressSpringAnchor = null;
     this.springAnchorDragging = false;
@@ -763,6 +793,7 @@ export class EditorController {
     }
     this.springAnchorDragging = true;
     this.springAnchorJointId = pose.jointId;
+    this.springAnchorEpoch = this.commands.sceneEpoch;
     this.springAnchorOriginA = { x: pose.ax, y: pose.ay };
     this.springAnchorOriginB = { x: pose.bx, y: pose.by };
     this.selectedSpringEnd = this.pressSpringAnchor;
@@ -782,7 +813,7 @@ export class EditorController {
         this.springHandlePreview = { ...this.springHandlePreview, bx: snapped.x, by: snapped.y };
       }
     }
-    void this.commands.setJointWorldAnchor(this.springAnchorJointId, first, snapped.x, snapped.y);
+    void this.commands.setJointWorldAnchor(this.springAnchorJointId, first, snapped.x, snapped.y, this.springAnchorEpoch);
   }
 
   private preferJointTarget(bodyHit: number | null, jointHit: number | null): boolean {

@@ -30,6 +30,18 @@ std::uint32_t bodyUserId(b2BodyId bodyId) {
 
 }  // namespace
 
+void PhysicsWorld::onSubStep(float subStepDt, void* context) {
+  if (context != nullptr) {
+    static_cast<PhysicsWorld*>(context)->solveTransmissions(subStepDt);
+  }
+}
+
+namespace {
+void subStepThunk(b2WorldId, float subStepDt, void* context) {
+  PhysicsWorld::onSubStep(subStepDt, context);
+}
+}  // namespace
+
 PhysicsWorld::PhysicsWorld() : impl_(new Impl()) {}
 
 PhysicsWorld::~PhysicsWorld() {
@@ -54,6 +66,7 @@ void PhysicsWorld::createEmpty(const SimulationParams& params) {
   worldDef.enableContinuous = params.ccd;
   worldDef.hitEventThreshold = 1.0f;
   impl_->worldId = b2CreateWorld(&worldDef);
+  b2World_SetSubStepCallback(impl_->worldId, &subStepThunk, this);
   ensureGround();
 }
 
@@ -86,6 +99,7 @@ void PhysicsWorld::clearBodies() {
   }
   impl_->bodies.clear();
   impl_->idToIndex.clear();
+  impl_->angleTracks.clear();
   staticBodies_.clear();
 }
 
@@ -443,6 +457,7 @@ bool PhysicsWorld::setBodyTransform(std::uint32_t id, float x, float y, float an
   b2Body_SetTransform(bodyId, {x, y}, b2MakeRot(angle));
   b2Body_SetAwake(bodyId, true);
   followWorldJoints({id}, {static_cast<float>(oldPos.x)}, {static_cast<float>(oldPos.y)}, {oldAngle});
+  recaptureTransmissionPhases(id);
   return true;
 }
 
@@ -657,7 +672,6 @@ void PhysicsWorld::step(float dt, int substeps) {
   }
 
   b2World_Step(impl_->worldId, dt, substeps);
-  solveBeltJoints(dt);
 
   if (drag_.active && B2_IS_NON_NULL(impl_->grabbedBodyId) && b2Body_IsValid(impl_->grabbedBodyId)) {
     const b2Pos bodyPos = b2Body_GetPosition(impl_->grabbedBodyId);

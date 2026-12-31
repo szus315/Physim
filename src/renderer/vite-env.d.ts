@@ -54,6 +54,7 @@ interface PhysimApi {
       angularDampingRatio: number;
       target: number;
       brake?: boolean;
+      rigidSync?: boolean;
       lowerSpringForce?: number;
       upperSpringForce?: number;
       colorR?: number;
