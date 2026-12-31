@@ -1,37 +1,72 @@
 diff --git a/include/box2d/box2d.h b/include/box2d/box2d.h
-index 64d77f2..03f2176 100644
+index 64d77f2..8b6ce38 100644
 --- a/include/box2d/box2d.h
 +++ b/include/box2d/box2d.h
-@@ -181,6 +181,15 @@ B2_API void b2World_SetPreSolveCallback( b2WorldId worldId, b2PreSolveCallbackFc
+@@ -181,6 +181,12 @@ B2_API void b2World_SetPreSolveCallback( b2WorldId worldId, b2PreSolveCallbackFc
  										 b2PreContinuousCallbackFcn* preContinuousFcn,
  										 void* context );
  
-+/// Physim extension: called after each solver sub-step while the world is still locked.
-+/// The callback may read body motion and apply angular impulses. It must not create or destroy bodies.
-+B2_API void b2World_SetSubStepCallback( b2WorldId worldId, b2SubStepCallbackFcn* fcn, void* context );
-+
-+/// Physim extension: called after each solver sub-step while the world is still locked.
-+/// The callback may read body motion and apply angular impulses. It must not create or destroy bodies.
-+typedef void b2SubStepCallbackFcn( b2WorldId worldId, float subStepDt, void* context );
++/// Physim extension: called once per sub-step on the solver orchestrator after the relax barrier.
++/// The world is still locked. The callback may read solver motion and apply angular impulses
++/// to bodies that are already awake. It must not wake bodies, change solver sets, or create/destroy objects.
++/// PHYSIM_BOX2D_PATCH 2
 +B2_API void b2World_SetSubStepCallback( b2WorldId worldId, b2SubStepCallbackFcn* fcn, void* context );
 +
  /// Set the gravity vector for the entire world. Box2D has no concept of an up direction and this is
  /// left as a decision for the application. Usually in m/s^2.
  /// @see b2WorldDef
+@@ -416,6 +422,11 @@ B2_API b2Pos b2Body_GetPosition( b2BodyId bodyId );
+ /// Get the world rotation of a body as a cosine/sine pair (complex number)
+ B2_API b2Rot b2Body_GetRotation( b2BodyId bodyId );
+ 
++/// Physim extension: rotation after the current sub-step integration while the world is locked.
++/// Outside a step this matches b2Body_GetRotation. Sleeping and static bodies return the stored transform.
++/// PHYSIM_BOX2D_PATCH 2
++B2_API b2Rot b2Body_GetSolverRotation( b2BodyId bodyId );
++
+ /// Get the world transform of a body.
+ B2_API b2WorldTransform b2Body_GetTransform( b2BodyId bodyId );
+ 
 diff --git a/include/box2d/types.h b/include/box2d/types.h
-index 678b045..78fdf92 100644
+index 678b045..e5c40df 100644
 --- a/include/box2d/types.h
 +++ b/include/box2d/types.h
-@@ -1290,6 +1290,9 @@ typedef bool b2CustomFilterCallbackFcn( b2ShapeId shapeIdA, b2ShapeId shapeIdB,
+@@ -1290,6 +1290,10 @@ typedef bool b2CustomFilterCallbackFcn( b2ShapeId shapeIdA, b2ShapeId shapeIdB,
  typedef void b2PreSolveCallbackFcn( b2ShapeId shapeIdA, b2ShapeId shapeIdB, b2Manifold* manifold,
  									void* context );
  
 +/// Physim extension. Called after each solver sub-step while the world is locked.
++/// PHYSIM_BOX2D_PATCH 2
 +typedef void b2SubStepCallbackFcn( b2WorldId worldId, float subStepDt, void* context );
 +
  /// Prototype for a pre-continuous callback. This is called when a time of impact event is computed
  /// in continuous collision. This function can be used to skip the event. Unlike the pre-solve
  /// callback, this only supplies the point and normal. At this stage of the solver the manifold may
+diff --git a/src/body.c b/src/body.c
+index d70078e..d14f46d 100644
+--- a/src/body.c
++++ b/src/body.c
+@@ -688,6 +688,20 @@ b2Rot b2Body_GetRotation( b2BodyId bodyId )
+ 	return transform.q;
+ }
+ 
++b2Rot b2Body_GetSolverRotation( b2BodyId bodyId )
++{
++	b2World* world = b2GetWorld( bodyId.world0 );
++	b2Body* body = b2GetBodyFullId( world, bodyId );
++	b2BodySim* bodySim = b2GetBodySim( world, body );
++	b2BodyState* state = b2GetBodyState( world, body );
++	if ( state != NULL )
++	{
++		// deltaRotation is the accumulated rotation since the start of the current step.
++		return b2NormalizeRot( b2MulRot( state->deltaRotation, bodySim->transform.q ) );
++	}
++	return bodySim->transform.q;
++}
++
+ b2WorldTransform b2Body_GetTransform( b2BodyId bodyId )
+ {
+ 	b2World* world = b2GetWorld( bodyId.world0 );
 diff --git a/src/physics_world.c b/src/physics_world.c
 index 6b001ff..61345c2 100644
 --- a/src/physics_world.c
@@ -65,14 +100,15 @@ index 15c55ae..dfdc00f 100644
  	void* customFilterContext;
  
 diff --git a/src/solver.c b/src/solver.c
-index 64cdae0..eb55012 100644
+index 64cdae0..f17c69b 100644
 --- a/src/solver.c
 +++ b/src/solver.c
-@@ -1165,6 +1165,12 @@ static void b2SolverTask( void* taskContext )
+@@ -1165,6 +1165,13 @@ static void b2SolverTask( void* taskContext )
  			}
  
  			profile->relaxImpulses += b2GetMillisecondsAndReset( &ticks );
 +
++			// Physim: orchestrator only, after relax workers have completed this sub-step.
 +			if ( context->world->subStepFcn != NULL )
 +			{
 +				b2WorldId worldId = { (uint16_t)( context->world->worldId + 1 ), context->world->generation };

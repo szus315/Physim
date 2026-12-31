@@ -123,9 +123,16 @@ class PhysicsWorld {
   bool syncNativeJoint(const JointRecord& record);
   bool applyJointPatch(JointRecord& record, const JointPatch& patch, bool& changed);
   void solveTransmissions(float dt);
-  void updateAngleTracks();
-  void resetAngleTrack(std::uint32_t bodyId);
-  void recaptureTransmissionPhases(std::uint32_t bodyId);
+  void updateAngleTracks(bool solverPose);
+  void reconcileAngleTracks();
+  void ensureAngleTrack(std::uint32_t bodyId);
+  void followAuthoredRotation(std::uint32_t bodyId, float oldAngle, float newAngle);
+  void recaptureJointPhase(JointRecord& joint);
+  void recaptureBodyTransmissions(std::uint32_t bodyId, bool beltsOnly);
+  void recaptureRotatedTransmissions(const std::vector<std::uint32_t>& ids, const std::vector<float>& oldAngles,
+                                     const std::vector<float>& newAngles);
+  void publishTransmissionPhases();
+  void wakeTransmissionGraph();
   bool transmissionRadii(const JointRecord& record, float& radiusA, float& radiusB) const;
   bool rigidTransmissionCompatible(const JointRecord& candidate) const;
   bool transmissionBodiesValid(const JointRecord& record) const;

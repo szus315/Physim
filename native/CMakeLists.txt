@@ -27,12 +27,38 @@ set(BOX2D_BENCHMARKS OFF CACHE BOOL "" FORCE)
 set(BOX2D_DOCS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(box2d)
 
-# Keep the fetched tree on v3.2.0 and apply the repo patch on every clean configure.
+# Keep the fetched tree on v3.2.0 and apply the current repo patch revision.
 set(PHYSIM_BOX2D_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/patches/box2d-3.2.0-substep-callback.patch")
 set(PHYSIM_BOX2D_PATCH_MARK "${box2d_SOURCE_DIR}/include/box2d/box2d.h")
+set(PHYSIM_BOX2D_PATCH_REV "PHYSIM_BOX2D_PATCH 2")
 file(READ "${PHYSIM_BOX2D_PATCH_MARK}" PHYSIM_BOX2D_HEADER)
-if(NOT PHYSIM_BOX2D_HEADER MATCHES "b2World_SetSubStepCallback")
+if(NOT PHYSIM_BOX2D_HEADER MATCHES "${PHYSIM_BOX2D_PATCH_REV}")
   find_package(Git REQUIRED)
+  execute_process(
+    COMMAND "${GIT_EXECUTABLE}" rev-parse --is-inside-work-tree
+    WORKING_DIRECTORY "${box2d_SOURCE_DIR}"
+    RESULT_VARIABLE PHYSIM_BOX2D_GIT_RESULT
+    OUTPUT_QUIET
+    ERROR_QUIET
+  )
+  if(PHYSIM_BOX2D_GIT_RESULT EQUAL 0)
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" checkout --
+        include/box2d/box2d.h
+        include/box2d/types.h
+        src/body.c
+        src/physics_world.c
+        src/physics_world.h
+        src/solver.c
+      WORKING_DIRECTORY "${box2d_SOURCE_DIR}"
+      RESULT_VARIABLE PHYSIM_BOX2D_RESET_RESULT
+    )
+    if(NOT PHYSIM_BOX2D_RESET_RESULT EQUAL 0)
+      message(FATAL_ERROR "Failed to restore Box2D v3.2.0 sources before applying the Physim patch")
+    endif()
+  elseif(PHYSIM_BOX2D_HEADER MATCHES "b2World_SetSubStepCallback")
+    message(FATAL_ERROR "Box2D sources are patched, but the current Physim patch revision cannot be restored")
+  endif()
   execute_process(
     COMMAND "${GIT_EXECUTABLE}" apply --whitespace=nowarn "${PHYSIM_BOX2D_PATCH}"
     WORKING_DIRECTORY "${box2d_SOURCE_DIR}"

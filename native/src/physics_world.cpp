@@ -433,6 +433,7 @@ bool PhysicsWorld::destroyBody(std::uint32_t id) {
   }
   const std::size_t index = it->second;
   dropJointsForBody(id);
+  impl_->angleTracks.erase(id);
   if (b2Body_IsValid(impl_->bodies[index])) {
     b2DestroyBody(impl_->bodies[index]);
   }
@@ -457,7 +458,7 @@ bool PhysicsWorld::setBodyTransform(std::uint32_t id, float x, float y, float an
   b2Body_SetTransform(bodyId, {x, y}, b2MakeRot(angle));
   b2Body_SetAwake(bodyId, true);
   followWorldJoints({id}, {static_cast<float>(oldPos.x)}, {static_cast<float>(oldPos.y)}, {oldAngle});
-  recaptureTransmissionPhases(id);
+  recaptureRotatedTransmissions({id}, {oldAngle}, {angle});
   return true;
 }
 
@@ -671,7 +672,10 @@ void PhysicsWorld::step(float dt, int substeps) {
     impl_->mouseCursorY = pendingCursorY_;
   }
 
+  wakeTransmissionGraph();
   b2World_Step(impl_->worldId, dt, substeps);
+  reconcileAngleTracks();
+  wakeTransmissionGraph();
 
   if (drag_.active && B2_IS_NON_NULL(impl_->grabbedBodyId) && b2Body_IsValid(impl_->grabbedBodyId)) {
     const b2Pos bodyPos = b2Body_GetPosition(impl_->grabbedBodyId);

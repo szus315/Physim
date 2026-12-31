@@ -1647,6 +1647,31 @@ int main() {
   if (reverseDrive > -0.8f || reverseDriven > -0.3f || reverseDrive * reverseDriven < 0.0f) {
     return fail("belt reverse direction failed");
   }
+  JointPatch releaseA;
+  releaseA.hasEnableMotor = true;
+  releaseA.enableMotor = false;
+  bool releasedA = false;
+  if (!belts.setJointProperties(beltPinA, releaseA, releasedA) || !enableMotor(belts, beltPinB, 3.0f, 80.0f)) {
+    return fail("belt unbraked reverse motors");
+  }
+  for (int i = 0; i < 320; ++i) {
+    belts.step(1.0f / 320.0f, 4);
+  }
+  SceneCapture freeBack;
+  belts.captureScene(freeBack);
+  float freeA = 0.0f;
+  float freeB = 0.0f;
+  for (const SceneBodyRecord& body : freeBack.bodies) {
+    if (body.desc.id == 1) {
+      freeA = body.omega;
+    }
+    if (body.desc.id == 2) {
+      freeB = body.omega;
+    }
+  }
+  if (std::fabs(freeB) < 2.0f || freeA * freeB < 0.0f || std::fabs(freeA / freeB) < 1.4f) {
+    return fail("belt did not transmit unbraked reverse load");
+  }
   if (!enableMotor(belts, beltPinA, 0.0f, 80.0f) || !enableMotor(belts, beltPinB, 3.0f, 80.0f)) {
     return fail("belt backdrive motors");
   }
@@ -1665,7 +1690,11 @@ int main() {
       backB = body.omega;
     }
   }
-  if (std::fabs(backB) < 0.1f || backA * backB < 0.0f || std::fabs(backA / backB) < 1.4f) {
+  // Ordinary belt is solved every substep, so the 80 N.m brake on A now wins against
+  // B's 80 N.m drive. Measured steady state is about A=0.32, B=0.16 with ratio 2.
+  // Reverse transmission is the shared direction, held ratio, and the speed drop versus
+  // the unbraked reverse drive, not the old |B| > 0.4 threshold from the once-per-step solver.
+  if (std::fabs(backB) < 0.05f || std::fabs(backB) > 0.5f * std::fabs(freeB) || backA * backB < 0.0f || std::fabs(backA / backB) < 1.4f) {
     return fail("belt did not transmit reverse load");
   }
 
@@ -3085,6 +3114,345 @@ int main() {
         std::fabs(phaseA - phaseB) > 0.1 * 3.14159265 / 180.0) {
       return fail("long rigid run lost phase or revolutions");
     }
+
+    auto bodyAwake = [](PhysicsWorld& target, std::uint32_t id) {
+      SceneCapture scene;
+      target.captureScene(scene);
+      for (const SceneBodyRecord& body : scene.bodies) {
+        if (body.desc.id == id) {
+          return body.awake;
+        }
+      }
+      return false;
+    };
+    auto bodyOmega = [](PhysicsWorld& target, std::uint32_t id) {
+      SceneCapture scene;
+      target.captureScene(scene);
+      for (const SceneBodyRecord& body : scene.bodies) {
+        if (body.desc.id == id) {
+          return body.omega;
+        }
+      }
+      return 0.0f;
+    };
+    auto finiteScene = [](PhysicsWorld& target) {
+      SceneCapture scene;
+      target.captureScene(scene);
+      for (const SceneBodyRecord& body : scene.bodies) {
+        if (!std::isfinite(body.x) || !std::isfinite(body.y) || !std::isfinite(body.angle) || !std::isfinite(body.omega)) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    for (int workers : {1, 4}) {
+      for (int repeat = 0; repeat < 3; ++repeat) {
+        PhysicsWorld sleepWorld;
+        SimulationParams sleepParams = params;
+        sleepParams.workerAuto = false;
+        sleepParams.workerCount = workers;
+        sleepParams.sleeping = true;
+        sleepWorld.createEmpty(sleepParams);
+        sleepWorld.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+        sleepWorld.setGravity(0.0f);
+        sleepWorld.setSleeping(true);
+        addDisk(sleepWorld, 1, -2.0f, 0.4f, 1.0f);
+        addDisk(sleepWorld, 2, 2.0f, 0.4f, 1.0f);
+        addDisk(sleepWorld, 3, 6.0f, 0.4f, 1.0f);
+        JointCreateDesc sleepCouple = couple;
+        sleepCouple.bodyA = 1;
+        sleepCouple.bodyB = 2;
+        const std::uint32_t sleepCoupleId = sleepWorld.createJoint(sleepCouple);
+        JointCreateDesc sleepBelt = beltJoint;
+        sleepBelt.bodyA = 2;
+        sleepBelt.bodyB = 3;
+        const std::uint32_t sleepBeltId = sleepWorld.createJoint(sleepBelt);
+        if (sleepCoupleId == 0 || sleepBeltId == 0 || !makeRigid(sleepWorld, sleepCoupleId) || !makeRigid(sleepWorld, sleepBeltId)) {
+          return fail("sleep transmission create");
+        }
+        for (int i = 0; i < 480; ++i) {
+          sleepWorld.step(1.0f / 320.0f, 4);
+        }
+        if (bodyAwake(sleepWorld, 1) || bodyAwake(sleepWorld, 2) || bodyAwake(sleepWorld, 3)) {
+          return fail("transmission island did not sleep");
+        }
+        sleepWorld.setBodyVelocity(1, false, 0.0f, false, 0.0f, true, 5.0f);
+        for (int i = 0; i < 80; ++i) {
+          sleepWorld.step(1.0f / 320.0f, 4);
+        }
+        if (!finiteScene(sleepWorld) || !bodyAwake(sleepWorld, 2) || !bodyAwake(sleepWorld, 3) || std::fabs(bodyOmega(sleepWorld, 3)) < 0.4f) {
+          return fail("sleeping transmission partner did not wake");
+        }
+      }
+    }
+
+    PhysicsWorld contactWake;
+    spinScene(contactWake);
+    contactWake.setSleeping(true);
+    addDisk(contactWake, 1, -2.0f, 0.4f, 1.0f);
+    addDisk(contactWake, 2, 2.0f, 0.4f, 1.0f);
+    JointCreateDesc contactCouple = couple;
+    contactCouple.bodyA = 1;
+    contactCouple.bodyB = 2;
+    const std::uint32_t contactCoupleId = contactWake.createJoint(contactCouple);
+    if (!makeRigid(contactWake, contactCoupleId)) {
+      return fail("contact wake coupling");
+    }
+    for (int i = 0; i < 480; ++i) {
+      contactWake.step(1.0f / 320.0f, 4);
+    }
+    SceneBodyRecord hit;
+    hit.desc.id = 3;
+    hit.desc.shape = ShapeKind::Circle;
+    hit.desc.kind = BodyKind::Dynamic;
+    hit.desc.radius = 0.3f;
+    hit.x = 2.0f;
+    hit.y = 5.2f;
+    hit.density = 1.0f;
+    hit.vy = -8.0f;
+    if (contactWake.spawnBody(hit) != 3) {
+      return fail("contact wake projectile");
+    }
+    contactWake.setGravity(-9.81f);
+    for (int i = 0; i < 160; ++i) {
+      contactWake.step(1.0f / 320.0f, 4);
+    }
+    if (!finiteScene(contactWake) || !bodyAwake(contactWake, 1)) {
+      return fail("contact wake did not reach sleeping transmission partner");
+    }
+
+    PhysicsWorld fast;
+    spinScene(fast);
+    addDisk(fast, 1, -1.2f, 0.35f, 1.0f);
+    addDisk(fast, 2, 1.2f, 0.7f, 1.0f);
+    CirclePatch unlock;
+    unlock.hasLimitRotation = true;
+    unlock.limitRotation = false;
+    bool unlocked = false;
+    if (!fast.setBodyCircle(1, unlock, unlocked) || !fast.setBodyCircle(2, unlock, unlocked)) {
+      return fail("fast rotation unlock");
+    }
+    JointCreateDesc fastBelt = beltJoint;
+    fastBelt.bodyA = 1;
+    fastBelt.bodyB = 2;
+    const std::uint32_t fastId = fast.createJoint(fastBelt);
+    if (!makeRigid(fast, fastId)) {
+      return fail("fast rigid belt");
+    }
+    fast.setBodyVelocity(1, false, 0.0f, false, 0.0f, true, 40.0f);
+    fast.setBodyVelocity(2, false, 0.0f, false, 0.0f, true, 20.0f);
+    prevA = prevB = 0.0f;
+    phaseA = phaseB = 0.0;
+    readyA = readyB = false;
+    phaseOf(fast, 1, prevA, phaseA, readyA);
+    phaseOf(fast, 2, prevB, phaseB, readyB);
+    for (int i = 0; i < 320; ++i) {
+      if (i == 160) {
+        fast.setBodyVelocity(1, false, 0.0f, false, 0.0f, true, -30.0f);
+        fast.setBodyVelocity(2, false, 0.0f, false, 0.0f, true, -15.0f);
+      }
+      fast.step(1.0f / 320.0f, 4);
+      phaseOf(fast, 1, prevA, phaseA, readyA);
+      phaseOf(fast, 2, prevB, phaseB, readyB);
+    }
+    if (!std::isfinite(phaseA) || std::fabs(phaseA - 2.0 * phaseB) > 0.1 * 3.14159265 / 180.0) {
+      return fail("fast reverse belt lost phase");
+    }
+    CirclePatch relock = unlock;
+    relock.limitRotation = true;
+    if (!fast.setBodyCircle(1, relock, unlocked) || !fast.findJoint(fastId) || !fast.findJoint(fastId)->phaseStored) {
+      return fail("limitRotation recreate lost belt phase");
+    }
+    const double fastTarget = fast.findJoint(fastId)->phaseTarget;
+    for (int i = 0; i < 80; ++i) {
+      fast.step(1.0f / 320.0f, 4);
+      phaseOf(fast, 1, prevA, phaseA, readyA);
+      phaseOf(fast, 2, prevB, phaseB, readyB);
+    }
+    if (std::fabs(fast.findJoint(fastId)->phaseTarget - fastTarget) > 1.0e-6 || std::fabs(phaseA - 2.0 * phaseB) > 1.0) {
+      return fail("limitRotation recreate jumped belt phase");
+    }
+
+    PhysicsWorld savedSpin;
+    spinScene(savedSpin);
+    addDisk(savedSpin, 1, -1.5f, 0.4f, 1.0f);
+    addDisk(savedSpin, 2, 1.5f, 0.8f, 1.0f);
+    JointCreateDesc savedBelt = beltJoint;
+    savedBelt.bodyA = 1;
+    savedBelt.bodyB = 2;
+    const std::uint32_t savedBeltId = savedSpin.createJoint(savedBelt);
+    savedSpin.setBodyVelocity(1, false, 0.0f, false, 0.0f, true, 12.0f);
+    savedSpin.setBodyVelocity(2, false, 0.0f, false, 0.0f, true, 4.0f);
+    for (int i = 0; i < 640; ++i) {
+      savedSpin.step(1.0f / 320.0f, 4);
+    }
+    SceneCapture spunSave;
+    savedSpin.captureScene(spunSave);
+    const JointRecord* spunJoint = savedSpin.findJoint(savedBeltId);
+    if (!spunJoint || !spunJoint->phaseStored) {
+      return fail("ordinary belt phase missing before save");
+    }
+    const double savedError = spunJoint->phaseA - 2.0 * spunJoint->phaseB - spunJoint->phaseTarget;
+    PhysicsWorld spunLoaded;
+    spunLoaded.createEmpty(params);
+    if (!spunLoaded.loadScene(spunSave)) {
+      return fail("phase error scene restore");
+    }
+    SceneCapture loadedNow;
+    spunLoaded.captureScene(loadedNow);
+    for (const SceneBodyRecord& savedBody : spunSave.bodies) {
+      const SceneBodyRecord* loadedBody = nullptr;
+      for (const SceneBodyRecord& body : loadedNow.bodies) {
+        if (body.desc.id == savedBody.desc.id) {
+          loadedBody = &body;
+        }
+      }
+      // Box2D restores rotation through an approximate MakeRot/GetAngle roundtrip.
+      if (!loadedBody || std::fabs(loadedBody->angle - savedBody.angle) > 0.005f) {
+        return fail("load changed physical belt phase");
+      }
+    }
+    const JointRecord* loadedJoint = spunLoaded.findJoint(savedBeltId);
+    if (!loadedJoint || std::fabs(loadedJoint->phaseTarget - spunJoint->phaseTarget) > 1.0e-6) {
+      return fail("load changed stored belt phase target");
+    }
+    float loadPrevA = 0.0f;
+    float loadPrevB = 0.0f;
+    double loadPhaseA = 0.0;
+    double loadPhaseB = 0.0;
+    bool loadReadyA = false;
+    bool loadReadyB = false;
+    float loadedPrevA = 0.0f;
+    float loadedPrevB = 0.0f;
+    double loadedPhaseA = 0.0;
+    double loadedPhaseB = 0.0;
+    bool loadedReadyA = false;
+    bool loadedReadyB = false;
+    phaseOf(savedSpin, 1, loadPrevA, loadPhaseA, loadReadyA);
+    phaseOf(savedSpin, 2, loadPrevB, loadPhaseB, loadReadyB);
+    phaseOf(spunLoaded, 1, loadedPrevA, loadedPhaseA, loadedReadyA);
+    phaseOf(spunLoaded, 2, loadedPrevB, loadedPhaseB, loadedReadyB);
+    for (int i = 0; i < 40; ++i) {
+      savedSpin.step(1.0f / 320.0f, 4);
+      spunLoaded.step(1.0f / 320.0f, 4);
+      phaseOf(savedSpin, 1, loadPrevA, loadPhaseA, loadReadyA);
+      phaseOf(savedSpin, 2, loadPrevB, loadPhaseB, loadReadyB);
+      phaseOf(spunLoaded, 1, loadedPrevA, loadedPhaseA, loadedReadyA);
+      phaseOf(spunLoaded, 2, loadedPrevB, loadedPhaseB, loadedReadyB);
+    }
+    if (std::fabs((loadPhaseA - 2.0 * loadPhaseB) - (loadedPhaseA - 2.0 * loadedPhaseB)) > 0.05) {
+      return fail("load created a false belt phase jump");
+    }
+    if (!std::isfinite(savedError)) {
+      return fail("saved belt phase error was not finite");
+    }
+
+    PhysicsWorld linked;
+    spinScene(linked);
+    addDisk(linked, 1, -3.0f, 0.4f, 1.0f);
+    addDisk(linked, 2, 0.0f, 0.4f, 1.0f);
+    addDisk(linked, 3, 3.0f, 0.8f, 1.0f);
+    JointCreateDesc linkedCouple = couple;
+    linkedCouple.bodyA = 1;
+    linkedCouple.bodyB = 2;
+    JointCreateDesc linkedBelt = beltJoint;
+    linkedBelt.bodyA = 2;
+    linkedBelt.bodyB = 3;
+    const std::uint32_t linkedCoupleId = linked.createJoint(linkedCouple);
+    const std::uint32_t linkedBeltId = linked.createJoint(linkedBelt);
+    if (!makeRigid(linked, linkedCoupleId) || !makeRigid(linked, linkedBeltId)) {
+      return fail("linked transmission create");
+    }
+    linked.setBodyVelocity(1, false, 0.0f, false, 0.0f, true, 8.0f);
+    linked.setBodyVelocity(2, false, 0.0f, false, 0.0f, true, 8.0f);
+    linked.setBodyVelocity(3, false, 0.0f, false, 0.0f, true, 4.0f);
+    for (int i = 0; i < 960; ++i) {
+      linked.step(1.0f / 320.0f, 4);
+    }
+    const double beltTarget = linked.findJoint(linkedBeltId)->phaseTarget;
+    const double coupleTarget = linked.findJoint(linkedCoupleId)->phaseTarget;
+    SceneCapture beforeMove;
+    linked.captureScene(beforeMove);
+    float angleA = 0.0f;
+    float angleB = 0.0f;
+    float angleC = 0.0f;
+    for (const SceneBodyRecord& body : beforeMove.bodies) {
+      if (body.desc.id == 1) {
+        angleA = body.angle;
+      }
+      if (body.desc.id == 2) {
+        angleB = body.angle;
+      }
+      if (body.desc.id == 3) {
+        angleC = body.angle;
+      }
+    }
+    if (!linked.setBodyTransform(1, -3.2f, 4.0f, angleA)) {
+      return fail("linked translate");
+    }
+    if (std::fabs(linked.findJoint(linkedBeltId)->phaseTarget - beltTarget) > 1.0e-9 ||
+        std::fabs(linked.findJoint(linkedCoupleId)->phaseTarget - coupleTarget) > 1.0e-9) {
+      return fail("translation redefined a transmission phase");
+    }
+    if (!linked.setBodyTransform(1, -3.2f, 4.0f, angleA + 0.4f)) {
+      return fail("linked rotate A");
+    }
+    if (std::fabs(linked.findJoint(linkedBeltId)->phaseTarget - beltTarget) > 1.0e-6) {
+      return fail("editing A changed neighboring belt phase");
+    }
+    if (std::fabs(linked.findJoint(linkedCoupleId)->phaseTarget - coupleTarget) < 1.0e-4) {
+      return fail("rotating A did not redefine the coupling phase");
+    }
+    prevA = prevB = 0.0f;
+    phaseA = phaseB = 0.0;
+    readyA = readyB = false;
+    float prevC = 0.0f;
+    double phaseC = 0.0;
+    bool readyC = false;
+    phaseOf(linked, 2, prevB, phaseB, readyB);
+    phaseOf(linked, 3, prevC, phaseC, readyC);
+    const double neighborBefore = phaseB - 2.0 * phaseC;
+    linked.setBodyVelocity(2, false, 0.0f, false, 0.0f, true, 6.0f);
+    linked.setBodyVelocity(3, false, 0.0f, false, 0.0f, true, 3.0f);
+    for (int i = 0; i < 160; ++i) {
+      linked.step(1.0f / 320.0f, 4);
+      phaseOf(linked, 2, prevB, phaseB, readyB);
+      phaseOf(linked, 3, prevC, phaseC, readyC);
+    }
+    if (std::fabs((phaseB - 2.0 * phaseC) - neighborBefore) > 0.05) {
+      return fail("neighbor belt unwound after editing A");
+    }
+    CirclePatch radius = unlock;
+    radius.hasRadius = true;
+    radius.radius = 0.6f;
+    radius.hasLimitRotation = false;
+    const double coupleAfterEdit = linked.findJoint(linkedCoupleId)->phaseTarget;
+    if (!linked.setBodyCircle(3, radius, unlocked)) {
+      return fail("linked radius change");
+    }
+    if (std::fabs(linked.findJoint(linkedCoupleId)->phaseTarget - coupleAfterEdit) > 1.0e-6) {
+      return fail("radius change redefined unrelated coupling");
+    }
+    if (!linked.transformBodies({1, 2}, {-3.2f, 0.0f}, {4.2f, 4.2f}, {angleA + 0.7f, angleB + 0.2f})) {
+      return fail("group rotate");
+    }
+    SceneCapture clonedLinked;
+    std::vector<std::uint32_t> clonedIds;
+    if (!linked.cloneBodies({1, 2, 3}, 0.0f, 3.0f, clonedIds) || clonedIds.size() != 3) {
+      return fail("linked clone");
+    }
+    linked.captureScene(clonedLinked);
+    const JointRecord* clonedBelt = nullptr;
+    for (const JointRecord& joint : clonedLinked.joints) {
+      if (joint.kind == JointKind::Belt && joint.bodyA == clonedIds[1] && joint.bodyB == clonedIds[2]) {
+        clonedBelt = &joint;
+      }
+    }
+    if (!clonedBelt || !clonedBelt->phaseStored) {
+      return fail("cloned belt lost phase");
+    }
+    (void)angleC;
   }
 
   std::cout << "physim_core_test ok: " << dynamicCount << " dynamic bodies, contacts=" << header->contactCount

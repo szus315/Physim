@@ -149,6 +149,7 @@ bool PhysicsWorld::transformBodies(
     b2Body_SetAwake(bodyId, true);
   }
   followWorldJoints(ids, oldX, oldY, oldAngle);
+  recaptureRotatedTransmissions(ids, oldAngle, angles);
   return true;
 }
 
@@ -521,7 +522,7 @@ bool PhysicsWorld::setBodyCircle(std::uint32_t id, const CirclePatch& patch, boo
     b2Body_SetAngularVelocity(bodyId, omega);
     b2Body_SetAwake(bodyId, true);
     desc.radius = nextRadius;
-    recaptureTransmissionPhases(id);
+    recaptureBodyTransmissions(id, true);
     changed = true;
   }
   if (nextLimit != desc.limitRotation) {
