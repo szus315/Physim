@@ -2,6 +2,7 @@
 
 #include "collision_filter.hpp"
 #include "physim/demo_scene.hpp"
+#include "physim/polygon_geometry.hpp"
 #include "physics_world_impl.hpp"
 
 #include <box2d/box2d.h>
@@ -17,11 +18,18 @@ namespace physim {
 namespace {
 
 bool bodyContainsWorldPoint(b2BodyId bodyId, b2Pos point) {
-  b2ShapeId shapeId = b2_nullShapeId;
-  if (b2Body_GetShapes(bodyId, &shapeId, 1) <= 0) {
+  const int count = b2Body_GetShapeCount(bodyId);
+  if (count <= 0) {
     return false;
   }
-  return b2Shape_TestPoint(shapeId, point);
+  std::vector<b2ShapeId> shapes(static_cast<std::size_t>(count));
+  const int got = b2Body_GetShapes(bodyId, shapes.data(), count);
+  for (int i = 0; i < got; ++i) {
+    if (b2Shape_TestPoint(shapes[static_cast<std::size_t>(i)], point)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 std::uint32_t bodyUserId(b2BodyId bodyId) {
@@ -282,6 +290,10 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
   shapeDef.material.restitution = record.restitution;
   fillCollisionFilter(shapeDef, record.desc.collisionLayers);
 
+  std::vector<Vec2> polygonContour = record.desc.vertices;
+  float spawnX = record.x;
+  float spawnY = record.y;
+
   if (record.desc.shape == ShapeKind::Circle) {
     if (!(record.desc.radius > 0.0f) || !std::isfinite(record.desc.radius)) {
       b2DestroyBody(bodyId);
@@ -298,29 +310,44 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
     const b2Polygon box = b2MakeBox(record.desc.halfWidth, record.desc.halfHeight);
     b2CreatePolygonShape(bodyId, &shapeDef, &box);
   } else {
-    if (record.desc.vertices.size() < 3 || record.desc.vertices.size() > 8) {
+    PolygonBuild built;
+    if (!buildPolygonCollision(record.desc.vertices, record.legacyPolygonHull, built)) {
       b2DestroyBody(bodyId);
       return false;
     }
-    std::vector<b2Vec2> points;
-    points.reserve(record.desc.vertices.size());
-    for (const Vec2& vertex : record.desc.vertices) {
-      if (!std::isfinite(vertex.x) || !std::isfinite(vertex.y)) {
+    float originX = record.x;
+    float originY = record.y;
+    if (record.polygonWorldVertices) {
+      originX = built.centroid.x;
+      originY = built.centroid.y;
+      if (!recenterPolygon(built)) {
         b2DestroyBody(bodyId);
         return false;
       }
-      points.push_back({vertex.x, vertex.y});
     }
-    const b2Hull hull = b2ComputeHull(points.data(), static_cast<int>(points.size()));
-    if (hull.count < 3 || !b2ValidateHull(&hull)) {
-      b2DestroyBody(bodyId);
-      return false;
+    for (const std::vector<Vec2>& part : built.parts) {
+      b2Vec2 points[kMaxConvexPartVertices];
+      for (std::size_t i = 0; i < part.size(); ++i) {
+        points[i] = {part[i].x, part[i].y};
+      }
+      const b2Hull hull = b2ComputeHull(points, static_cast<int>(part.size()));
+      if (hull.count < 3 || !b2ValidateHull(&hull)) {
+        b2DestroyBody(bodyId);
+        return false;
+      }
+      const b2Polygon poly = b2MakePolygon(&hull, 0.0f);
+      const b2ShapeId shapeId = b2CreatePolygonShape(bodyId, &shapeDef, &poly);
+      if (B2_IS_NULL(shapeId)) {
+        b2DestroyBody(bodyId);
+        return false;
+      }
     }
-    const b2Polygon poly = b2MakePolygon(&hull, 0.0f);
-    b2CreatePolygonShape(bodyId, &shapeDef, &poly);
+    polygonContour = built.contour;
+    spawnX = originX;
+    spawnY = originY;
   }
 
-  b2Body_SetTransform(bodyId, {record.x, record.y}, b2MakeRot(record.angle));
+  b2Body_SetTransform(bodyId, {spawnX, spawnY}, b2MakeRot(record.polygonWorldVertices ? 0.0f : record.angle));
   b2Body_SetLinearVelocity(bodyId, {record.vx, record.vy});
   b2Body_SetAngularVelocity(bodyId, record.omega);
   b2Body_SetAwake(bodyId, record.awake);
@@ -332,6 +359,9 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
   desc.restitution = record.restitution;
   desc.limitRotation = desc.shape == ShapeKind::Circle ? record.desc.limitRotation : true;
   desc.collisionLayers = record.desc.collisionLayers;
+  if (desc.shape == ShapeKind::Polygon) {
+    desc.vertices = polygonContour;
+  }
   if (desc.shape == ShapeKind::Box && desc.vertices.empty()) {
     desc.vertices = {{-desc.halfWidth, -desc.halfHeight},
                      {desc.halfWidth, -desc.halfHeight},
@@ -352,6 +382,27 @@ bool PhysicsWorld::loadScene(const SceneCapture& scene) {
       !std::isfinite(scene.bounds.maxY) || !(scene.bounds.minX < scene.bounds.maxX) || !(scene.bounds.minY < scene.bounds.maxY)) {
     return false;
   }
+
+  SceneCapture live;
+  captureScene(live);
+  const std::uint32_t liveNextBody = nextBodyId_;
+  const std::uint32_t liveNextJoint = nextJointId_;
+  const auto restoreLive = [&]() {
+    pointerUp();
+    clearBodies();
+    bounds_ = live.bounds;
+    walls_ = live.walls;
+    for (const SceneBodyRecord& record : live.bodies) {
+      addBody(record);
+    }
+    for (const JointRecord& joint : live.joints) {
+      restoreJoint(joint);
+    }
+    nextBodyId_ = liveNextBody;
+    nextJointId_ = liveNextJoint;
+    rebuildWalls();
+  };
+
   pointerUp();
   clearBodies();
   bounds_ = scene.bounds;
@@ -361,16 +412,14 @@ bool PhysicsWorld::loadScene(const SceneCapture& scene) {
 
   for (const SceneBodyRecord& record : scene.bodies) {
     if (!addBody(record)) {
-      clearBodies();
-      rebuildWalls();
+      restoreLive();
       return false;
     }
   }
   syncNextBodyId();
   for (const JointRecord& joint : scene.joints) {
     if (restoreJoint(joint) == 0) {
-      clearBodies();
-      rebuildWalls();
+      restoreLive();
       return false;
     }
   }
@@ -579,25 +628,36 @@ bool PhysicsWorld::setBodyMaterial(std::uint32_t id, const MaterialPatch& patch,
   if (!b2Body_IsValid(bodyId)) {
     return false;
   }
-  b2ShapeId shapeId = b2_nullShapeId;
-  if (b2Body_GetShapes(bodyId, &shapeId, 1) <= 0) {
+  const int shapeCount = b2Body_GetShapeCount(bodyId);
+  if (shapeCount <= 0) {
+    return false;
+  }
+  std::vector<b2ShapeId> shapes(static_cast<std::size_t>(shapeCount));
+  if (b2Body_GetShapes(bodyId, shapes.data(), shapeCount) <= 0) {
     return false;
   }
   BodyStaticDesc& desc = staticBodies_[it->second];
   if (patch.hasDensity && desc.density != patch.density) {
-    b2Shape_SetDensity(shapeId, patch.density, true);
+    for (const b2ShapeId shapeId : shapes) {
+      b2Shape_SetDensity(shapeId, patch.density, false);
+    }
+    b2Body_UpdateMassFromShapes(bodyId);
     desc.density = patch.density;
     changed = true;
   }
   if (patch.hasFriction && desc.friction != patch.friction) {
-    b2Shape_SetFriction(shapeId, patch.friction);
+    for (const b2ShapeId shapeId : shapes) {
+      b2Shape_SetFriction(shapeId, patch.friction);
+    }
     desc.friction = patch.friction;
     changed = true;
   }
   if (patch.hasRestitution) {
     const float restitution = std::min(1.0f, patch.restitution);
     if (desc.restitution != restitution) {
-      b2Shape_SetRestitution(shapeId, restitution);
+      for (const b2ShapeId shapeId : shapes) {
+        b2Shape_SetRestitution(shapeId, restitution);
+      }
       desc.restitution = restitution;
       changed = true;
     }
@@ -908,6 +968,25 @@ void* PhysicsWorld::nativeWorldHandle() const {
 
 bool PhysicsWorld::hasWorld() const {
   return B2_IS_NON_NULL(impl_->worldId);
+}
+
+bool PhysicsWorld::bodyCenterOfMass(std::uint32_t id, float& x, float& y) const {
+  const auto it = impl_->idToIndex.find(id);
+  if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size() || !b2Body_IsValid(impl_->bodies[it->second])) {
+    return false;
+  }
+  const b2Pos center = b2Body_GetWorldCenter(impl_->bodies[it->second]);
+  x = static_cast<float>(center.x);
+  y = static_cast<float>(center.y);
+  return std::isfinite(x) && std::isfinite(y);
+}
+
+int PhysicsWorld::collisionShapeCount(std::uint32_t id) const {
+  const auto it = impl_->idToIndex.find(id);
+  if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size() || !b2Body_IsValid(impl_->bodies[it->second])) {
+    return 0;
+  }
+  return b2Body_GetShapeCount(impl_->bodies[it->second]);
 }
 
 std::uint32_t PhysicsWorld::contactCount() const {

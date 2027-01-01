@@ -39,6 +39,11 @@ export const Icons = {
       <rect x="4" y="4" width="16" height="16" rx="1" />
     </Icon>
   ),
+  polygon: (
+    <Icon>
+      <path d="M12 3l8 6-3 10H7L4 9z" />
+    </Icon>
+  ),
   trash: (
     <Icon>
       <path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7" />

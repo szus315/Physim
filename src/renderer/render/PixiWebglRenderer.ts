@@ -162,7 +162,9 @@ export class PixiWebglRenderer {
         ? `joint:${preview.jointKind}:${preview.ax}:${preview.ay}:${preview.bx}:${preview.by}:${preview.axisX}:${preview.axisY}:${preview.restLength}`
         : preview.kind === 'marquee'
           ? `marquee:${preview.x0}:${preview.y0}:${preview.x1}:${preview.y1}`
-          : `${preview.kind}:${preview.x}:${preview.y}:${preview.kind === 'circle' ? preview.radius : `${preview.halfWidth}:${preview.halfHeight}`}`
+          : preview.kind === 'polygon'
+            ? `polygon:${preview.points.map((point) => `${point.x}:${point.y}`).join(',')}:${preview.cursor ? `${preview.cursor.x}:${preview.cursor.y}` : ''}`
+            : `${preview.kind}:${preview.x}:${preview.y}:${preview.kind === 'circle' ? preview.radius : `${preview.halfWidth}:${preview.halfHeight}`}`
       : '';
     const handle = editor?.springHandlePreview;
     const handleKey = handle ? `${handle.jointId}:${handle.ax}:${handle.ay}:${handle.bx}:${handle.by}` : '';
@@ -434,6 +436,27 @@ export class PixiWebglRenderer {
           false,
           false,
         );
+      } else if (editor.preview.kind === 'polygon') {
+        const points = editor.preview.points;
+        if (points.length > 0) {
+          const first = camera.worldToScreen(points[0].x, points[0].y, this.cssWidth, this.cssHeight);
+          this.overlay.moveTo(first.x, first.y);
+          for (let i = 1; i < points.length; i += 1) {
+            const screen = camera.worldToScreen(points[i].x, points[i].y, this.cssWidth, this.cssHeight);
+            this.overlay.lineTo(screen.x, screen.y);
+          }
+          if (editor.preview.cursor) {
+            const cursor = camera.worldToScreen(editor.preview.cursor.x, editor.preview.cursor.y, this.cssWidth, this.cssHeight);
+            this.overlay.lineTo(cursor.x, cursor.y);
+          }
+          this.overlay.setStrokeStyle({ width: 1.6, color: 0xb1d6ff, alpha: 0.95 });
+          this.overlay.stroke();
+          for (const point of points) {
+            const screen = camera.worldToScreen(point.x, point.y, this.cssWidth, this.cssHeight);
+            this.overlay.circle(screen.x, screen.y, 3.5);
+            this.overlay.fill({ color: 0xd7e7f7, alpha: 0.95 });
+          }
+        }
       } else if (editor.preview.kind === 'box') {
         this.strokeBody(
           camera,

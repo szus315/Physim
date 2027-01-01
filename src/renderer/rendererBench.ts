@@ -10,6 +10,7 @@ interface SampleStats {
 
 interface CaseResult {
   bodies: number;
+  kind?: 'mixed' | 'concave';
   repeats: number;
   frames: number;
   fps: SampleStats;
@@ -80,7 +81,7 @@ function heapBytes(): number | null {
   return memory ? memory.usedJSHeapSize : null;
 }
 
-async function runCase(bodies: number, refreshHz: number): Promise<CaseResult> {
+async function runCase(bodies: number, refreshHz: number, kind: 'mixed' | 'concave' = 'mixed'): Promise<CaseResult> {
   const host = document.getElementById('host');
   if (!host) {
     throw new Error('host is missing');
@@ -89,7 +90,7 @@ async function runCase(bodies: number, refreshHz: number): Promise<CaseResult> {
   await renderer.mount(host);
   renderer.resize();
   const camera = new Camera();
-  const scene = createPreparedScene(bodies);
+  const scene = createPreparedScene(bodies, 169217280, kind);
   camera.fitBounds(scene.bounds.minX, scene.bounds.minY, scene.bounds.maxX, scene.bounds.maxY, renderer.size.width, renderer.size.height);
 
   const warmup = bodies >= 10000 ? 20 : 40;
@@ -131,6 +132,7 @@ async function runCase(bodies: number, refreshHz: number): Promise<CaseResult> {
   const fps = stats(fpsValues);
   return {
     bodies,
+    kind,
     repeats,
     frames,
     fps,
@@ -153,6 +155,10 @@ async function main(): Promise<void> {
     for (const bodies of bodyCounts) {
       window.__PHYSIM_RENDER_BENCH__ = { done: false, progress: String(bodies) };
       results.push(await runCase(bodies, refreshHz));
+    }
+    if (!counts) {
+      window.__PHYSIM_RENDER_BENCH__ = { done: false, progress: 'concave-600' };
+      results.push(await runCase(600, refreshHz, 'concave'));
     }
     window.__PHYSIM_RENDER_BENCH__ = {
       done: true,

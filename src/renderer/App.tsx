@@ -818,6 +818,9 @@ export function App() {
         <IconButton title="Круг" active={tool === 'circle'} onClick={() => chooseTool('circle')}>
           {Icons.circle}
         </IconButton>
+        <IconButton title="Полигон" active={tool === 'polygon'} onClick={() => chooseTool('polygon')}>
+          {Icons.polygon}
+        </IconButton>
         <div className="rule" />
         <IconButton title="Шарнир" active={tool === 'hinge'} onClick={() => chooseTool('hinge')}>
           {Icons.hinge}

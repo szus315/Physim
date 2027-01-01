@@ -92,6 +92,8 @@ class PhysicsWorld {
   DragState dragState() const { return drag_; }
   SceneBounds bounds() const { return bounds_; }
   SceneWalls walls() const { return walls_; }
+  int collisionShapeCount(std::uint32_t id) const;
+  bool bodyCenterOfMass(std::uint32_t id, float& x, float& y) const;
   std::uint32_t contactCount() const;
   std::uint32_t awakeCount() const;
   std::uint32_t dynamicBodyCount() const;

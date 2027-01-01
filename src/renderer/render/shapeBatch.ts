@@ -1,5 +1,6 @@
 import { Buffer, BufferUsage, Container, Geometry, Mesh, Shader, Text } from 'pixi.js';
 import { FlagSleeping, type Snapshot, type StaticBody } from '../protocol';
+import { triangulatePolygon } from './polygonMesh';
 
 export function parseRgb(color: string): number {
   const match = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(color);
@@ -404,7 +405,7 @@ export class ShapeBatch {
     for (const body of bodies) {
       const count = Math.max(3, body.vertices.length);
       fillVerts += count;
-      fillIdx += (count - 2) * 3;
+      fillIdx += Math.max(0, triangulatePolygon(body.vertices).length);
       if (body.showBorder) {
         borderVerts += count * 2;
       }
@@ -429,10 +430,11 @@ export class ShapeBatch {
         fillColors[v * 4 + 2] = color[2] / 255;
         fillColors[v * 4 + 3] = 1;
       }
-      for (let i = 1; i < count - 1; i += 1) {
-        fillIndices[indexOffset] = fillOffset;
-        fillIndices[indexOffset + 1] = fillOffset + i;
-        fillIndices[indexOffset + 2] = fillOffset + i + 1;
+      const triangles = triangulatePolygon(vertices);
+      for (let i = 0; i + 2 < triangles.length; i += 3) {
+        fillIndices[indexOffset] = fillOffset + triangles[i];
+        fillIndices[indexOffset + 1] = fillOffset + triangles[i + 1];
+        fillIndices[indexOffset + 2] = fillOffset + triangles[i + 2];
         indexOffset += 3;
       }
       const borderCount = body.showBorder ? count * 2 : 0;

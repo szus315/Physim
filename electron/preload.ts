@@ -63,6 +63,8 @@ const api = {
       radius?: number;
       halfWidth?: number;
       halfHeight?: number;
+      vertices?: Array<{ x: number; y: number }>;
+      worldVertices?: boolean;
     },
     sceneEpoch?: number,
   ): Promise<number> => ipcRenderer.invoke('physim:spawnBody', desc, sceneEpoch),

@@ -21,6 +21,7 @@ const DRAG_THRESHOLD_PX = 4;
 export interface PointerMods {
   shift: boolean;
   ctrl: boolean;
+  alt: boolean;
   screenX: number;
   screenY: number;
 }
@@ -114,7 +115,9 @@ export class EditorController {
   private pointerScreenY = 0;
   private pointerWorldX = 0;
   private pointerWorldY = 0;
-  private pointerMods: PointerMods = { shift: false, ctrl: false, screenX: 0, screenY: 0 };
+  private pointerMods: PointerMods = { shift: false, ctrl: false, alt: false, screenX: 0, screenY: 0 };
+  private polygonPoints: Array<{ x: number; y: number }> = [];
+  private polygonCursor: { x: number; y: number } | null = null;
   private pressBody: number | null = null;
   private pressJoint: number | null = null;
   private pressPreferJoint = false;
@@ -162,7 +165,14 @@ export class EditorController {
   }
 
   private snapGestureActive(): boolean {
-    return this.drawing || this.moving || this.pointerActive || this.jointStep > 0 || this.springAnchorDragging;
+    return (
+      this.drawing ||
+      this.moving ||
+      this.pointerActive ||
+      this.jointStep > 0 ||
+      this.springAnchorDragging ||
+      this.polygonPoints.length > 0
+    );
   }
 
   setTool(tool: EditorTool): void {
@@ -243,6 +253,8 @@ export class EditorController {
     this.jointBodyA = 0;
     this.jointBodyB = 0;
     this.jointAxisDragging = false;
+    this.polygonPoints = [];
+    this.polygonCursor = null;
     this.pointerActive = false;
     this.pointerMoved = false;
     this.marquee = false;
@@ -282,7 +294,7 @@ export class EditorController {
     return this.snapEnabled ? snapPoint(x, y, this.snapStep) : { x, y };
   }
 
-  pointerDown(worldX: number, worldY: number, mods: PointerMods = { shift: false, ctrl: false, screenX: 0, screenY: 0 }): void {
+  pointerDown(worldX: number, worldY: number, mods: PointerMods = { shift: false, ctrl: false, alt: false, screenX: 0, screenY: 0 }): void {
     this.pointerActive = true;
     this.pointerMoved = false;
     this.pointerScreenX = mods.screenX;
@@ -314,6 +326,10 @@ export class EditorController {
       this.startY = start.y;
       return;
     }
+    if (this.tool === 'polygon') {
+      this.snapStep = visibleGridStep(this.pixelsPerMeter);
+      return;
+    }
     if (this.pressSpringAnchor !== null) {
       return;
     }
@@ -335,6 +351,12 @@ export class EditorController {
   }
 
   pointerMove(worldX: number, worldY: number, mods: PointerMods = this.pointerMods): void {
+    if (this.tool === 'polygon' && this.polygonPoints.length > 0) {
+      const snapped = this.snap(worldX, worldY);
+      this.polygonCursor = snapped;
+      this.preview = { kind: 'polygon', points: this.polygonPoints.map((point) => ({ ...point })), cursor: snapped };
+      this.previewLabel = `${this.polygonPoints.length} верш.`;
+    }
     if (this.drawing) {
       this.updatePreview(worldX, worldY);
       return;
@@ -424,6 +446,12 @@ export class EditorController {
   }
 
   pointerUp(worldX: number, worldY: number): void {
+    if (this.tool === 'polygon' && !this.pointerMoved) {
+      this.handlePolygonClick(worldX, worldY);
+      this.pointerActive = false;
+      this.pausedSelectedEdit = false;
+      return;
+    }
     if ((this.tool === 'circle' || this.tool === 'box') && !this.pointerMoved) {
       this.applyClickSelection();
       this.pointerActive = false;
@@ -554,7 +582,7 @@ export class EditorController {
     }
   }
 
-  pointerRightDown(worldX: number, worldY: number, mods: PointerMods = { shift: false, ctrl: false, screenX: 0, screenY: 0 }): void {
+  pointerRightDown(worldX: number, worldY: number, mods: PointerMods = { shift: false, ctrl: false, alt: false, screenX: 0, screenY: 0 }): void {
     this.rmbArmed = false;
     this.rmbRotated = false;
     if (!this.pausedEditTool()) {
@@ -1212,7 +1240,7 @@ export class EditorController {
       }
       return;
     }
-    if (preview.halfWidth < MIN_SIZE || preview.halfHeight < MIN_SIZE) {
+    if (preview.kind !== 'box' || preview.halfWidth < MIN_SIZE || preview.halfHeight < MIN_SIZE) {
       return;
     }
     const id = await this.commands.spawnBody({
@@ -1226,6 +1254,92 @@ export class EditorController {
     if (id > 0) {
       this.select(id);
     }
+  }
+
+  polygonDraftActive(): boolean {
+    return this.polygonPoints.length > 0;
+  }
+
+  undoPolygonVertex(): boolean {
+    if (this.polygonPoints.length === 0) {
+      return false;
+    }
+    this.polygonPoints.pop();
+    if (this.polygonPoints.length === 0) {
+      this.preview = null;
+      this.previewLabel = '';
+      this.polygonCursor = null;
+    } else {
+      this.preview = {
+        kind: 'polygon',
+        points: this.polygonPoints.map((point) => ({ ...point })),
+        cursor: this.polygonCursor,
+      };
+      this.previewLabel = `${this.polygonPoints.length} верш.`;
+    }
+    return true;
+  }
+
+  finishPolygon(): boolean {
+    if (this.polygonPoints.length < 3) {
+      return false;
+    }
+    const points = this.polygonPoints.map((point) => ({ ...point }));
+    this.polygonPoints = [];
+    this.polygonCursor = null;
+    this.preview = null;
+    this.previewLabel = '';
+    void this.commands
+      .spawnBody({
+        shape: 2,
+        kind: this.createKind,
+        x: 0,
+        y: 0,
+        vertices: points,
+        worldVertices: true,
+      })
+      .then((id) => {
+        if (id > 0) {
+          this.select(id);
+        }
+      });
+    return true;
+  }
+
+  private handlePolygonClick(worldX: number, worldY: number): void {
+    const snapped = this.snap(worldX, worldY);
+    if (this.polygonPoints.length === 0) {
+      const bodyHit = pickBody(this.scene, worldX, worldY);
+      if (bodyHit !== null && !this.pointerMods.alt) {
+        this.applyClickSelection();
+        return;
+      }
+      this.polygonPoints = [snapped];
+      this.polygonCursor = snapped;
+      this.preview = { kind: 'polygon', points: [{ ...snapped }], cursor: snapped };
+      this.previewLabel = '1 верш.';
+      return;
+    }
+    const first = this.polygonPoints[0];
+    const closeDistance = 10 / Math.max(this.pixelsPerMeter, 1);
+    if (this.polygonPoints.length >= 3 && Math.hypot(snapped.x - first.x, snapped.y - first.y) <= closeDistance) {
+      this.finishPolygon();
+      return;
+    }
+    const last = this.polygonPoints[this.polygonPoints.length - 1];
+    if (Math.hypot(snapped.x - last.x, snapped.y - last.y) < 1.0e-5) {
+      return;
+    }
+    if (this.polygonPoints.length >= 128) {
+      return;
+    }
+    this.polygonPoints.push(snapped);
+    this.preview = {
+      kind: 'polygon',
+      points: this.polygonPoints.map((point) => ({ ...point })),
+      cursor: snapped,
+    };
+    this.previewLabel = `${this.polygonPoints.length} верш.`;
   }
 
   private flushTransform(): void {

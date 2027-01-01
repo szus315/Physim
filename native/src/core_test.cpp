@@ -3455,6 +3455,386 @@ int main() {
     (void)angleC;
   }
 
+  {
+    auto makeWorld = [](PhysicsWorld& world) {
+      SimulationParams params;
+      params.workerAuto = false;
+      params.workerCount = 1;
+      params.sleeping = false;
+      world.createEmpty(params);
+      world.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+      world.setGravity(0.0f);
+    };
+    auto spawnPolygon = [](PhysicsWorld& world, const std::vector<Vec2>& vertices, float x, float y, float density, std::uint16_t layers) {
+      SceneBodyRecord record;
+      record.desc.shape = ShapeKind::Polygon;
+      record.desc.kind = BodyKind::Dynamic;
+      record.desc.vertices = vertices;
+      record.desc.collisionLayers = layers;
+      record.x = x;
+      record.y = y;
+      record.density = density;
+      record.friction = 0.2f;
+      record.restitution = 0.0f;
+      return world.spawnBody(record);
+    };
+
+    PhysicsWorld shapes;
+    makeWorld(shapes);
+    const std::uint32_t convexId = spawnPolygon(shapes, {{0.0f, 0.0f}, {1.2f, 0.0f}, {1.0f, 0.8f}, {0.1f, 0.9f}}, 0.0f, 2.0f, 1.0f, 1);
+    std::vector<Vec2> many;
+    for (int i = 0; i < 12; ++i) {
+      const float a = static_cast<float>(i) * 6.2831853f / 12.0f;
+      many.push_back({0.6f * std::cos(a), 0.6f * std::sin(a)});
+    }
+    const std::uint32_t manyId = spawnPolygon(shapes, many, 3.0f, 2.0f, 1.0f, 1);
+    const std::vector<Vec2> ell = {{0.0f, 0.0f}, {2.0f, 0.0f}, {2.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 2.0f}, {0.0f, 2.0f}};
+    std::vector<Vec2> clockwise = ell;
+    std::reverse(clockwise.begin(), clockwise.end());
+    const std::uint32_t ellId = spawnPolygon(shapes, ell, -4.0f, 2.0f, 2.0f, 1);
+    const std::uint32_t cwId = spawnPolygon(shapes, clockwise, -4.0f, 6.0f, 2.0f, 1);
+    const std::vector<Vec2> uShape = {{0.0f, 0.0f}, {3.0f, 0.0f}, {3.0f, 2.0f}, {2.0f, 2.0f}, {2.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 2.0f}, {0.0f, 2.0f}};
+    const std::uint32_t uId = spawnPolygon(shapes, uShape, 6.0f, 2.0f, 1.0f, 1);
+    if (convexId == 0 || manyId == 0 || ellId == 0 || cwId == 0 || uId == 0) {
+      return fail("polygon spawn");
+    }
+    if (shapes.collisionShapeCount(convexId) != 1 || shapes.collisionShapeCount(manyId) < 2 || shapes.collisionShapeCount(ellId) < 2 ||
+        shapes.collisionShapeCount(cwId) < 2 || shapes.collisionShapeCount(uId) < 2) {
+      return fail("polygon decomposition shape count");
+    }
+    if (shapes.staticBodies().size() != 5) {
+      return fail("polygon created extra bodies");
+    }
+
+    SceneCapture massCapture;
+    shapes.captureScene(massCapture);
+    const SceneBodyRecord* ellBody = nullptr;
+    for (const SceneBodyRecord& body : massCapture.bodies) {
+      if (body.desc.id == ellId) {
+        ellBody = &body;
+      }
+    }
+    float comX = 0.0f;
+    float comY = 0.0f;
+    if (!ellBody || std::fabs(ellBody->mass - 6.0f) > 0.05f || std::fabs(ellBody->inertia - 11.0f / 3.0f) > 0.08f ||
+        !shapes.bodyCenterOfMass(ellId, comX, comY) || std::fabs(comX - (-4.0f + 5.0f / 6.0f)) > 0.05f ||
+        std::fabs(comY - (2.0f + 5.0f / 6.0f)) > 0.05f) {
+      return fail("concave polygon mass, inertia or center of mass");
+    }
+
+    const std::vector<Vec2> comb = {{0.0f, 0.0f}, {4.0f, 0.0f}, {4.0f, 2.0f}, {3.0f, 2.0f}, {3.0f, 1.0f},
+                                    {2.4f, 1.0f}, {2.4f, 2.0f}, {1.6f, 2.0f}, {1.6f, 1.0f}, {1.0f, 1.0f},
+                                    {1.0f, 2.0f}, {0.0f, 2.0f}};
+    const std::uint32_t combId = spawnPolygon(shapes, comb, 10.0f, 2.0f, 1.0f, 1);
+    if (combId == 0 || shapes.collisionShapeCount(combId) < 2 || shapes.staticBodies().size() != 6) {
+      return fail("multi-notch polygon spawn");
+    }
+
+    SceneBodyRecord worldSpawn;
+    worldSpawn.desc.shape = ShapeKind::Polygon;
+    worldSpawn.desc.kind = BodyKind::Dynamic;
+    worldSpawn.desc.vertices = {{10.0f, 4.0f}, {12.0f, 4.0f}, {12.0f, 5.0f}, {11.0f, 5.0f}, {11.0f, 6.0f}, {10.0f, 6.0f}};
+    worldSpawn.polygonWorldVertices = true;
+    worldSpawn.density = 1.0f;
+    const std::uint32_t worldId = shapes.spawnBody(worldSpawn);
+    SceneCapture worldCapture;
+    shapes.captureScene(worldCapture);
+    const SceneBodyRecord* worldBody = nullptr;
+    for (const SceneBodyRecord& body : worldCapture.bodies) {
+      if (body.desc.id == worldId) {
+        worldBody = &body;
+      }
+    }
+    if (worldId == 0 || !worldBody || std::fabs(worldBody->x - (10.0f + 5.0f / 6.0f)) > 0.05f ||
+        std::fabs(worldBody->y - (4.0f + 5.0f / 6.0f)) > 0.05f || worldBody->desc.vertices.size() != 6) {
+      return fail("world polygon spawn did not recenter");
+    }
+
+    SceneBodyRecord legacy;
+    legacy.desc.shape = ShapeKind::Polygon;
+    legacy.desc.kind = BodyKind::Dynamic;
+    legacy.desc.vertices = {{0.0f, 0.0f}, {1.4f, 0.0f}, {1.4f, 0.4f}, {0.3f, 0.2f}, {0.0f, 0.8f}};
+    legacy.legacyPolygonHull = true;
+    legacy.x = 14.0f;
+    legacy.y = 2.0f;
+    legacy.density = 1.0f;
+    const std::uint32_t legacyId = shapes.spawnBody(legacy);
+    if (legacyId == 0 || shapes.collisionShapeCount(legacyId) != 1) {
+      return fail("legacy polygon hull");
+    }
+
+    const std::uint32_t beforeInvalid = shapes.staticBodies().size();
+    if (spawnPolygon(shapes, {{0.0f, 0.0f}, {1.0f, 0.0f}, {2.0f, 0.0f}}, 0.0f, 0.0f, 1.0f, 1) != 0 ||
+        spawnPolygon(shapes, {{0.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}, {1.0f, 0.0f}}, 0.0f, 0.0f, 1.0f, 1) != 0 ||
+        spawnPolygon(shapes, {{0.0f, 0.0f}, {1.0f, 0.0f}, {std::numeric_limits<float>::quiet_NaN(), 1.0f}}, 0.0f, 0.0f, 1.0f, 1) != 0 ||
+        spawnPolygon(shapes, {{0.0f, 0.0f}, {1.0f, 0.0f}, {std::numeric_limits<float>::infinity(), 1.0f}}, 0.0f, 0.0f, 1.0f, 1) != 0 ||
+        spawnPolygon(shapes, {{0.0f, 0.0f}, {0.001f, 0.0f}, {0.0f, 1.0f}}, 0.0f, 0.0f, 1.0f, 1) != 0) {
+      return fail("invalid polygon was accepted");
+    }
+    std::vector<Vec2> tooMany(129, {0.0f, 0.0f});
+    for (int i = 0; i < 129; ++i) {
+      const float a = static_cast<float>(i) * 6.2831853f / 129.0f;
+      tooMany[static_cast<std::size_t>(i)] = {std::cos(a), std::sin(a)};
+    }
+    if (spawnPolygon(shapes, tooMany, 0.0f, 0.0f, 1.0f, 1) != 0 || shapes.staticBodies().size() != beforeInvalid) {
+      return fail("invalid polygon mutated the scene");
+    }
+
+    PhysicsWorld collide;
+    makeWorld(collide);
+    collide.setGravity(-9.81f);
+    const std::uint32_t pickId = spawnPolygon(collide, uShape, 0.0f, 0.0f, 1.0f, 1);
+    std::uint32_t hitId = 0;
+    float hitX = 0.0f;
+    float hitY = 0.0f;
+    if (pickId == 0 || collide.findDynamicBody(1.5f, 1.55f, hitId, hitX, hitY) || !collide.findDynamicBody(0.5f, 0.5f, hitId, hitX, hitY) ||
+        hitId != pickId || collide.pointerDown(1.5f, 1.55f) || !collide.pointerDown(0.5f, 0.5f) ||
+        !collide.pointerDown(2.5f, 1.5f)) {
+      return fail("concave polygon hit test or drag");
+    }
+    collide.pointerUp();
+    collide.destroyBody(pickId);
+    SceneBodyRecord ground;
+    ground.desc.shape = ShapeKind::Polygon;
+    ground.desc.kind = BodyKind::Static;
+    ground.desc.vertices = uShape;
+    ground.x = 0.0f;
+    ground.y = 0.0f;
+    const std::uint32_t groundId = collide.spawnBody(ground);
+    SceneBodyRecord notch;
+    notch.desc.shape = ShapeKind::Circle;
+    notch.desc.kind = BodyKind::Dynamic;
+    notch.desc.radius = 0.25f;
+    notch.x = 1.5f;
+    notch.y = 1.55f;
+    const std::uint32_t notchId = collide.spawnBody(notch);
+    SceneBodyRecord arm;
+    arm.desc.shape = ShapeKind::Circle;
+    arm.desc.kind = BodyKind::Dynamic;
+    arm.desc.radius = 0.25f;
+    arm.x = 0.5f;
+    arm.y = 2.4f;
+    const std::uint32_t armId = collide.spawnBody(arm);
+    SceneBodyRecord rightArm = arm;
+    rightArm.x = 2.5f;
+    const std::uint32_t rightArmId = collide.spawnBody(rightArm);
+    if (groundId == 0 || notchId == 0 || armId == 0 || rightArmId == 0) {
+      return fail("concave collision spawn");
+    }
+    if (!collide.findDynamicBody(0.5f, 2.4f, hitId, hitX, hitY) || hitId != armId) {
+      return fail("hit test missed polygon arm body");
+    }
+    for (int i = 0; i < 180; ++i) {
+      collide.step(1.0f / 320.0f, 4);
+    }
+    SceneCapture fallen;
+    collide.captureScene(fallen);
+    float notchY = 0.0f;
+    float armY = 0.0f;
+    float rightArmY = 0.0f;
+    for (const SceneBodyRecord& body : fallen.bodies) {
+      if (body.desc.id == notchId) {
+        notchY = body.y;
+      }
+      if (body.desc.id == armId) {
+        armY = body.y;
+      }
+      if (body.desc.id == rightArmId) {
+        rightArmY = body.y;
+      }
+    }
+    if (!(notchY > 1.05f) || !(notchY < 1.6f) || !(armY > 1.9f) || !(rightArmY > 1.9f)) {
+      return fail("concave collision filled the notch or missed the arm");
+    }
+
+    PhysicsWorld slide;
+    makeWorld(slide);
+    slide.setGravity(-9.81f);
+    SceneBodyRecord rail;
+    rail.desc.shape = ShapeKind::Polygon;
+    rail.desc.kind = BodyKind::Static;
+    rail.desc.vertices = {{0.0f, 0.0f}, {4.0f, 0.0f}, {4.0f, 0.4f}, {0.0f, 0.4f}};
+    rail.x = 0.0f;
+    rail.y = 1.0f;
+    rail.friction = 0.0f;
+    const std::uint32_t railId = slide.spawnBody(rail);
+    SceneBodyRecord slider;
+    slider.desc.shape = ShapeKind::Circle;
+    slider.desc.kind = BodyKind::Dynamic;
+    slider.desc.radius = 0.2f;
+    slider.x = 0.6f;
+    slider.y = 1.61f;
+    slider.vx = 2.0f;
+    slider.friction = 0.0f;
+    const std::uint32_t sliderId = slide.spawnBody(slider);
+    if (railId == 0 || sliderId == 0 || slide.collisionShapeCount(railId) != 1) {
+      return fail("slide rail spawn");
+    }
+    for (int i = 0; i < 160; ++i) {
+      slide.step(1.0f / 320.0f, 4);
+    }
+    SceneCapture slid;
+    slide.captureScene(slid);
+    float sliderX = 0.0f;
+    for (const SceneBodyRecord& body : slid.bodies) {
+      if (body.desc.id == sliderId) {
+        sliderX = body.x;
+      }
+    }
+    if (!(sliderX > 1.2f)) {
+      return fail("circle did not slide along polygon edge");
+    }
+
+    PhysicsWorld layers;
+    makeWorld(layers);
+    const std::uint32_t layered = spawnPolygon(layers, ell, 0.0f, 3.0f, 1.5f, 1);
+    bool changed = false;
+    MaterialPatch density;
+    density.hasDensity = true;
+    density.density = 3.0f;
+    density.hasFriction = true;
+    density.friction = 0.8f;
+    density.hasRestitution = true;
+    density.restitution = 0.25f;
+    if (layered == 0 || !layers.setBodyMaterial(layered, density, changed) || !changed) {
+      return fail("polygon material");
+    }
+    CollisionPatch mask;
+    mask.hasMask = true;
+    mask.mask = 0;
+    if (!layers.setBodyCollisionLayers(layered, mask, changed)) {
+      return fail("polygon layers");
+    }
+    SceneCapture layeredCapture;
+    layers.captureScene(layeredCapture);
+    if (layeredCapture.bodies.size() != 1 || std::fabs(layeredCapture.bodies[0].mass - 9.0f) > 0.08f ||
+        std::fabs(layeredCapture.bodies[0].friction - 0.8f) > 1.0e-4f || layeredCapture.bodies[0].desc.collisionLayers != 0) {
+      return fail("polygon material or mask not applied");
+    }
+
+    PhysicsWorld ops;
+    makeWorld(ops);
+    const std::uint32_t opsId = spawnPolygon(ops, uShape, 1.0f, 2.0f, 1.0f, 1);
+    JointCreateDesc hinge;
+    hinge.kind = JointKind::Revolute;
+    hinge.bodyA = 0;
+    hinge.bodyB = opsId;
+    hinge.anchorAx = 1.2f;
+    hinge.anchorAy = 2.3f;
+    hinge.anchorBx = 1.2f;
+    hinge.anchorBy = 2.3f;
+    const std::uint32_t hingeId = ops.createJoint(hinge);
+    if (opsId == 0 || hingeId == 0 || !ops.setBodyTransform(opsId, 1.4f, 2.5f, 0.4f)) {
+      return fail("polygon transform or hinge");
+    }
+    if (!ops.flipBodies({opsId}, true)) {
+      return fail("polygon mirror");
+    }
+    std::vector<std::uint32_t> cloned;
+    if (!ops.cloneBodies({opsId}, 2.0f, 0.0f, cloned) || cloned.size() != 1 || ops.collisionShapeCount(cloned[0]) < 2) {
+      return fail("polygon clone");
+    }
+    SceneCapture saved;
+    ops.captureScene(saved);
+    PhysicsWorld loaded;
+    makeWorld(loaded);
+    if (!ops.destroyMany({opsId, cloned[0]}, {hingeId}) || !loaded.loadScene(saved) || loaded.staticBodies().size() != saved.bodies.size()) {
+      return fail("polygon save load");
+    }
+    SceneCapture bad = saved;
+    bad.bodies[0].desc.vertices = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.5f, 0.0f}};
+    if (loaded.loadScene(bad) || loaded.staticBodies().size() != saved.bodies.size()) {
+      return fail("bad polygon load mutated scene");
+    }
+
+    PhysicsWorld polyMasks;
+    makeWorld(polyMasks);
+    auto polyFlyer = [&](std::uint32_t id, float x, float vx, std::uint16_t mask) {
+      SceneBodyRecord body;
+      body.desc.id = id;
+      body.desc.shape = ShapeKind::Polygon;
+      body.desc.kind = BodyKind::Dynamic;
+      body.desc.vertices = ell;
+      body.desc.collisionLayers = mask;
+      body.x = x;
+      body.y = 2.0f;
+      body.vx = vx;
+      body.density = 1.0f;
+      return body;
+    };
+    if (polyMasks.spawnBody(polyFlyer(1, -0.8f, 2.0f, 1)) != 1 || polyMasks.spawnBody(polyFlyer(2, 0.8f, -2.0f, 1)) != 2 ||
+        polyMasks.spawnBody(polyFlyer(3, -0.8f, 2.0f, 1)) != 3 || polyMasks.spawnBody(polyFlyer(4, 0.8f, -2.0f, 2)) != 4 ||
+        polyMasks.spawnBody(polyFlyer(5, -0.8f, 2.0f, 0)) != 5 || polyMasks.spawnBody(polyFlyer(6, 0.8f, -2.0f, 1)) != 6) {
+      return fail("polygon mask spawn");
+    }
+    // Separate pairs vertically so they do not interact with each other.
+    polyMasks.setBodyTransform(3, -0.8f, 5.0f, 0.0f);
+    polyMasks.setBodyTransform(4, 0.8f, 5.0f, 0.0f);
+    polyMasks.setBodyTransform(5, -0.8f, 8.0f, 0.0f);
+    polyMasks.setBodyTransform(6, 0.8f, 8.0f, 0.0f);
+    for (int i = 0; i < 80; ++i) {
+      polyMasks.step(1.0f / 320.0f, 4);
+    }
+    SceneCapture polyMaskScene;
+    polyMasks.captureScene(polyMaskScene);
+    auto polySpeed = [&](std::uint32_t id) {
+      for (const SceneBodyRecord& body : polyMaskScene.bodies) {
+        if (body.desc.id == id) {
+          return body.vx;
+        }
+      }
+      return 0.0f;
+    };
+    if (!(polySpeed(1) < 1.2f) || !(polySpeed(2) > -1.2f)) {
+      return fail("same-layer polygons did not collide");
+    }
+    if (!(polySpeed(3) > 1.5f) || !(polySpeed(4) < -1.5f) || !(polySpeed(5) > 1.5f) || !(polySpeed(6) < -1.5f)) {
+      return fail("different or empty polygon masks collided");
+    }
+
+    PhysicsWorld demo;
+    SimulationParams demoParams;
+    demoParams.workerAuto = true;
+    demoParams.physicsHz = 320.0f;
+    demoParams.substeps = 4;
+    demoParams.ccd = true;
+    demo.create(demoParams);
+    int demoShapes = 0;
+    for (const BodyStaticDesc& body : demo.staticBodies()) {
+      demoShapes += demo.collisionShapeCount(body.id);
+    }
+    const auto demoStart = std::chrono::steady_clock::now();
+    for (int i = 0; i < 160; ++i) {
+      demo.step(1.0f / 320.0f, 4);
+    }
+    const auto demoEnd = std::chrono::steady_clock::now();
+    const double demoMs = std::chrono::duration<double, std::milli>(demoEnd - demoStart).count() / 160.0;
+
+    PhysicsWorld heavy;
+    makeWorld(heavy);
+    heavy.configureWorld({-40.0f, -8.0f, 40.0f, 40.0f}, {});
+    heavy.setGravity(-9.81f);
+    int heavyShapes = 0;
+    for (int i = 0; i < 200; ++i) {
+      const float x = static_cast<float>(i % 20) * 3.4f - 32.0f;
+      const float y = static_cast<float>(i / 20) * 2.6f + 1.0f;
+      const std::uint32_t id = spawnPolygon(heavy, uShape, x, y, 1.0f, 1);
+      if (id == 0) {
+        return fail("polygon-heavy spawn");
+      }
+      heavyShapes += heavy.collisionShapeCount(id);
+    }
+    const auto heavyStart = std::chrono::steady_clock::now();
+    for (int i = 0; i < 160; ++i) {
+      heavy.step(1.0f / 320.0f, 4);
+    }
+    const auto heavyEnd = std::chrono::steady_clock::now();
+    const double heavyMs = std::chrono::duration<double, std::milli>(heavyEnd - heavyStart).count() / 160.0;
+    std::cout << "polygon measure: demo_bodies=" << demo.staticBodies().size() << " demo_shapes=" << demoShapes
+              << " demo_step_ms=" << demoMs << " concave_bodies=" << heavy.staticBodies().size()
+              << " concave_shapes=" << heavyShapes << " concave_step_ms=" << heavyMs << "\n";
+  }
+
   std::cout << "physim_core_test ok: " << dynamicCount << " dynamic bodies, contacts=" << header->contactCount
             << ", workers_auto=" << hardwareWorkerHint() << "\n";
   return 0;

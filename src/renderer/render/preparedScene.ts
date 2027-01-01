@@ -59,10 +59,10 @@ function hsv(index: number, count: number): string {
   return `rgb(${Math.round((r + m) * 255)}, ${Math.round((g + m) * 255)}, ${Math.round((b + m) * 255)})`;
 }
 
-export function createPreparedScene(count: number, seed = 169217280): PreparedScene {
+export function createPreparedScene(count: number, seed = 169217280, kind: 'mixed' | 'concave' = 'mixed'): PreparedScene {
   const random = mulberry32(seed + count);
   const cols = Math.ceil(Math.sqrt(count * 1.6));
-  const spacing = 0.42;
+  const spacing = kind === 'concave' ? 0.7 : 0.42;
   const bodies: PreparedBody[] = [];
   for (let i = 0; i < count; i += 1) {
     const col = i % cols;
@@ -72,7 +72,35 @@ export function createPreparedScene(count: number, seed = 169217280): PreparedSc
     const y = 1.2 + row * spacing;
     const color = hsv(i, count);
     let desc: StaticBody;
-    if (kindRoll < 6) {
+    if (kind === 'concave') {
+      desc = {
+        id: i + 1,
+        shape: 2,
+        kind: 0,
+        heavy: false,
+        color,
+        radius: 0,
+        halfWidth: 0,
+        halfHeight: 0,
+        vertices: [
+          { x: -0.3, y: -0.22 },
+          { x: 0.3, y: -0.22 },
+          { x: 0.3, y: 0.22 },
+          { x: 0.12, y: 0.22 },
+          { x: 0.12, y: -0.04 },
+          { x: -0.12, y: -0.04 },
+          { x: -0.12, y: 0.22 },
+          { x: -0.3, y: 0.22 },
+        ],
+        showBorder: true,
+        text: '',
+        density: 1,
+        friction: 0.4,
+        restitution: 0.1,
+        limitRotation: true,
+        collisionLayers: 1,
+      };
+    } else if (kindRoll < 6) {
       const radius = 0.12 + Math.round(random() * 4) * 0.02;
       desc = {
         id: i + 1,

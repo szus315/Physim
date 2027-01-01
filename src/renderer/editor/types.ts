@@ -6,6 +6,7 @@ export type EditorTool =
   | 'rotate'
   | 'box'
   | 'circle'
+  | 'polygon'
   | 'delete'
   | 'hinge'
   | 'weld'
@@ -30,6 +31,12 @@ export interface PreviewBox {
   halfHeight: number;
 }
 
+export interface PreviewPolygon {
+  kind: 'polygon';
+  points: Array<{ x: number; y: number }>;
+  cursor: { x: number; y: number } | null;
+}
+
 export interface PreviewJoint {
   kind: 'joint';
   jointKind: 'revolute' | 'weld' | 'distance' | 'prismatic' | 'wheel';
@@ -52,7 +59,7 @@ export interface PreviewMarquee {
   y1: number;
 }
 
-export type EditorPreview = PreviewCircle | PreviewBox | PreviewJoint | PreviewMarquee | null;
+export type EditorPreview = PreviewCircle | PreviewBox | PreviewPolygon | PreviewJoint | PreviewMarquee | null;
 
 export interface EditorOverlayState {
   selectedBodies: number[];
@@ -72,6 +79,7 @@ export const TOOL_HINTS: Record<EditorTool, string> = {
   rotate: 'Поворот группы вокруг центра · только в паузе',
   box: 'Прямоугольник · потяните мышью',
   circle: 'Круг · потяните мышью',
+  polygon: 'Полигон · клики добавляют вершины · клик у первой точки или Enter закрывает · Alt начинает поверх тела · Backspace убирает вершину · Esc отменяет',
   delete: 'Удаление · клик по объекту',
   hinge: 'Шарнир · один клик по телу или пересечению',
   weld: 'Склейка · один клик по телу или пересечению',

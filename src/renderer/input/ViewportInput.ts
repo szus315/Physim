@@ -98,6 +98,7 @@ export class ViewportInput {
       this.editor.pointerDown(world.x, world.y, {
         shift: event.shiftKey,
         ctrl: event.ctrlKey || event.metaKey,
+        alt: event.altKey,
         screenX: event.clientX - rect.left,
         screenY: event.clientY - rect.top,
       });
@@ -110,6 +111,7 @@ export class ViewportInput {
       this.editor.pointerRightDown(world.x, world.y, {
         shift: event.shiftKey,
         ctrl: event.ctrlKey || event.metaKey,
+        alt: event.altKey,
         screenX: event.clientX - rect.left,
         screenY: event.clientY - rect.top,
       });
@@ -128,6 +130,7 @@ export class ViewportInput {
     const mods = {
       shift: event.shiftKey,
       ctrl: event.ctrlKey || event.metaKey,
+      alt: event.altKey,
       screenX: event.clientX - rect.left,
       screenY: event.clientY - rect.top,
     };
@@ -240,6 +243,11 @@ export class ViewportInput {
       this.handlers.onStep();
     } else if (event.code === 'KeyF') {
       this.handlers.onFit();
+    } else if (event.code === 'Enter' && this.editor.polygonDraftActive()) {
+      event.preventDefault();
+      this.editor.finishPolygon();
+    } else if ((event.code === 'Delete' || event.code === 'Backspace') && this.editor.undoPolygonVertex()) {
+      event.preventDefault();
     } else if (event.code === 'Delete' || event.code === 'Backspace') {
       this.handlers.onDelete();
     } else if (event.code === 'Escape') {

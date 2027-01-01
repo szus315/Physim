@@ -1,4 +1,5 @@
 #include "physim/joint.hpp"
+#include "physim/polygon_geometry.hpp"
 #include "physim/scene_capture.hpp"
 #include "physim/simulation.hpp"
 
@@ -25,6 +26,8 @@ physim::Simulation& sim() {
 bool readFiniteFloat(const Napi::Value& value, float& out);
 bool readInt(const Napi::Value& value, int& out);
 bool readUint32(const Napi::Value& value, std::uint32_t& out);
+bool numberField(const Napi::Object& obj, const char* name, float fallback, float& out);
+bool boolField(const Napi::Object& obj, const char* name, bool fallback);
 
 Napi::Value Start(const Napi::CallbackInfo& info) {
   sim().start();
@@ -126,6 +129,27 @@ physim::SceneBodyRecord spawnRecordFromJs(const Napi::Object& item) {
   body.friction = body.desc.kind == physim::BodyKind::Static ? 0.7f : 0.4f;
   body.restitution = body.desc.kind == physim::BodyKind::Static ? 0.05f : 0.1f;
   body.awake = true;
+  body.polygonWorldVertices = boolField(item, "worldVertices", false);
+  if (item.Has("vertices") && item.Get("vertices").IsArray()) {
+    const Napi::Array vertices = item.Get("vertices").As<Napi::Array>();
+    if (vertices.Length() > static_cast<std::uint32_t>(physim::kMaxPolygonVertices)) {
+      body.desc.vertices.clear();
+      return body;
+    }
+    for (std::uint32_t v = 0; v < vertices.Length(); ++v) {
+      if (!vertices.Get(v).IsObject()) {
+        body.desc.vertices.clear();
+        break;
+      }
+      const Napi::Object vertex = vertices.Get(v).As<Napi::Object>();
+      physim::Vec2 point;
+      if (!numberField(vertex, "x", 0.0f, point.x) || !numberField(vertex, "y", 0.0f, point.y)) {
+        body.desc.vertices.clear();
+        break;
+      }
+      body.desc.vertices.push_back(point);
+    }
+  }
   return body;
 }
 
@@ -724,6 +748,7 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
       }
     }
     body.awake = boolField(item, "awake", true);
+    body.legacyPolygonHull = boolField(item, "legacyPolygonHull", false);
     capture.bodies.push_back(std::move(body));
   }
   if (root.Has("joints") && !root.Get("joints").IsUndefined() && !root.Get("joints").IsNull()) {

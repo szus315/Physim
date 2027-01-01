@@ -9,6 +9,7 @@
 #include <cmath>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace physim {
 namespace {
@@ -247,8 +248,11 @@ bool PhysicsWorld::convertBodiesShape(const std::vector<std::uint32_t>& ids, Sha
     }
     const bool previousLimit = desc.limitRotation;
     const b2BodyId bodyId = impl_->bodies[it->second];
-    b2ShapeId shapes[8];
-    const int count = b2Body_GetShapes(bodyId, shapes, 8);
+    const int count = b2Body_GetShapeCount(bodyId);
+    std::vector<b2ShapeId> shapes(static_cast<std::size_t>(std::max(count, 0)));
+    if (count > 0) {
+      b2Body_GetShapes(bodyId, shapes.data(), count);
+    }
     float density = desc.density;
     float friction = desc.friction;
     float restitution = desc.restitution;
@@ -258,7 +262,10 @@ bool PhysicsWorld::convertBodiesShape(const std::vector<std::uint32_t>& ids, Sha
       restitution = b2Shape_GetRestitution(shapes[0]);
     }
     for (int i = 0; i < count; ++i) {
-      b2DestroyShape(shapes[i], true);
+      b2DestroyShape(shapes[static_cast<std::size_t>(i)], false);
+    }
+    if (count > 0) {
+      b2Body_UpdateMassFromShapes(bodyId);
     }
     b2ShapeDef shapeDef = b2DefaultShapeDef();
     shapeDef.density = density;
@@ -510,7 +517,7 @@ bool PhysicsWorld::setBodyCircle(std::uint32_t id, const CirclePatch& patch, boo
   }
   if (nextRadius != desc.radius) {
     b2ShapeId shapeId = b2_nullShapeId;
-    if (b2Body_GetShapes(bodyId, &shapeId, 1) <= 0) {
+    if (b2Body_GetShapeCount(bodyId) != 1 || b2Body_GetShapes(bodyId, &shapeId, 1) <= 0) {
       return false;
     }
     const b2Vec2 velocity = b2Body_GetLinearVelocity(bodyId);

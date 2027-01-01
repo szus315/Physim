@@ -4,6 +4,8 @@
 
 #include <box2d/box2d.h>
 
+#include <vector>
+
 namespace physim {
 
 inline void fillCollisionFilter(b2ShapeDef& shapeDef, std::uint16_t layers) {
@@ -14,20 +16,26 @@ inline void fillCollisionFilter(b2ShapeDef& shapeDef, std::uint16_t layers) {
 
 inline bool applyBodyCollisionFilter(b2BodyId bodyId, std::uint16_t layers, bool& changed) {
   changed = false;
-  b2ShapeId shapeId = b2_nullShapeId;
-  if (b2Body_GetShapes(bodyId, &shapeId, 1) <= 0) {
+  const int count = b2Body_GetShapeCount(bodyId);
+  if (count <= 0) {
     return false;
   }
-  const b2Filter current = b2Shape_GetFilter(shapeId);
-  if (current.categoryBits == layers && current.maskBits == layers && current.groupIndex == 0) {
-    return true;
+  std::vector<b2ShapeId> shapes(static_cast<std::size_t>(count));
+  if (b2Body_GetShapes(bodyId, shapes.data(), count) <= 0) {
+    return false;
   }
-  b2Filter filter = current;
-  filter.categoryBits = layers;
-  filter.maskBits = layers;
-  filter.groupIndex = 0;
-  b2Shape_SetFilter(shapeId, filter);
-  changed = true;
+  for (const b2ShapeId shapeId : shapes) {
+    const b2Filter current = b2Shape_GetFilter(shapeId);
+    if (current.categoryBits == layers && current.maskBits == layers && current.groupIndex == 0) {
+      continue;
+    }
+    b2Filter filter = current;
+    filter.categoryBits = layers;
+    filter.maskBits = layers;
+    filter.groupIndex = 0;
+    b2Shape_SetFilter(shapeId, filter);
+    changed = true;
+  }
   return true;
 }
 

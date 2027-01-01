@@ -145,6 +145,9 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
     const kind = view.getUint8(offset + 5);
     const heavy = view.getUint8(offset + 6) !== 0;
     const vertexCount = view.getUint8(offset + 7);
+    if (vertexCount > 128) {
+      throw new Error('static scene polygon has too many vertices');
+    }
     const r = view.getUint8(offset + 8);
     const g = view.getUint8(offset + 9);
     const b = view.getUint8(offset + 10);

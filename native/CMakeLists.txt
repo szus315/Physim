@@ -73,6 +73,7 @@ add_library(physim_core STATIC
   src/physics_world.cpp
   src/physics_joints.cpp
   src/physics_ops.cpp
+  src/polygon_geometry.cpp
   src/demo_scene.cpp
   src/simulation.cpp
   src/snapshot.cpp

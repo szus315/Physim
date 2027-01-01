@@ -24,6 +24,8 @@ struct SceneBodyRecord {
   float linearDamping = 0.0f;
   float angularDamping = 0.0f;
   bool awake = true;
+  bool polygonWorldVertices = false;
+  bool legacyPolygonHull = false;
 };
 
 struct SceneCapture {

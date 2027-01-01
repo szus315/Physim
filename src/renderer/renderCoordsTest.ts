@@ -701,6 +701,24 @@ async function main(): Promise<void> {
       body: polygonBody(polygonId, kind),
       pose: { id: polygonId, x: -0.2, y: 0.8, angle: 18 * DEG, flags: kind === 1 ? 4 : 0, vx: 0, vy: 0, omega: 0 },
     });
+    const concaveId = 60 + kind;
+    cases.push({
+      label: `${kindName} concave polygon`,
+      body: {
+        ...polygonBody(concaveId, kind),
+        vertices: [
+          { x: -0.9, y: -0.7 },
+          { x: 0.9, y: -0.7 },
+          { x: 0.9, y: 0.7 },
+          { x: 0.25, y: 0.7 },
+          { x: 0.25, y: -0.15 },
+          { x: -0.25, y: -0.15 },
+          { x: -0.25, y: 0.7 },
+          { x: -0.9, y: 0.7 },
+        ],
+      },
+      pose: { id: concaveId, x: 0.15, y: 1.05, angle: -22 * DEG, flags: kind === 1 ? 4 : 0, vx: 0, vy: 0, omega: 0 },
+    });
   }
 
   for (const testCase of cases) {

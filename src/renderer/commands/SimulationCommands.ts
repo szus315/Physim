@@ -132,6 +132,8 @@ export class SimulationCommands {
     radius?: number;
     halfWidth?: number;
     halfHeight?: number;
+    vertices?: Array<{ x: number; y: number }>;
+    worldVertices?: boolean;
   }): Promise<number> {
     return window.physim.spawnBody(desc, this.sceneEpoch);
   }

@@ -704,6 +704,80 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
       throw new Error('missing collision layers did not default to layer 1');
     }
 
+    const legacyPolygon = JSON.parse(serializeScene(saved.document)) as SceneDocument;
+    const legacyBody = legacyPolygon.bodies[0];
+    if (!legacyBody) {
+      throw new Error('legacy polygon fixture missing');
+    }
+    legacyBody.shape = 'polygon';
+    legacyBody.vertices = [
+      { x: 0, y: 0 },
+      { x: 1.4, y: 0 },
+      { x: 1.4, y: 0.4 },
+      { x: 0.3, y: 0.2 },
+      { x: 0, y: 0.8 },
+    ];
+    delete legacyBody.contour;
+    const legacyPolygonPath = path.join(userData, 'legacy-polygon.physcene');
+    fs.writeFileSync(legacyPolygonPath, serializeScene(legacyPolygon));
+    const openedLegacyPolygon = await session.openFile(legacyPolygonPath);
+    if (!openedLegacyPolygon.ok) {
+      throw new Error(openedLegacyPolygon.error || 'legacy polygon scene failed to open');
+    }
+    const migrated = (native.captureScene() as unknown as NativeSceneCapture).bodies.find((body) => body.id === legacyBody.id);
+    if (!migrated || migrated.vertices.length < 3 || migrated.vertices.length > 8) {
+      throw new Error('legacy polygon was not restored as a convex hull');
+    }
+    if (migrated.vertices.length === legacyBody.vertices.length) {
+      const same = migrated.vertices.every((vertex, index) => {
+        const source = legacyBody.vertices[index];
+        return source && Math.hypot(vertex.x - source.x, vertex.y - source.y) < 1e-5;
+      });
+      if (same) {
+        throw new Error('legacy concave polygon kept the original non-hull outline');
+      }
+    }
+
+    const contourDoc = JSON.parse(serializeScene(saved.document)) as SceneDocument;
+    const contourBody = contourDoc.bodies[0];
+    if (!contourBody) {
+      throw new Error('contour polygon fixture missing');
+    }
+    contourBody.shape = 'polygon';
+    contourBody.contour = true;
+    contourBody.vertices = [
+      { x: 0, y: 0 },
+      { x: 2, y: 0 },
+      { x: 2, y: 1 },
+      { x: 1, y: 1 },
+      { x: 1, y: 2 },
+      { x: 0, y: 2 },
+    ];
+    const contourPath = path.join(userData, 'contour-polygon.physcene');
+    fs.writeFileSync(contourPath, serializeScene(contourDoc));
+    const openedContour = await session.openFile(contourPath);
+    if (!openedContour.ok) {
+      throw new Error(openedContour.error || 'contour polygon scene failed to open');
+    }
+    const restoredContour = (native.captureScene() as unknown as NativeSceneCapture).bodies.find((body) => body.id === contourBody.id);
+    if (!restoredContour || restoredContour.vertices.length !== 6) {
+      throw new Error('contour polygon lost its outline');
+    }
+    const contourSave = path.join(userData, 'contour-polygon-roundtrip.physcene');
+    await session.saveManual(contourSave, contourDoc.camera);
+    const savedContour = loadSceneText(fs.readFileSync(contourSave, 'utf8'));
+    if (!savedContour.ok || savedContour.document.bodies[0]?.contour !== true || savedContour.document.bodies[0].vertices.length !== 6) {
+      throw new Error('saved contour polygon lost its discriminator or outline');
+    }
+    const reopenedContour = await session.openFile(contourSave);
+    if (!reopenedContour.ok) {
+      throw new Error(reopenedContour.error || 'contour polygon roundtrip failed');
+    }
+    const roundtripContour = (native.captureScene() as unknown as NativeSceneCapture).bodies.find((body) => body.id === contourBody.id);
+    if (!roundtripContour || roundtripContour.vertices.length !== 6) {
+      throw new Error('contour polygon roundtrip lost its outline');
+    }
+
     const snap = native.getSnapshot();
     const bodyCount = snap.readUInt32LE(16);
     if (snap.readUInt32LE(4) !== 3 || snap.length !== 132 + bodyCount * 32) {

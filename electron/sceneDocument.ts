@@ -47,6 +47,7 @@ export interface SceneBodyDocument {
   awake: boolean;
   limitRotation?: boolean;
   collisionLayers?: number;
+  contour?: boolean;
 }
 
 export interface SceneWalls {
@@ -143,6 +144,7 @@ export interface NativeSceneCapture {
     awake: boolean;
     limitRotation?: boolean;
     collisionLayers?: number;
+    legacyPolygonHull?: boolean;
   }>;
   joints?: Array<{
     id: number;
@@ -321,6 +323,7 @@ export function documentFromCapture(
       awake: body.awake,
       limitRotation: body.shape === 0 ? body.limitRotation !== false : true,
       collisionLayers: body.collisionLayers ?? 1,
+      ...(body.shape === 2 ? { contour: true } : {}),
     })),
     joints: (capture.joints ?? []).map((joint) => ({
       id: joint.id,
@@ -400,6 +403,7 @@ export function captureFromDocument(document: SceneDocument): NativeSceneCapture
       awake: body.awake,
       limitRotation: body.shape === 'circle' ? body.limitRotation !== false : true,
       collisionLayers: body.collisionLayers ?? 1,
+      legacyPolygonHull: body.shape === 'polygon' && body.contour !== true,
     })),
     joints: document.joints.map((joint) => ({
       id: joint.id,
@@ -631,8 +635,11 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
           errors.push(`Тело ${body.id}: размеры коробки должны быть положительными.`);
         }
       }
-      if (body.shape === 'polygon' && (vertices.length < 3 || vertices.length > 8)) {
-        errors.push(`Тело ${body.id}: полигон должен иметь 3–8 вершин.`);
+      if (body.shape === 'polygon' && (vertices.length < 3 || vertices.length > 128)) {
+        errors.push(`Тело ${body.id}: полигон должен иметь 3–128 вершин.`);
+      }
+      if (body.shape === 'polygon' && body.contour !== undefined && typeof body.contour !== 'boolean') {
+        errors.push(`Тело ${body.id}: некорректный признак контура.`);
       }
       if (errors.length === 0 || bodies.length < 100000) {
         bodies.push({
@@ -667,6 +674,7 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
           awake: Boolean(body.awake),
           limitRotation: body.shape === 'circle' ? body.limitRotation !== false : true,
           collisionLayers: body.collisionLayers === undefined ? 1 : Number(body.collisionLayers),
+          contour: body.shape === 'polygon' ? body.contour === true : undefined,
         });
       }
     });

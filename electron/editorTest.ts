@@ -130,6 +130,104 @@ export async function runEditorTest(
         await sleep(120);
         if ((await bodyCount()) !== 0) return { error: 'escape did not cancel drawing' };
 
+        clickTitle('Полигон');
+        fitted = await fittedCamera();
+        const cameraBefore = { ...fitted.camera };
+        const poly = [
+          toClient(fitted.camera.x - 1.2, fitted.camera.y - 0.6, fitted.camera, fitted.rect),
+          toClient(fitted.camera.x + 1.2, fitted.camera.y - 0.6, fitted.camera, fitted.rect),
+          toClient(fitted.camera.x + 1.2, fitted.camera.y + 0.8, fitted.camera, fitted.rect),
+          toClient(fitted.camera.x - 1.2, fitted.camera.y + 0.8, fitted.camera, fitted.rect),
+        ];
+        for (const point of poly) {
+          pointer('pointerdown', point.x, point.y);
+          pointer('pointerup', point.x, point.y);
+          await sleep(30);
+        }
+        pointer('pointerdown', poly[0].x, poly[0].y);
+        pointer('pointerup', poly[0].x, poly[0].y);
+        await sleep(120);
+        if ((await bodyCount()) !== 1) return { error: 'polygon tool did not create a body' };
+        const cameraAfter = window.physimDebug?.camera?.() ?? cameraBefore;
+        if (Math.abs(cameraAfter.x - cameraBefore.x) > 1e-4 || Math.abs(cameraAfter.y - cameraBefore.y) > 1e-4 || Math.abs(cameraAfter.pixelsPerMeter - cameraBefore.pixelsPerMeter) > 1e-4) {
+          return { error: 'polygon creation changed the camera' };
+        }
+        const createdPolygon = (await window.physim.captureScene()).bodies.find((item) => item.shape === 2);
+        if (!createdPolygon || createdPolygon.vertices.length < 3) return { error: 'created polygon missing contour' };
+        clickTitle('Полигон');
+        pointer('pointerdown', poly[1].x, poly[1].y);
+        pointer('pointerup', poly[1].x, poly[1].y);
+        await sleep(40);
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
+        await sleep(40);
+        if ((await bodyCount()) !== 1) return { error: 'escape did not cancel polygon draft' };
+        const selectPoint = toClient(createdPolygon.x, createdPolygon.y, cameraAfter, fitted.rect);
+        pointer('pointerdown', selectPoint.x, selectPoint.y);
+        pointer('pointerup', selectPoint.x, selectPoint.y);
+        await sleep(60);
+        const selected = window.physimDebug?.selection?.().bodies ?? [];
+        if (selected.length !== 1 || selected[0] !== createdPolygon.id) return { error: 'short polygon click did not select the body' };
+        const enterPoly = [
+          toClient(fitted.camera.x + 2.6, fitted.camera.y - 0.4, fitted.camera, fitted.rect),
+          toClient(fitted.camera.x + 3.8, fitted.camera.y - 0.4, fitted.camera, fitted.rect),
+          toClient(fitted.camera.x + 3.2, fitted.camera.y + 0.7, fitted.camera, fitted.rect),
+        ];
+        for (const point of enterPoly) {
+          pointer('pointerdown', point.x, point.y);
+          pointer('pointerup', point.x, point.y);
+          await sleep(30);
+        }
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter', bubbles: true }));
+        await sleep(120);
+        if ((await bodyCount()) !== 2) return { error: 'enter did not close polygon contour' };
+        clickTitle('Полигон');
+        const snapButton = document.querySelector('button[title="Привязка к сетке"]');
+        if (!(snapButton instanceof HTMLElement)) throw new Error('missing snap');
+        if (!snapButton.classList.contains('active')) snapButton.click();
+        await sleep(40);
+        const snapStep = 2 ** Math.ceil(Math.log2(40 / Math.max(cameraAfter.pixelsPerMeter, 1)));
+        const snapWorld = [
+          { x: fitted.camera.x - snapStep * 2, y: fitted.camera.y - snapStep },
+          { x: fitted.camera.x + snapStep * 2, y: fitted.camera.y - snapStep },
+          { x: fitted.camera.x, y: fitted.camera.y - snapStep * 3 },
+        ];
+        const snappedWorld = snapWorld.map((point) => ({
+          x: Math.round((point.x + snapStep * 0.2) / snapStep) * snapStep,
+          y: Math.round((point.y - snapStep * 0.2) / snapStep) * snapStep,
+        }));
+        for (const point of snapWorld) {
+          const screen = toClient(point.x + snapStep * 0.2, point.y - snapStep * 0.2, fitted.camera, fitted.rect);
+          pointer('pointerdown', screen.x, screen.y);
+          pointer('pointerup', screen.x, screen.y);
+          await sleep(30);
+        }
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter', bubbles: true }));
+        await sleep(160);
+        if ((await bodyCount()) !== 3) return { error: 'snapped polygon was not created' };
+        const snappedPolygon = (await window.physim.captureScene()).bodies.find((item) => item.shape === 2 && item.vertices.length === 3 && Math.abs(item.y - fitted.camera.y) > 1);
+        const snappedOk = snappedPolygon && snappedWorld.every((point) =>
+          snappedPolygon.vertices.some((vertex) => Math.hypot(snappedPolygon.x + vertex.x - point.x, snappedPolygon.y + vertex.y - point.y) < 1e-3),
+        );
+        if (!snappedOk) return { error: 'polygon vertices did not snap to the world grid' };
+        pointer('pointerdown', enterPoly[0].x, enterPoly[0].y);
+        pointer('pointerup', enterPoly[0].x, enterPoly[0].y);
+        await sleep(30);
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Backspace', bubbles: true }));
+        await sleep(30);
+        clickTitle('Круг');
+        await sleep(40);
+        if ((await bodyCount()) !== 3) return { error: 'tool change did not cancel polygon draft' };
+        if (snapButton.classList.contains('active')) snapButton.click();
+        const createdIds = (await window.physim.captureScene()).bodies.map((item) => item.id);
+        for (const id of createdIds) {
+          await window.physim.destroyBody(id);
+        }
+        await sleep(60);
+        if ((await bodyCount()) !== 0) return { error: 'polygon fixture was not removed' };
+
+        clickTitle('Круг');
+        fitted = await fittedCamera();
+        center = toClient(fitted.camera.x, fitted.camera.y, fitted.camera, fitted.rect);
         await drag(center.x, center.y, center.x + 40, center.y);
         if ((await bodyCount()) !== 1) return { error: 'circle tool did not create a body' };
         let body = await firstBody();
