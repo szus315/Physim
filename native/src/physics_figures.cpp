@@ -155,6 +155,7 @@ void PhysicsWorld::removeFiguresOfBody(std::uint32_t bodyId) {
   keptShapes.reserve(impl_->figureShapes.size());
   for (std::size_t i = 0; i < staticFigures_.size(); ++i) {
     if (staticFigures_[i].bodyId == bodyId) {
+      noteFigureReporting(staticFigures_[i], -1);
       continue;
     }
     kept.push_back(staticFigures_[i]);
@@ -386,7 +387,7 @@ bool PhysicsWorld::setFigureCircle(std::uint32_t figureId, const CirclePatch& pa
     b2Body_SetAngularVelocity(bodyId, omega);
     figure.radius = patch.radius;
     recaptureFigureBelts(figure.id);
-    emitFigureGone(figure.id);
+    dropFigureNativePairs(figure.id);
     changed = true;
   }
   if (patch.hasLimitRotation && figureCount(figure.bodyId) == 1 && figure.limitRotation != patch.limitRotation) {
@@ -432,7 +433,6 @@ bool PhysicsWorld::setFigureCollisionLayers(std::uint32_t figureId, const Collis
     b2Shape_SetFilter(shapeId, filter);
   }
   figure.collisionLayers = next;
-  emitFigureGone(figure.id);
   changed = true;
   const auto bodyIt = impl_->idToIndex.find(figure.bodyId);
   if (bodyIt != impl_->idToIndex.end()) {
@@ -701,6 +701,11 @@ bool PhysicsWorld::mergeBodies(const std::vector<std::uint32_t>& bodyIds, std::u
   }
   for (const b2ShapeId shapeId : oldPrimaryShapes) {
     b2DestroyShape(shapeId, false);
+  }
+  for (std::uint32_t id : bodyIds) {
+    for (std::uint32_t figureId : bodyFigureIds(id)) {
+      dropFigureNativePairs(figureId);
+    }
   }
   removeFiguresOfBody(primaryId);
   for (std::uint32_t id : bodyIds) {

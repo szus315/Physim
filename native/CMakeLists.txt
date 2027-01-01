@@ -101,6 +101,7 @@ endif()
 
 if(PHYSIM_BUILD_CORE_TEST)
   add_executable(physim_core_test src/core_test.cpp)
+  target_include_directories(physim_core_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(physim_core_test PRIVATE physim_core)
   if(MSVC)
     target_compile_options(physim_core_test PRIVATE /W4 /permissive- /fp:precise /EHsc)

@@ -176,11 +176,6 @@ bool PhysicsWorld::transformBodies(
   }
   followWorldJoints(ids, oldX, oldY, oldAngle);
   recaptureRotatedTransmissions(ids, oldAngle, angles);
-  for (std::uint32_t id : ids) {
-    for (std::uint32_t figureId : bodyFigureIds(id)) {
-      emitFigureGone(figureId);
-    }
-  }
   return true;
 }
 
@@ -318,7 +313,7 @@ bool PhysicsWorld::convertBodiesShape(const std::vector<std::uint32_t>& ids, Sha
     fillCollisionFilter(shapeDef, desc.collisionLayers);
     const FigureStaticDesc* currentFigure = findFigure(bodyFigureIds(id).empty() ? 0 : bodyFigureIds(id).front());
     if (currentFigure) {
-      emitFigureGone(currentFigure->id);
+      dropFigureNativePairs(currentFigure->id);
       shapeDef.isSensor = currentFigure->sensor;
       shapeDef.enableSensorEvents = impl_->sensorReporting;
       shapeDef.enableContactEvents = !currentFigure->sensor && currentFigure->contactEvents;
@@ -557,6 +552,9 @@ bool PhysicsWorld::recreateBodyKeepingFigures(std::size_t index, bool limitRotat
     }
     impl_->bodies[index] = b2_nullBodyId;
     impl_->idToIndex.erase(id);
+    for (std::uint32_t figureId : bodyFigureIds(id)) {
+      dropFigureNativePairs(figureId);
+    }
     removeFiguresOfBody(id);
     if (!addBody(body)) {
       return false;
@@ -621,6 +619,9 @@ bool PhysicsWorld::recreateCircleBody(std::size_t index, bool limitRotation) {
     }
     impl_->bodies[index] = b2_nullBodyId;
     impl_->idToIndex.erase(id);
+    for (std::uint32_t figureId : bodyFigureIds(id)) {
+      dropFigureNativePairs(figureId);
+    }
     removeFiguresOfBody(id);
     if (!addBody(body)) {
       return false;

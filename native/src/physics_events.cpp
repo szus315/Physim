@@ -8,28 +8,22 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace physim {
 namespace {
 
-std::uint64_t packShape(b2ShapeId id) {
-  return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(id.index1)) << 32) | static_cast<std::uint32_t>(id.generation);
-}
-
-std::uint64_t nativePairKey(b2ShapeId first, b2ShapeId second, bool directed) {
-  std::uint64_t a = packShape(first);
-  std::uint64_t b = packShape(second);
-  if (!directed && a > b) {
-    std::swap(a, b);
-  }
-  return a ^ (b + 0x9e3779b97f4a7c15ULL + (a << 6) + (a >> 2));
-}
-
-std::uint64_t figurePairKey(std::uint32_t first, std::uint32_t second, bool sensor) {
+PhysicsWorld::Impl::FigurePairKey makeFigurePairKey(std::uint32_t first, std::uint32_t second, bool sensor) {
+  PhysicsWorld::Impl::FigurePairKey key;
+  key.sensor = sensor;
   if (!sensor && first > second) {
     std::swap(first, second);
   }
-  return (static_cast<std::uint64_t>(first) << 32) | second;
+  key.figureA = first;
+  key.figureB = second;
+  return key;
 }
 
 std::uint32_t figureIdFromUserData(b2ShapeId shapeId) {
@@ -37,6 +31,22 @@ std::uint32_t figureIdFromUserData(b2ShapeId shapeId) {
     return 0;
   }
   return static_cast<std::uint32_t>(reinterpret_cast<uintptr_t>(b2Shape_GetUserData(shapeId)));
+}
+
+void rememberFigurePair(PhysicsWorld::Impl& impl, std::uint32_t figureId, const PhysicsWorld::Impl::NativePairKey& key) {
+  impl.figureNativePairs[figureId].push_back(key);
+}
+
+void forgetFigurePair(PhysicsWorld::Impl& impl, std::uint32_t figureId, const PhysicsWorld::Impl::NativePairKey& key) {
+  auto it = impl.figureNativePairs.find(figureId);
+  if (it == impl.figureNativePairs.end()) {
+    return;
+  }
+  auto& keys = it->second;
+  keys.erase(std::remove(keys.begin(), keys.end(), key), keys.end());
+  if (keys.empty()) {
+    impl.figureNativePairs.erase(it);
+  }
 }
 
 }  // namespace
@@ -80,37 +90,62 @@ void PhysicsWorld::applyFigureEventFlags(std::size_t figureIndex) {
   }
 }
 
-void PhysicsWorld::refreshEventReporting() {
-  bool anySensor = false;
-  bool anyContact = false;
-  bool anyStaticContact = false;
-  for (const FigureStaticDesc& figure : staticFigures_) {
-    if (figure.sensor) {
-      anySensor = true;
-    } else if (figure.contactEvents) {
-      anyContact = true;
-      const BodyStaticDesc* body = findStaticBody(figure.bodyId);
-      if (body && body->kind == BodyKind::Static) {
-        anyStaticContact = true;
-      }
+void PhysicsWorld::noteFigureReporting(const FigureStaticDesc& figure, int delta) {
+  if (delta == 0) {
+    return;
+  }
+  if (figure.sensor) {
+    impl_->sensorFigureCount += delta;
+  } else if (figure.contactEvents) {
+    impl_->contactFigureCount += delta;
+    const BodyStaticDesc* body = findStaticBody(figure.bodyId);
+    if (body && body->kind == BodyKind::Static) {
+      impl_->staticContactFigureCount += delta;
     }
   }
-  const bool changed = anySensor != impl_->sensorReporting || anyContact != impl_->contactReporting ||
-                       anyStaticContact != impl_->staticContactReporting;
+  if (impl_->sensorFigureCount < 0) {
+    impl_->sensorFigureCount = 0;
+  }
+  if (impl_->contactFigureCount < 0) {
+    impl_->contactFigureCount = 0;
+  }
+  if (impl_->staticContactFigureCount < 0) {
+    impl_->staticContactFigureCount = 0;
+  }
+}
+
+void PhysicsWorld::syncEventReportingMode() {
+  const bool anySensor = impl_->sensorFigureCount > 0;
+  const bool anyContact = impl_->contactFigureCount > 0;
+  const bool anyStaticContact = impl_->staticContactFigureCount > 0;
+  const bool sensorChanged = anySensor != impl_->sensorReporting;
+  const bool contactChanged = anyContact != impl_->contactReporting;
+  const bool staticChanged = anyStaticContact != impl_->staticContactReporting;
   impl_->sensorReporting = anySensor;
   impl_->contactReporting = anyContact;
   impl_->staticContactReporting = anyStaticContact;
-  if (!changed && !anySensor && !anyContact) {
-    return;
-  }
-  for (std::size_t i = 0; i < staticFigures_.size(); ++i) {
-    applyFigureEventFlags(i);
+  if (sensorChanged || staticChanged || (contactChanged && !anyContact)) {
+    impl_->reportingRefreshCount += 1;
+    for (std::size_t i = 0; i < staticFigures_.size(); ++i) {
+      applyFigureEventFlags(i);
+    }
   }
   if (!anySensor && !anyContact) {
     impl_->nativePairs.clear();
     impl_->figurePairCounts.clear();
+    impl_->figureNativePairs.clear();
     impl_->sensorVisitors.clear();
   }
+}
+
+void PhysicsWorld::refreshEventReporting() {
+  impl_->sensorFigureCount = 0;
+  impl_->contactFigureCount = 0;
+  impl_->staticContactFigureCount = 0;
+  for (const FigureStaticDesc& figure : staticFigures_) {
+    noteFigureReporting(figure, 1);
+  }
+  syncEventReportingMode();
 }
 
 bool PhysicsWorld::recreateFigureShapes(std::size_t figureIndex) {
@@ -129,7 +164,7 @@ bool PhysicsWorld::recreateFigureShapes(std::size_t figureIndex) {
   if (!b2Body_IsValid(bodyId)) {
     return false;
   }
-  emitFigureGone(figure.id);
+  dropFigureNativePairs(figure.id);
   const b2Vec2 velocity = b2Body_GetLinearVelocity(bodyId);
   const float omega = b2Body_GetAngularVelocity(bodyId);
   for (const b2ShapeId shapeId : impl_->figureShapes[figureIndex]) {
@@ -144,7 +179,7 @@ bool PhysicsWorld::recreateFigureShapes(std::size_t figureIndex) {
   b2Body_UpdateMassFromShapes(bodyId);
   b2Body_SetLinearVelocity(bodyId, velocity);
   b2Body_SetAngularVelocity(bodyId, omega);
-  refreshEventReporting();
+  applyFigureEventFlags(figureIndex);
   return true;
 }
 
@@ -166,19 +201,26 @@ bool PhysicsWorld::setFigureSensor(std::uint32_t figureId, const SensorPatch& pa
   if (nextSensor == figure.sensor && nextContact == figure.contactEvents) {
     return true;
   }
+  const FigureStaticDesc previous = figure;
   const bool recreate = nextSensor != figure.sensor;
+  noteFigureReporting(previous, -1);
   figure.sensor = nextSensor;
   figure.contactEvents = nextContact;
   if (recreate) {
     if (!recreateFigureShapes(it->second)) {
-      figure.sensor = !nextSensor;
-      figure.contactEvents = patch.hasContactEvents ? !nextContact : figure.contactEvents;
+      figure = previous;
+      noteFigureReporting(previous, 1);
       return false;
     }
+    if (previous.sensor && !figure.sensor) {
+      emitFigureGone(figure.id);
+    }
   } else {
-    emitFigureGone(figure.id);
-    refreshEventReporting();
+    dropFigureNativePairs(figure.id);
+    applyFigureEventFlags(it->second);
   }
+  noteFigureReporting(figure, 1);
+  syncEventReportingMode();
   changed = true;
   return true;
 }
@@ -192,17 +234,41 @@ void PhysicsWorld::pushFigureEvent(FigureEvent event) {
   impl_->events.push_back(event);
 }
 
-void PhysicsWorld::emitFigureGone(std::uint32_t figureId) {
-  std::vector<std::uint64_t> doomedNative;
-  for (const auto& entry : impl_->nativePairs) {
-    if (entry.second.figureA == figureId || entry.second.figureB == figureId) {
-      doomedNative.push_back(entry.first);
-    }
+void PhysicsWorld::dropFigureNativePairs(std::uint32_t figureId) {
+  auto indexIt = impl_->figureNativePairs.find(figureId);
+  if (indexIt == impl_->figureNativePairs.end()) {
+    return;
   }
-  for (std::uint64_t key : doomedNative) {
-    const Impl::NativePair pair = impl_->nativePairs[key];
-    impl_->nativePairs.erase(key);
-    const std::uint64_t pairKey = figurePairKey(pair.figureA, pair.figureB, pair.sensor);
+  const std::vector<Impl::NativePairKey> keys = indexIt->second;
+  for (const Impl::NativePairKey& key : keys) {
+    const auto pairIt = impl_->nativePairs.find(key);
+    if (pairIt == impl_->nativePairs.end()) {
+      continue;
+    }
+    const Impl::NativePair pair = pairIt->second;
+    impl_->nativePairs.erase(pairIt);
+    forgetFigurePair(*impl_, pair.figureA, key);
+    forgetFigurePair(*impl_, pair.figureB, key);
+  }
+  impl_->figureNativePairs.erase(figureId);
+}
+
+void PhysicsWorld::emitFigureGone(std::uint32_t figureId) {
+  auto indexIt = impl_->figureNativePairs.find(figureId);
+  std::vector<Impl::NativePairKey> keys;
+  if (indexIt != impl_->figureNativePairs.end()) {
+    keys = indexIt->second;
+  }
+  for (const Impl::NativePairKey& key : keys) {
+    const auto pairIt = impl_->nativePairs.find(key);
+    if (pairIt == impl_->nativePairs.end()) {
+      continue;
+    }
+    const Impl::NativePair pair = pairIt->second;
+    impl_->nativePairs.erase(pairIt);
+    forgetFigurePair(*impl_, pair.figureA, key);
+    forgetFigurePair(*impl_, pair.figureB, key);
+    const Impl::FigurePairKey pairKey = makeFigurePairKey(pair.figureA, pair.figureB, pair.sensor);
     auto countIt = impl_->figurePairCounts.find(pairKey);
     if (countIt == impl_->figurePairCounts.end()) {
       continue;
@@ -221,10 +287,10 @@ void PhysicsWorld::emitFigureGone(std::uint32_t figureId) {
         }
       }
     }
-    const FigureStaticDesc* sensor = findFigure(pair.figureA);
-    const FigureStaticDesc* visitor = findFigure(pair.figureB);
+    const FigureStaticDesc* figureA = findFigure(pair.figureA);
+    const FigureStaticDesc* figureB = findFigure(pair.figureB);
     if (pair.sensor) {
-      if (sensor && sensor->id != figureId) {
+      if (figureA && figureA->id != figureId && figureA->sensor) {
         FigureEvent event;
         event.kind = FigureEventKind::SensorExit;
         event.figureA = pair.figureA;
@@ -234,7 +300,7 @@ void PhysicsWorld::emitFigureGone(std::uint32_t figureId) {
         event.stepIndex = impl_->stepIndex;
         pushFigureEvent(event);
       }
-    } else if ((sensor && sensor->id != figureId) || (visitor && visitor->id != figureId)) {
+    } else if ((figureA && figureA->id != figureId) || (figureB && figureB->id != figureId)) {
       FigureEvent event;
       event.kind = FigureEventKind::ContactEnd;
       event.figureA = pair.figureA;
@@ -245,9 +311,26 @@ void PhysicsWorld::emitFigureGone(std::uint32_t figureId) {
       pushFigureEvent(event);
     }
   }
+  impl_->figureNativePairs.erase(figureId);
+  if (impl_->figurePairCounts.empty()) {
+    impl_->sensorVisitors.erase(figureId);
+  } else {
+    bool stillSensor = false;
+    for (const auto& entry : impl_->figurePairCounts) {
+      if (entry.first.sensor && entry.first.figureA == figureId) {
+        stillSensor = true;
+        break;
+      }
+    }
+    if (!stillSensor) {
+      impl_->sensorVisitors.erase(figureId);
+    }
+  }
 }
 
 void PhysicsWorld::collectFigureEvents() {
+  // Pause keeps the last stepped overlap/contact state for figures that still exist.
+  // The next real step reconciles native pairs with Box2D sensor/contact data.
   if (B2_IS_NULL(impl_->worldId) || (!impl_->sensorReporting && !impl_->contactReporting)) {
     return;
   }
@@ -272,7 +355,7 @@ void PhysicsWorld::collectFigureEvents() {
     } else if (!first->contactEvents && !second->contactEvents) {
       return;
     }
-    const std::uint64_t nativeKey = nativePairKey(shapeA, shapeB, sensorEvent);
+    const Impl::NativePairKey nativeKey = makeNativePairKey(shapeA, shapeB, sensorEvent);
     if (impl_->nativePairs.find(nativeKey) != impl_->nativePairs.end()) {
       return;
     }
@@ -283,10 +366,13 @@ void PhysicsWorld::collectFigureEvents() {
     pair.bodyB = second->bodyId;
     pair.sensor = sensorEvent;
     impl_->nativePairs[nativeKey] = pair;
-    const std::uint64_t pairKey = figurePairKey(figureA, figureB, sensorEvent);
+    rememberFigurePair(*impl_, figureA, nativeKey);
+    rememberFigurePair(*impl_, figureB, nativeKey);
+    const Impl::FigurePairKey pairKey = makeFigurePairKey(figureA, figureB, sensorEvent);
     int& count = impl_->figurePairCounts[pairKey];
+    const bool fresh = count == 0;
     count += 1;
-    if (count != 1) {
+    if (!fresh) {
       return;
     }
     FigureEvent event;
@@ -303,14 +389,16 @@ void PhysicsWorld::collectFigureEvents() {
   };
 
   auto endPair = [&](b2ShapeId shapeA, b2ShapeId shapeB, bool sensorEvent) {
-    const std::uint64_t nativeKey = nativePairKey(shapeA, shapeB, sensorEvent);
+    const Impl::NativePairKey nativeKey = makeNativePairKey(shapeA, shapeB, sensorEvent);
     const auto it = impl_->nativePairs.find(nativeKey);
     if (it == impl_->nativePairs.end()) {
       return;
     }
     const Impl::NativePair pair = it->second;
     impl_->nativePairs.erase(it);
-    const std::uint64_t pairKey = figurePairKey(pair.figureA, pair.figureB, pair.sensor);
+    forgetFigurePair(*impl_, pair.figureA, nativeKey);
+    forgetFigurePair(*impl_, pair.figureB, nativeKey);
+    const Impl::FigurePairKey pairKey = makeFigurePairKey(pair.figureA, pair.figureB, pair.sensor);
     auto countIt = impl_->figurePairCounts.find(pairKey);
     if (countIt == impl_->figurePairCounts.end()) {
       return;
@@ -357,6 +445,167 @@ void PhysicsWorld::collectFigureEvents() {
       endPair(contactEvents.endEvents[i].shapeIdA, contactEvents.endEvents[i].shapeIdB, false);
     }
   }
+
+  reconcileLivePairs();
+}
+
+void PhysicsWorld::reconcileLivePairs() {
+  if (B2_IS_NULL(impl_->worldId) || (!impl_->sensorReporting && !impl_->contactReporting)) {
+    return;
+  }
+
+  const auto previousCounts = impl_->figurePairCounts;
+  std::unordered_set<Impl::NativePairKey, Impl::NativePairKeyHash> live;
+  auto addLivePair = [&](b2ShapeId shapeA, b2ShapeId shapeB, bool sensorEvent) {
+    const std::uint32_t figureA = figureIdFromUserData(shapeA);
+    const std::uint32_t figureB = figureIdFromUserData(shapeB);
+    if (figureA == 0 || figureB == 0 || figureA == figureB) {
+      return;
+    }
+    const FigureStaticDesc* first = findFigure(figureA);
+    const FigureStaticDesc* second = findFigure(figureB);
+    if (!first || !second || first->bodyId == second->bodyId) {
+      return;
+    }
+    if (sensorEvent) {
+      if (!first->sensor) {
+        return;
+      }
+    } else if (first->sensor || second->sensor) {
+      return;
+    } else if (!first->contactEvents && !second->contactEvents) {
+      return;
+    }
+    const Impl::NativePairKey key = makeNativePairKey(shapeA, shapeB, sensorEvent);
+    live.insert(key);
+    if (impl_->nativePairs.find(key) != impl_->nativePairs.end()) {
+      return;
+    }
+    Impl::NativePair pair;
+    pair.figureA = figureA;
+    pair.figureB = figureB;
+    pair.bodyA = first->bodyId;
+    pair.bodyB = second->bodyId;
+    pair.sensor = sensorEvent;
+    impl_->nativePairs[key] = pair;
+    rememberFigurePair(*impl_, figureA, key);
+    rememberFigurePair(*impl_, figureB, key);
+    const Impl::FigurePairKey pairKey = makeFigurePairKey(figureA, figureB, sensorEvent);
+    impl_->figurePairCounts[pairKey] += 1;
+    if (sensorEvent) {
+      impl_->sensorVisitors[figureA].insert(figureB);
+    }
+  };
+
+  if (impl_->sensorReporting) {
+    for (std::size_t i = 0; i < staticFigures_.size(); ++i) {
+      if (!staticFigures_[i].sensor || i >= impl_->figureShapes.size()) {
+        continue;
+      }
+      for (const b2ShapeId sensorShape : impl_->figureShapes[i]) {
+        if (!b2Shape_IsValid(sensorShape) || !b2Shape_IsSensor(sensorShape)) {
+          continue;
+        }
+        const int capacity = b2Shape_GetSensorCapacity(sensorShape);
+        if (capacity <= 0) {
+          continue;
+        }
+        std::vector<b2ShapeId> visitors(static_cast<std::size_t>(capacity));
+        const int got = b2Shape_GetSensorData(sensorShape, visitors.data(), capacity);
+        for (int v = 0; v < got; ++v) {
+          addLivePair(sensorShape, visitors[static_cast<std::size_t>(v)], true);
+        }
+      }
+    }
+  }
+
+  if (impl_->contactReporting) {
+    for (std::size_t i = 0; i < staticFigures_.size(); ++i) {
+      if (staticFigures_[i].sensor || i >= impl_->figureShapes.size()) {
+        continue;
+      }
+      for (const b2ShapeId shapeId : impl_->figureShapes[i]) {
+        if (!b2Shape_IsValid(shapeId) || !b2Shape_AreContactEventsEnabled(shapeId)) {
+          continue;
+        }
+        const int capacity = b2Shape_GetContactCapacity(shapeId);
+        if (capacity <= 0) {
+          continue;
+        }
+        std::vector<b2ContactData> contacts(static_cast<std::size_t>(capacity));
+        const int got = b2Shape_GetContactData(shapeId, contacts.data(), capacity);
+        for (int c = 0; c < got; ++c) {
+          const b2ContactData& contact = contacts[static_cast<std::size_t>(c)];
+          const b2ShapeId other = B2_ID_EQUALS(contact.shapeIdA, shapeId) ? contact.shapeIdB : contact.shapeIdA;
+          if (b2Shape_IsValid(other)) {
+            addLivePair(shapeId, other, false);
+          }
+        }
+      }
+    }
+  }
+
+  std::vector<Impl::NativePairKey> stale;
+  for (const auto& entry : impl_->nativePairs) {
+    if (live.find(entry.first) == live.end()) {
+      stale.push_back(entry.first);
+    }
+  }
+  for (const Impl::NativePairKey& key : stale) {
+    const auto it = impl_->nativePairs.find(key);
+    if (it == impl_->nativePairs.end()) {
+      continue;
+    }
+    const Impl::NativePair pair = it->second;
+    impl_->nativePairs.erase(it);
+    forgetFigurePair(*impl_, pair.figureA, key);
+    forgetFigurePair(*impl_, pair.figureB, key);
+  }
+
+  std::unordered_map<Impl::FigurePairKey, int, Impl::FigurePairKeyHash> rebuiltCounts;
+  std::unordered_map<Impl::FigurePairKey, Impl::NativePair, Impl::FigurePairKeyHash> rebuiltSample;
+  impl_->sensorVisitors.clear();
+  for (const auto& entry : impl_->nativePairs) {
+    const Impl::FigurePairKey pairKey = makeFigurePairKey(entry.second.figureA, entry.second.figureB, entry.second.sensor);
+    rebuiltCounts[pairKey] += 1;
+    rebuiltSample[pairKey] = entry.second;
+    if (entry.second.sensor) {
+      impl_->sensorVisitors[entry.second.figureA].insert(entry.second.figureB);
+    }
+  }
+  for (const auto& entry : previousCounts) {
+    if (rebuiltCounts.find(entry.first) != rebuiltCounts.end()) {
+      continue;
+    }
+    const FigureStaticDesc* figureA = findFigure(entry.first.figureA);
+    const FigureStaticDesc* figureB = findFigure(entry.first.figureB);
+    if (!figureA || !figureB) {
+      continue;
+    }
+    FigureEvent event;
+    event.kind = entry.first.sensor ? FigureEventKind::SensorExit : FigureEventKind::ContactEnd;
+    event.figureA = entry.first.sensor ? entry.first.figureA : entry.first.figureA;
+    event.figureB = entry.first.figureB;
+    event.bodyA = figureA->bodyId;
+    event.bodyB = figureB->bodyId;
+    event.stepIndex = impl_->stepIndex;
+    pushFigureEvent(event);
+  }
+  for (const auto& entry : rebuiltCounts) {
+    if (previousCounts.find(entry.first) != previousCounts.end()) {
+      continue;
+    }
+    const Impl::NativePair& sample = rebuiltSample[entry.first];
+    FigureEvent event;
+    event.kind = entry.first.sensor ? FigureEventKind::SensorEnter : FigureEventKind::ContactBegin;
+    event.figureA = sample.figureA;
+    event.figureB = sample.figureB;
+    event.bodyA = sample.bodyA;
+    event.bodyB = sample.bodyB;
+    event.stepIndex = impl_->stepIndex;
+    pushFigureEvent(event);
+  }
+  impl_->figurePairCounts.swap(rebuiltCounts);
 }
 
 const std::vector<FigureEvent>& PhysicsWorld::recentEvents() const {
@@ -396,6 +645,7 @@ void PhysicsWorld::copySensorRuntime(std::vector<SensorRuntime>& out) const {
 void PhysicsWorld::clearEventRuntime() {
   impl_->nativePairs.clear();
   impl_->figurePairCounts.clear();
+  impl_->figureNativePairs.clear();
   impl_->sensorVisitors.clear();
   impl_->events.clear();
   impl_->eventOverflow = false;
@@ -414,6 +664,18 @@ void PhysicsWorld::clearLiveOverlaps() {
 
 std::uint64_t PhysicsWorld::stepIndex() const {
   return impl_->stepIndex;
+}
+
+int PhysicsWorld::reportingSensorCount() const {
+  return impl_->sensorFigureCount;
+}
+
+int PhysicsWorld::reportingContactCount() const {
+  return impl_->contactFigureCount;
+}
+
+int PhysicsWorld::reportingRefreshCount() const {
+  return impl_->reportingRefreshCount;
 }
 
 }  // namespace physim

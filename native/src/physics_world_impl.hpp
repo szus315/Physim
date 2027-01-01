@@ -5,6 +5,7 @@
 #include <box2d/box2d.h>
 
 #include <cstdint>
+#include <functional>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -34,6 +35,49 @@ struct PhysicsWorld::Impl {
     bool ready = false;
   };
   std::unordered_map<std::uint32_t, AngleTrack> angleTracks;
+  struct NativePairKey {
+    std::int32_t indexA = 0;
+    std::uint16_t worldA = 0;
+    std::uint16_t generationA = 0;
+    std::int32_t indexB = 0;
+    std::uint16_t worldB = 0;
+    std::uint16_t generationB = 0;
+    bool sensor = false;
+
+    bool operator==(const NativePairKey& other) const {
+      return indexA == other.indexA && worldA == other.worldA && generationA == other.generationA && indexB == other.indexB &&
+             worldB == other.worldB && generationB == other.generationB && sensor == other.sensor;
+    }
+  };
+  struct NativePairKeyHash {
+    std::size_t operator()(const NativePairKey& key) const {
+      std::uint64_t hash = static_cast<std::uint32_t>(key.indexA);
+      hash = hash * 0x9e3779b97f4a7c15ULL + key.generationA;
+      hash = hash * 0x9e3779b97f4a7c15ULL + key.worldA;
+      hash = hash * 0x9e3779b97f4a7c15ULL + static_cast<std::uint32_t>(key.indexB);
+      hash = hash * 0x9e3779b97f4a7c15ULL + key.generationB;
+      hash = hash * 0x9e3779b97f4a7c15ULL + key.worldB;
+      hash = hash * 0x9e3779b97f4a7c15ULL + (key.sensor ? 1u : 0u);
+      return static_cast<std::size_t>(hash);
+    }
+  };
+  struct FigurePairKey {
+    std::uint32_t figureA = 0;
+    std::uint32_t figureB = 0;
+    bool sensor = false;
+
+    bool operator==(const FigurePairKey& other) const {
+      return figureA == other.figureA && figureB == other.figureB && sensor == other.sensor;
+    }
+  };
+  struct FigurePairKeyHash {
+    std::size_t operator()(const FigurePairKey& key) const {
+      std::uint64_t hash = key.figureA;
+      hash = hash * 0x9e3779b97f4a7c15ULL + key.figureB;
+      hash = hash * 0x9e3779b97f4a7c15ULL + (key.sensor ? 1u : 0u);
+      return static_cast<std::size_t>(hash);
+    }
+  };
   struct NativePair {
     std::uint32_t figureA = 0;
     std::uint32_t figureB = 0;
@@ -41,8 +85,9 @@ struct PhysicsWorld::Impl {
     std::uint32_t bodyB = 0;
     bool sensor = false;
   };
-  std::unordered_map<std::uint64_t, NativePair> nativePairs;
-  std::unordered_map<std::uint64_t, int> figurePairCounts;
+  std::unordered_map<NativePairKey, NativePair, NativePairKeyHash> nativePairs;
+  std::unordered_map<FigurePairKey, int, FigurePairKeyHash> figurePairCounts;
+  std::unordered_map<std::uint32_t, std::vector<NativePairKey>> figureNativePairs;
   std::unordered_map<std::uint32_t, std::unordered_set<std::uint32_t>> sensorVisitors;
   std::vector<FigureEvent> events;
   std::uint32_t eventSequence = 0;
@@ -50,7 +95,27 @@ struct PhysicsWorld::Impl {
   bool sensorReporting = false;
   bool contactReporting = false;
   bool staticContactReporting = false;
+  int sensorFigureCount = 0;
+  int contactFigureCount = 0;
+  int staticContactFigureCount = 0;
+  int reportingRefreshCount = 0;
   std::uint64_t stepIndex = 0;
 };
+
+inline PhysicsWorld::Impl::NativePairKey makeNativePairKey(b2ShapeId first, b2ShapeId second, bool sensor) {
+  PhysicsWorld::Impl::NativePairKey key;
+  key.sensor = sensor;
+  const bool swap = !sensor && (first.index1 > second.index1 || (first.index1 == second.index1 && first.generation > second.generation) ||
+                                (first.index1 == second.index1 && first.generation == second.generation && first.world0 > second.world0));
+  const b2ShapeId a = swap ? second : first;
+  const b2ShapeId b = swap ? first : second;
+  key.indexA = a.index1;
+  key.worldA = a.world0;
+  key.generationA = a.generation;
+  key.indexB = b.index1;
+  key.worldB = b.world0;
+  key.generationB = b.generation;
+  return key;
+}
 
 }  // namespace physim

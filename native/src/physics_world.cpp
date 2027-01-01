@@ -99,6 +99,9 @@ void PhysicsWorld::destroy() {
   impl_->sensorReporting = false;
   impl_->contactReporting = false;
   impl_->staticContactReporting = false;
+  impl_->sensorFigureCount = 0;
+  impl_->contactFigureCount = 0;
+  impl_->staticContactFigureCount = 0;
   impl_->stepIndex = 0;
   nextBodyId_ = 1;
   nextFigureId_ = 1;
@@ -128,6 +131,9 @@ void PhysicsWorld::clearBodies() {
   impl_->sensorReporting = false;
   impl_->contactReporting = false;
   impl_->staticContactReporting = false;
+  impl_->sensorFigureCount = 0;
+  impl_->contactFigureCount = 0;
+  impl_->staticContactFigureCount = 0;
 }
 
 void PhysicsWorld::adoptScene(const DemoSceneResult& scene) {
@@ -378,7 +384,14 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
     b2Body_SetUserData(bodyId, reinterpret_cast<void*>(static_cast<uintptr_t>(record.desc.id)));
     b2Body_UpdateMassFromShapes(bodyId);
     syncPrimaryBodyDesc(staticBodies_.size() - 1);
-    refreshEventReporting();
+    for (const FigureStaticDesc& figure : record.figures) {
+      const FigureStaticDesc* stored = findFigure(figure.id);
+      if (stored) {
+        noteFigureReporting(*stored, 1);
+        applyFigureEventFlags(impl_->figureToIndex[stored->id]);
+      }
+    }
+    syncEventReportingMode();
     return true;
   }
 
@@ -486,8 +499,9 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
   }
   impl_->figureShapes.back() = std::move(shapes);
   indexFigure(staticFigures_.size() - 1);
+  noteFigureReporting(staticFigures_.back(), 1);
   applyFigureEventFlags(staticFigures_.size() - 1);
-  refreshEventReporting();
+  syncEventReportingMode();
   return true;
 }
 
@@ -620,7 +634,7 @@ bool PhysicsWorld::destroyBody(std::uint32_t id) {
   staticBodies_.erase(staticBodies_.begin() + static_cast<std::ptrdiff_t>(index));
   removeFiguresOfBody(id);
   rebuildIdIndex();
-  refreshEventReporting();
+  syncEventReportingMode();
   return true;
 }
 
@@ -640,9 +654,6 @@ bool PhysicsWorld::setBodyTransform(std::uint32_t id, float x, float y, float an
   b2Body_SetAwake(bodyId, true);
   followWorldJoints({id}, {static_cast<float>(oldPos.x)}, {static_cast<float>(oldPos.y)}, {oldAngle});
   recaptureRotatedTransmissions({id}, {oldAngle}, {angle});
-  for (std::uint32_t figureId : bodyFigureIds(id)) {
-    emitFigureGone(figureId);
-  }
   return true;
 }
 
@@ -740,7 +751,10 @@ bool PhysicsWorld::setBodyKind(std::uint32_t id, BodyKind kind) {
   staticBodies_[it->second].kind = kind;
   refreshEventReporting();
   for (std::uint32_t figureId : bodyFigureIds(id)) {
-    emitFigureGone(figureId);
+    const auto figureIt = impl_->figureToIndex.find(figureId);
+    if (figureIt != impl_->figureToIndex.end()) {
+      applyFigureEventFlags(figureIt->second);
+    }
   }
   return true;
 }

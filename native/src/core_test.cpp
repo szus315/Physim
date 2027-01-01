@@ -5,6 +5,10 @@
 #include "physim/simulation.hpp"
 #include "physim/snapshot.hpp"
 #include "physim/types.hpp"
+#include "physics_world_impl.hpp"
+
+#include <box2d/id.h>
+#include <unordered_map>
 
 #include <algorithm>
 #include <chrono>
@@ -4933,8 +4937,8 @@ int main() {
     if (!masks.setFigureCollisionLayers(masks.bodyFigureIds(maskVisitor).front(), otherLayer, layerChanged)) {
       return fail("mask change");
     }
-    if (masks.sensorVisitorCount(masks.bodyFigureIds(maskSensor).front()) != 0) {
-      return fail("mask change left stale overlap");
+    if (masks.sensorVisitorCount(masks.bodyFigureIds(maskSensor).front()) != 1) {
+      return fail("mask change dropped last confirmed overlap before the next step");
     }
     masks.step(1.0f / 320.0f, 4);
     if (masks.sensorVisitorCount(masks.bodyFigureIds(maskSensor).front()) != 0 || countKind(masks, FigureEventKind::SensorEnter) != 1) {
@@ -5040,8 +5044,8 @@ int main() {
     if (!concave.setBodyTransform(concaveVisitor, concaveX + 8.0f, concaveY, 0.0f)) {
       return fail("concave visitor leave");
     }
-    if (concave.sensorVisitorCount(concave.bodyFigureIds(concaveId).front()) != 0) {
-      return fail("pause move left stale concave overlap");
+    if (concave.sensorVisitorCount(concave.bodyFigureIds(concaveId).front()) != 1) {
+      return fail("pause leave dropped last confirmed concave overlap");
     }
     concave.step(1.0f / 320.0f, 4);
     if (countKind(concave, FigureEventKind::SensorExit) != 1 || concave.sensorVisitorCount(concave.bodyFigureIds(concaveId).front()) != 0) {
@@ -5304,6 +5308,342 @@ int main() {
     if (againJoint == nullptr || std::fabs(againJoint->phaseA - againJoint->phaseB - againJoint->phaseTarget) > 0.25 ||
         !std::isfinite(omegaAgainA) || !std::isfinite(omegaAgainB) || omegaAgainA <= 0.0f || omegaAgainB <= 0.0f) {
       return fail("reconnect after last transmission used stale track");
+    }
+  }
+
+  {
+    auto makeWorld = [](PhysicsWorld& target) {
+      SimulationParams local;
+      local.workerAuto = false;
+      local.workerCount = 1;
+      local.sleeping = false;
+      target.createEmpty(local);
+      target.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+      target.setGravity(0.0f);
+    };
+    auto spawnCircleAt = [](PhysicsWorld& target, float x, float y, float radius, BodyKind kind) {
+      SceneBodyRecord body;
+      body.desc.shape = ShapeKind::Circle;
+      body.desc.kind = kind;
+      body.desc.radius = radius;
+      body.x = x;
+      body.y = y;
+      body.density = 1.0f;
+      return target.spawnBody(body);
+    };
+    auto spawnBoxAt = [](PhysicsWorld& target, float x, float y, float half, BodyKind kind) {
+      SceneBodyRecord body;
+      body.desc.shape = ShapeKind::Box;
+      body.desc.kind = kind;
+      body.desc.halfWidth = half;
+      body.desc.halfHeight = half;
+      body.x = x;
+      body.y = y;
+      body.density = 1.0f;
+      return target.spawnBody(body);
+    };
+    auto countKind = [](const PhysicsWorld& target, FigureEventKind kind) {
+      int count = 0;
+      for (const FigureEvent& event : target.recentEvents()) {
+        if (event.kind == kind) {
+          count += 1;
+        }
+      }
+      return count;
+    };
+    auto enableSensor = [](PhysicsWorld& target, std::uint32_t bodyId) {
+      SensorPatch patch;
+      patch.hasSensor = true;
+      patch.sensor = true;
+      bool changed = false;
+      return target.setFigureSensor(target.bodyFigureIds(bodyId).front(), patch, changed);
+    };
+
+    b2ShapeId shapeA{};
+    b2ShapeId shapeB{};
+    b2ShapeId shapeC{};
+    b2ShapeId shapeD{};
+    shapeA.index1 = 1;
+    shapeA.generation = 1;
+    shapeB.index1 = 267;
+    shapeB.generation = 1;
+    shapeC.index1 = 5;
+    shapeC.generation = 1;
+    shapeD.index1 = 6;
+    shapeD.generation = 1;
+    const auto keyAB = makeNativePairKey(shapeA, shapeB, true);
+    const auto keyCD = makeNativePairKey(shapeC, shapeD, true);
+    if (keyAB == keyCD) {
+      return fail("native pair keys collided");
+    }
+    std::unordered_map<PhysicsWorld::Impl::NativePairKey, int, PhysicsWorld::Impl::NativePairKeyHash> keys;
+    keys[keyAB] = 1;
+    keys[keyCD] = 2;
+    keys.erase(keyAB);
+    if (keys.size() != 1 || keys[keyCD] != 2) {
+      return fail("native pair container lost the independent pair");
+    }
+    b2ShapeId reused = shapeA;
+    reused.generation = 2;
+    if (makeNativePairKey(reused, shapeB, true) == keyAB) {
+      return fail("reused shape index kept the old generation key");
+    }
+    if (makeNativePairKey(shapeA, shapeB, false) == makeNativePairKey(shapeB, shapeA, false)) {
+      // contacts are canonical, so swapped order must match
+    } else {
+      return fail("contact pair key was not canonical");
+    }
+    if (makeNativePairKey(shapeA, shapeB, true) == makeNativePairKey(shapeB, shapeA, true)) {
+      return fail("sensor pair key lost direction");
+    }
+
+    PhysicsWorld stay;
+    makeWorld(stay);
+    const std::uint32_t staySensor = spawnBoxAt(stay, 0.0f, 2.0f, 0.5f, BodyKind::Static);
+    const std::uint32_t stayVisitor = spawnCircleAt(stay, 0.0f, 2.0f, 0.2f, BodyKind::Dynamic);
+    if (staySensor == 0 || stayVisitor == 0 || !enableSensor(stay, staySensor)) {
+      return fail("stay sensor setup");
+    }
+    stay.step(1.0f / 320.0f, 4);
+    const std::uint32_t stayFigure = stay.bodyFigureIds(staySensor).front();
+    if (stay.sensorVisitorCount(stayFigure) != 1 || countKind(stay, FigureEventKind::SensorEnter) != 1) {
+      return fail("stay sensor missed enter");
+    }
+    if (!stay.setBodyTransform(stayVisitor, 0.05f, 2.0f, 0.2f) || stay.sensorVisitorCount(stayFigure) != 1) {
+      return fail("pause move inside dropped overlap");
+    }
+    stay.step(1.0f / 320.0f, 4);
+    if (stay.sensorVisitorCount(stayFigure) != 1 || countKind(stay, FigureEventKind::SensorEnter) != 1 ||
+        countKind(stay, FigureEventKind::SensorExit) != 0) {
+      return fail("move inside emitted extra sensor events");
+    }
+    if (!stay.setBodyTransform(staySensor, 0.02f, 2.0f, 0.1f) || stay.sensorVisitorCount(stayFigure) != 1) {
+      return fail("pause sensor move dropped overlap");
+    }
+    stay.step(1.0f / 320.0f, 4);
+    if (stay.sensorVisitorCount(stayFigure) != 1 || countKind(stay, FigureEventKind::SensorExit) != 0) {
+      return fail("sensor move emitted extra events");
+    }
+    CirclePatch radiusPatch;
+    radiusPatch.hasRadius = true;
+    radiusPatch.radius = 0.18f;
+    bool radiusChanged = false;
+    if (!stay.setFigureCircle(stay.bodyFigureIds(stayVisitor).front(), radiusPatch, radiusChanged) ||
+        stay.sensorVisitorCount(stayFigure) != 1) {
+      return fail("radius edit dropped overlap");
+    }
+    stay.step(1.0f / 320.0f, 4);
+    if (stay.sensorVisitorCount(stayFigure) != 1 || countKind(stay, FigureEventKind::SensorEnter) != 1) {
+      return fail("radius edit emitted extra enter");
+    }
+    if (!stay.setBodyTransform(stayVisitor, 4.0f, 2.0f, 0.0f) || stay.sensorVisitorCount(stayFigure) != 1) {
+      return fail("pause leave dropped last confirmed overlap");
+    }
+    stay.step(1.0f / 320.0f, 4);
+    if (stay.sensorVisitorCount(stayFigure) != 0 || countKind(stay, FigureEventKind::SensorExit) != 1) {
+      return fail("leave after pause missed exit");
+    }
+    if (!stay.setBodyTransform(stayVisitor, 0.0f, 2.0f, 0.0f)) {
+      return fail("reenter transform");
+    }
+    stay.step(1.0f / 320.0f, 4);
+    if (stay.sensorVisitorCount(stayFigure) != 1 || countKind(stay, FigureEventKind::SensorEnter) != 2) {
+      return fail("reenter missed enter");
+    }
+    CollisionPatch keepLayer;
+    keepLayer.hasMask = true;
+    keepLayer.mask = 1 | 2;
+    bool keepLayerChanged = false;
+    if (!stay.setFigureCollisionLayers(stay.bodyFigureIds(stayVisitor).front(), keepLayer, keepLayerChanged) ||
+        stay.sensorVisitorCount(stayFigure) != 1) {
+      return fail("shared-layer mask edit dropped last confirmed overlap");
+    }
+    stay.step(1.0f / 320.0f, 4);
+    if (stay.sensorVisitorCount(stayFigure) != 1 || countKind(stay, FigureEventKind::SensorEnter) != 2 ||
+        countKind(stay, FigureEventKind::SensorExit) != 1) {
+      return fail("shared-layer mask edit emitted extra sensor events");
+    }
+
+    PhysicsWorld many;
+    makeWorld(many);
+    const std::uint32_t manySensor = spawnBoxAt(many, 0.0f, 2.0f, 0.8f, BodyKind::Static);
+    const std::uint32_t visitorA = spawnCircleAt(many, -0.2f, 2.0f, 0.15f, BodyKind::Dynamic);
+    const std::uint32_t visitorB = spawnCircleAt(many, 0.2f, 2.0f, 0.15f, BodyKind::Dynamic);
+    const std::uint32_t otherSensor = spawnBoxAt(many, 4.0f, 2.0f, 0.4f, BodyKind::Static);
+    if (manySensor == 0 || visitorA == 0 || visitorB == 0 || otherSensor == 0 || !enableSensor(many, manySensor) ||
+        !enableSensor(many, otherSensor)) {
+      return fail("multi visitor setup");
+    }
+    many.step(1.0f / 320.0f, 4);
+    if (many.sensorVisitorCount(many.bodyFigureIds(manySensor).front()) != 2) {
+      return fail("two visitors were not tracked independently");
+    }
+    if (many.sensorVisitorCount(many.bodyFigureIds(otherSensor).front()) != 0) {
+      return fail("independent sensor borrowed another sensor overlap");
+    }
+    if (!many.destroyBody(visitorA) || many.sensorVisitorCount(many.bodyFigureIds(manySensor).front()) != 1) {
+      return fail("destroy visitor left overlap");
+    }
+    many.step(1.0f / 320.0f, 4);
+    if (many.sensorVisitorCount(many.bodyFigureIds(manySensor).front()) != 1) {
+      return fail("remaining visitor lost after destroy");
+    }
+
+    PhysicsWorld contacts;
+    makeWorld(contacts);
+    const std::uint32_t watch = spawnCircleAt(contacts, 0.0f, 2.0f, 0.25f, BodyKind::Dynamic);
+    const std::uint32_t other = spawnCircleAt(contacts, 0.3f, 2.0f, 0.25f, BodyKind::Dynamic);
+    if (watch == 0 || other == 0) {
+      return fail("contact enable spawn");
+    }
+    contacts.step(1.0f / 320.0f, 4);
+    SensorPatch contactPatch;
+    contactPatch.hasContactEvents = true;
+    contactPatch.contactEvents = true;
+    bool contactChanged = false;
+    if (!contacts.setFigureSensor(contacts.bodyFigureIds(watch).front(), contactPatch, contactChanged)) {
+      return fail("enable contact during overlap");
+    }
+    if (countKind(contacts, FigureEventKind::ContactBegin) != 0 || countKind(contacts, FigureEventKind::ContactEnd) != 0) {
+      return fail("paused contact enable emitted events");
+    }
+    contacts.step(1.0f / 320.0f, 4);
+    if (countKind(contacts, FigureEventKind::ContactBegin) != 1) {
+      return fail("existing contact was not reported after enable");
+    }
+    contactPatch.contactEvents = false;
+    if (!contacts.setFigureSensor(contacts.bodyFigureIds(watch).front(), contactPatch, contactChanged)) {
+      return fail("disable contact reporting");
+    }
+    contacts.step(1.0f / 320.0f, 4);
+    if (countKind(contacts, FigureEventKind::ContactEnd) != 0 || countKind(contacts, FigureEventKind::ContactBegin) != 1) {
+      return fail("disabled reporting invented contact transitions");
+    }
+    if (!contacts.setBodyTransform(other, 3.0f, 2.0f, 0.0f)) {
+      return fail("contact leave");
+    }
+    contacts.step(1.0f / 320.0f, 4);
+    contactPatch.contactEvents = true;
+    if (!contacts.setFigureSensor(contacts.bodyFigureIds(watch).front(), contactPatch, contactChanged)) {
+      return fail("reenable contact reporting");
+    }
+    if (!contacts.setBodyTransform(other, 0.3f, 2.0f, 0.0f)) {
+      return fail("contact reenter");
+    }
+    contacts.step(1.0f / 320.0f, 4);
+    if (countKind(contacts, FigureEventKind::ContactBegin) < 2) {
+      return fail("later contact begin was lost");
+    }
+
+    PhysicsWorld reporting;
+    makeWorld(reporting);
+    if (reporting.reportingSensorCount() != 0 || reporting.reportingRefreshCount() != 0) {
+      return fail("empty world reporting counts");
+    }
+    for (int i = 0; i < 40; ++i) {
+      if (spawnCircleAt(reporting, static_cast<float>(i) * 0.3f - 6.0f, 4.0f, 0.1f, BodyKind::Dynamic) == 0) {
+        return fail("ordinary reporting spawn");
+      }
+    }
+    if (reporting.reportingSensorCount() != 0 || reporting.reportingRefreshCount() != 0) {
+      return fail("ordinary spawn refreshed reporting");
+    }
+    const std::uint32_t firstSensor = spawnBoxAt(reporting, 0.0f, 2.0f, 0.3f, BodyKind::Static);
+    if (firstSensor == 0 || !enableSensor(reporting, firstSensor) || reporting.reportingSensorCount() != 1) {
+      return fail("first sensor count");
+    }
+    const int refreshAfterFirst = reporting.reportingRefreshCount();
+    if (refreshAfterFirst < 1) {
+      return fail("first sensor did not refresh flags");
+    }
+    const std::uint32_t secondSensor = spawnBoxAt(reporting, 2.0f, 2.0f, 0.3f, BodyKind::Static);
+    if (secondSensor == 0 || !enableSensor(reporting, secondSensor) || reporting.reportingSensorCount() != 2) {
+      return fail("second sensor count");
+    }
+    if (reporting.reportingRefreshCount() != refreshAfterFirst) {
+      return fail("second sensor refreshed every figure");
+    }
+    for (int i = 0; i < 10; ++i) {
+      if (spawnCircleAt(reporting, static_cast<float>(i) * 0.3f, 6.0f, 0.1f, BodyKind::Dynamic) == 0) {
+        return fail("spawn while reporting");
+      }
+    }
+    if (reporting.reportingRefreshCount() != refreshAfterFirst || reporting.reportingSensorCount() != 2) {
+      return fail("spawn while reporting walked all figures");
+    }
+    SensorPatch off;
+    off.hasSensor = true;
+    off.sensor = false;
+    bool offChanged = false;
+    if (!reporting.setFigureSensor(reporting.bodyFigureIds(firstSensor).front(), off, offChanged) ||
+        reporting.reportingSensorCount() != 1) {
+      return fail("disable one sensor");
+    }
+    if (!reporting.setFigureSensor(reporting.bodyFigureIds(secondSensor).front(), off, offChanged) ||
+        reporting.reportingSensorCount() != 0) {
+      return fail("disable last sensor");
+    }
+
+    PhysicsWorld flags;
+    makeWorld(flags);
+    const std::uint32_t flagSensor = spawnBoxAt(flags, 0.0f, 2.0f, 0.4f, BodyKind::Static);
+    const std::uint32_t flagVisitor = spawnCircleAt(flags, 0.0f, 2.0f, 0.2f, BodyKind::Dynamic);
+    const std::uint32_t flagOther = spawnBoxAt(flags, 3.0f, 2.0f, 0.3f, BodyKind::Dynamic);
+    if (flagSensor == 0 || flagVisitor == 0 || flagOther == 0 || !enableSensor(flags, flagSensor)) {
+      return fail("reporting flags setup");
+    }
+    flags.step(1.0f / 320.0f, 4);
+    CirclePatch badRadius;
+    badRadius.hasRadius = true;
+    badRadius.radius = 0.0f;
+    bool badRadiusChanged = false;
+    if (flags.setFigureCircle(flags.bodyFigureIds(flagVisitor).front(), badRadius, badRadiusChanged) || badRadiusChanged ||
+        flags.sensorVisitorCount(flags.bodyFigureIds(flagSensor).front()) != 1 || flags.reportingSensorCount() != 1) {
+      return fail("failed radius edit changed overlap or reporting");
+    }
+    std::vector<std::uint32_t> clonedSensors;
+    if (!flags.cloneBodies({flagSensor}, 6.0f, 0.0f, clonedSensors) || clonedSensors.size() != 1 ||
+        flags.reportingSensorCount() != 2) {
+      return fail("clone sensor reporting count");
+    }
+    std::uint32_t mergedFlags = 0;
+    std::string mergeFlagsError;
+    if (!flags.mergeBodies({flagVisitor, flagOther}, flagVisitor, mergedFlags, mergeFlagsError) ||
+        flags.reportingSensorCount() != 2) {
+      return fail("merge reporting count");
+    }
+    std::vector<std::uint32_t> splitFlags;
+    std::string splitFlagsError;
+    if (!flags.splitBody(flagVisitor, splitFlags, splitFlagsError) || splitFlags.size() != 2 || flags.reportingSensorCount() != 2) {
+      return fail("split reporting count");
+    }
+    std::uint32_t mixedFlags = 0;
+    std::string mixedFlagsError;
+    if (flags.mergeBodies({flagSensor, flagVisitor}, flagSensor, mixedFlags, mixedFlagsError) || flags.reportingSensorCount() != 2) {
+      return fail("failed merge changed reporting count");
+    }
+    SensorPatch contactOn;
+    contactOn.hasContactEvents = true;
+    contactOn.contactEvents = true;
+    bool contactOnChanged = false;
+    if (!flags.setFigureSensor(flags.bodyFigureIds(flagVisitor).front(), contactOn, contactOnChanged) ||
+        flags.reportingContactCount() != 1) {
+      return fail("dynamic contact reporting count");
+    }
+    if (!flags.setBodyKind(flagVisitor, BodyKind::Static) || flags.reportingContactCount() != 1) {
+      return fail("static contact reporting count");
+    }
+
+    SceneCapture captured;
+    flags.captureScene(captured);
+    PhysicsWorld loaded;
+    makeWorld(loaded);
+    if (!loaded.loadScene(captured) || loaded.reportingSensorCount() != 2 || loaded.reportingContactCount() != 1) {
+      return fail("load reporting counts");
+    }
+    loaded.loadEmptyScene();
+    if (loaded.reportingSensorCount() != 0 || loaded.reportingContactCount() != 0) {
+      return fail("reset reporting counts");
     }
   }
 

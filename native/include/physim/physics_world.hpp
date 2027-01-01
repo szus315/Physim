@@ -109,6 +109,9 @@ class PhysicsWorld {
   void clearEventRuntime();
   void clearLiveOverlaps();
   std::uint64_t stepIndex() const;
+  int reportingSensorCount() const;
+  int reportingContactCount() const;
+  int reportingRefreshCount() const;
   bool scaleBodyMass(std::uint32_t bodyId, float mass, bool& changed);
   void refreshStaticMaterials();
   DragState dragState() const { return drag_; }
@@ -140,8 +143,12 @@ class PhysicsWorld {
   bool figureGeometryValid(const FigureStaticDesc& figure) const;
   bool recreateFigureShapes(std::size_t figureIndex);
   void applyFigureEventFlags(std::size_t figureIndex);
+  void noteFigureReporting(const FigureStaticDesc& figure, int delta);
+  void syncEventReportingMode();
   void refreshEventReporting();
   void emitFigureGone(std::uint32_t figureId);
+  void dropFigureNativePairs(std::uint32_t figureId);
+  void reconcileLivePairs();
   void pushFigureEvent(FigureEvent event);
   void removeFiguresOfBody(std::uint32_t bodyId);
   FigureStaticDesc makeFigureFromBody(const SceneBodyRecord& record, std::uint32_t figureId) const;
@@ -191,7 +198,11 @@ class PhysicsWorld {
   bool transmissionBodiesValid(const JointRecord& record) const;
   bool hasTransmissionPair(JointKind kind, std::uint32_t bodyA, std::uint32_t bodyB) const;
   Vec2 bodyGeometricCenter(std::uint32_t id) const;
+
+ public:
   struct Impl;
+
+ private:
   Impl* impl_ = nullptr;
   std::vector<BodyStaticDesc> staticBodies_;
   std::vector<FigureStaticDesc> staticFigures_;
