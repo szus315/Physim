@@ -704,10 +704,40 @@ Napi::Object captureToJs(Napi::Env env, const physim::SceneCapture& capture) {
     templ.Set("collisionLayers", emitter.templ.collisionLayers);
     templ.Set("sensor", emitter.templ.sensor);
     templ.Set("contactEvents", emitter.templ.contactEvents);
+    templ.Set("bodyScriptId", emitter.templ.bodyScriptId);
+    templ.Set("bodyScriptEnabled", emitter.templ.bodyScriptEnabled);
+    templ.Set("figureScriptId", emitter.templ.figureScriptId);
+    templ.Set("figureScriptEnabled", emitter.templ.figureScriptEnabled);
     item.Set("template", templ);
     emitters.Set(i, item);
   }
   root.Set("emitters", emitters);
+
+  Napi::Object scripts = Napi::Object::New(env);
+  scripts.Set("nextScriptId", capture.scripts.nextScriptId);
+  Napi::Array resources = Napi::Array::New(env, capture.scripts.scripts.size());
+  for (std::size_t i = 0; i < capture.scripts.scripts.size(); ++i) {
+    const physim::ScriptResource& script = capture.scripts.scripts[i];
+    Napi::Object item = Napi::Object::New(env);
+    item.Set("id", script.id);
+    item.Set("name", script.name);
+    item.Set("ownerKind", physim::scriptOwnerKindName(script.ownerKind));
+    item.Set("source", script.source);
+    resources.Set(i, item);
+  }
+  scripts.Set("scripts", resources);
+  Napi::Array bindings = Napi::Array::New(env, capture.scripts.bindings.size());
+  for (std::size_t i = 0; i < capture.scripts.bindings.size(); ++i) {
+    const physim::ScriptBinding& binding = capture.scripts.bindings[i];
+    Napi::Object item = Napi::Object::New(env);
+    item.Set("ownerKind", physim::scriptOwnerKindName(binding.ownerKind));
+    item.Set("ownerId", binding.ownerId);
+    item.Set("scriptId", binding.scriptId);
+    item.Set("enabled", binding.enabled);
+    bindings.Set(i, item);
+  }
+  scripts.Set("bindings", bindings);
+  root.Set("scripts", scripts);
   return root;
 }
 
@@ -1139,8 +1169,72 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
             emitter.templ.vertices.push_back(point);
           }
         }
+        if (templ.Has("bodyScriptId") && !readUint32(templ.Get("bodyScriptId"), emitter.templ.bodyScriptId)) {
+          return false;
+        }
+        emitter.templ.bodyScriptEnabled = boolField(templ, "bodyScriptEnabled", true);
+        if (templ.Has("figureScriptId") && !readUint32(templ.Get("figureScriptId"), emitter.templ.figureScriptId)) {
+          return false;
+        }
+        emitter.templ.figureScriptEnabled = boolField(templ, "figureScriptEnabled", true);
       }
       capture.emitters.push_back(emitter);
+    }
+  }
+  if (root.Has("scripts") && !root.Get("scripts").IsUndefined() && !root.Get("scripts").IsNull()) {
+    if (!root.Get("scripts").IsObject()) {
+      return false;
+    }
+    const Napi::Object scripts = root.Get("scripts").As<Napi::Object>();
+    if (scripts.Has("nextScriptId") && !readUint32(scripts.Get("nextScriptId"), capture.scripts.nextScriptId)) {
+      return false;
+    }
+    if (scripts.Has("scripts")) {
+      if (!scripts.Get("scripts").IsArray()) {
+        return false;
+      }
+      const Napi::Array resources = scripts.Get("scripts").As<Napi::Array>();
+      capture.scripts.scripts.reserve(resources.Length());
+      for (std::uint32_t i = 0; i < resources.Length(); ++i) {
+        if (!resources.Get(i).IsObject()) {
+          return false;
+        }
+        const Napi::Object item = resources.Get(i).As<Napi::Object>();
+        physim::ScriptResource script;
+        if (!readUint32(item.Get("id"), script.id) || !item.Has("name") || !item.Get("name").IsString() || !item.Has("source") ||
+            !item.Get("source").IsString() || !item.Has("ownerKind") || !item.Get("ownerKind").IsString()) {
+          return false;
+        }
+        script.name = item.Get("name").As<Napi::String>().Utf8Value();
+        script.source = item.Get("source").As<Napi::String>().Utf8Value();
+        if (!physim::parseScriptOwnerKind(item.Get("ownerKind").As<Napi::String>().Utf8Value(), script.ownerKind)) {
+          return false;
+        }
+        capture.scripts.scripts.push_back(std::move(script));
+      }
+    }
+    if (scripts.Has("bindings")) {
+      if (!scripts.Get("bindings").IsArray()) {
+        return false;
+      }
+      const Napi::Array bindings = scripts.Get("bindings").As<Napi::Array>();
+      capture.scripts.bindings.reserve(bindings.Length());
+      for (std::uint32_t i = 0; i < bindings.Length(); ++i) {
+        if (!bindings.Get(i).IsObject()) {
+          return false;
+        }
+        const Napi::Object item = bindings.Get(i).As<Napi::Object>();
+        physim::ScriptBinding binding;
+        if (!item.Has("ownerKind") || !item.Get("ownerKind").IsString() || !readUint32(item.Get("ownerId"), binding.ownerId) ||
+            !readUint32(item.Get("scriptId"), binding.scriptId)) {
+          return false;
+        }
+        if (!physim::parseScriptOwnerKind(item.Get("ownerKind").As<Napi::String>().Utf8Value(), binding.ownerKind)) {
+          return false;
+        }
+        binding.enabled = boolField(item, "enabled", true);
+        capture.scripts.bindings.push_back(binding);
+      }
     }
   }
   return true;
@@ -1758,6 +1852,193 @@ Napi::Value LoadScene(const Napi::CallbackInfo& info) {
   return Napi::Boolean::New(info.Env(), sim().loadScene(capture));
 }
 
+bool catalogFromJs(const Napi::Object& root, physim::ScriptCatalog& catalog) {
+  catalog = {};
+  if (root.Has("nextScriptId") && !readUint32(root.Get("nextScriptId"), catalog.nextScriptId)) {
+    return false;
+  }
+  if (!root.Has("scripts") || !root.Get("scripts").IsArray() || !root.Has("bindings") || !root.Get("bindings").IsArray()) {
+    return false;
+  }
+  const Napi::Array resources = root.Get("scripts").As<Napi::Array>();
+  for (std::uint32_t i = 0; i < resources.Length(); ++i) {
+    if (!resources.Get(i).IsObject()) {
+      return false;
+    }
+    const Napi::Object item = resources.Get(i).As<Napi::Object>();
+    physim::ScriptResource script;
+    if (!readUint32(item.Get("id"), script.id) || !item.Has("name") || !item.Get("name").IsString() || !item.Has("source") ||
+        !item.Get("source").IsString() || !item.Has("ownerKind") || !item.Get("ownerKind").IsString()) {
+      return false;
+    }
+    script.name = item.Get("name").As<Napi::String>().Utf8Value();
+    script.source = item.Get("source").As<Napi::String>().Utf8Value();
+    if (!physim::parseScriptOwnerKind(item.Get("ownerKind").As<Napi::String>().Utf8Value(), script.ownerKind)) {
+      return false;
+    }
+    catalog.scripts.push_back(std::move(script));
+  }
+  const Napi::Array bindings = root.Get("bindings").As<Napi::Array>();
+  for (std::uint32_t i = 0; i < bindings.Length(); ++i) {
+    if (!bindings.Get(i).IsObject()) {
+      return false;
+    }
+    const Napi::Object item = bindings.Get(i).As<Napi::Object>();
+    physim::ScriptBinding binding;
+    if (!item.Has("ownerKind") || !item.Get("ownerKind").IsString() || !readUint32(item.Get("ownerId"), binding.ownerId) ||
+        !readUint32(item.Get("scriptId"), binding.scriptId)) {
+      return false;
+    }
+    if (!physim::parseScriptOwnerKind(item.Get("ownerKind").As<Napi::String>().Utf8Value(), binding.ownerKind)) {
+      return false;
+    }
+    binding.enabled = boolField(item, "enabled", true);
+    catalog.bindings.push_back(binding);
+  }
+  return true;
+}
+
+Napi::Object catalogToJs(Napi::Env env, const physim::ScriptCatalog& catalog) {
+  Napi::Object scripts = Napi::Object::New(env);
+  scripts.Set("nextScriptId", catalog.nextScriptId);
+  Napi::Array resources = Napi::Array::New(env, catalog.scripts.size());
+  for (std::size_t i = 0; i < catalog.scripts.size(); ++i) {
+    const physim::ScriptResource& script = catalog.scripts[i];
+    Napi::Object item = Napi::Object::New(env);
+    item.Set("id", script.id);
+    item.Set("name", script.name);
+    item.Set("ownerKind", physim::scriptOwnerKindName(script.ownerKind));
+    item.Set("source", script.source);
+    resources.Set(i, item);
+  }
+  scripts.Set("scripts", resources);
+  Napi::Array bindings = Napi::Array::New(env, catalog.bindings.size());
+  for (std::size_t i = 0; i < catalog.bindings.size(); ++i) {
+    const physim::ScriptBinding& binding = catalog.bindings[i];
+    Napi::Object item = Napi::Object::New(env);
+    item.Set("ownerKind", physim::scriptOwnerKindName(binding.ownerKind));
+    item.Set("ownerId", binding.ownerId);
+    item.Set("scriptId", binding.scriptId);
+    item.Set("enabled", binding.enabled);
+    bindings.Set(i, item);
+  }
+  scripts.Set("bindings", bindings);
+  return scripts;
+}
+
+Napi::Value GetScriptState(const Napi::CallbackInfo& info) {
+  const physim::Simulation::ScriptUiState state = sim().scriptState();
+  Napi::Object out = Napi::Object::New(info.Env());
+  out.Set("catalog", catalogToJs(info.Env(), state.catalog));
+  out.Set("sceneEpoch", state.sceneEpoch);
+  out.Set("permitted", state.permitted);
+  Napi::Array logs = Napi::Array::New(info.Env(), state.logs.size());
+  for (std::size_t i = 0; i < state.logs.size(); ++i) {
+    const physim::ScriptLogEntry& entry = state.logs[i];
+    Napi::Object item = Napi::Object::New(info.Env());
+    item.Set("tick", Napi::Number::New(info.Env(), static_cast<double>(entry.tick)));
+    item.Set("time", entry.time);
+    item.Set("scriptId", entry.scriptId);
+    item.Set("scriptName", entry.scriptName);
+    item.Set("ownerKind", physim::scriptOwnerKindName(entry.ownerKind));
+    item.Set("ownerId", entry.ownerId);
+    item.Set("level", static_cast<int>(entry.level));
+    item.Set("message", entry.message);
+    item.Set("line", entry.line);
+    logs.Set(i, item);
+  }
+  out.Set("logs", logs);
+  Napi::Array problems = Napi::Array::New(info.Env(), state.problems.size());
+  for (std::size_t i = 0; i < state.problems.size(); ++i) {
+    const physim::ScriptProblem& problem = state.problems[i];
+    Napi::Object item = Napi::Object::New(info.Env());
+    item.Set("scriptId", problem.scriptId);
+    item.Set("scriptName", problem.scriptName);
+    item.Set("ownerKind", physim::scriptOwnerKindName(problem.ownerKind));
+    item.Set("ownerId", problem.ownerId);
+    item.Set("message", problem.message);
+    item.Set("line", problem.line);
+    item.Set("warning", problem.warning);
+    problems.Set(i, item);
+  }
+  out.Set("problems", problems);
+  Napi::Array globals = Napi::Array::New(info.Env(), state.globals.size());
+  for (std::size_t i = 0; i < state.globals.size(); ++i) {
+    Napi::Object item = Napi::Object::New(info.Env());
+    item.Set("name", state.globals[i].name);
+    item.Set("type", state.globals[i].type);
+    item.Set("value", state.globals[i].value);
+    item.Set("builtin", state.globals[i].builtin);
+    globals.Set(i, item);
+  }
+  out.Set("globals", globals);
+  Napi::Object stats = Napi::Object::New(info.Env());
+  stats.Set("compileCount", Napi::Number::New(info.Env(), static_cast<double>(state.stats.compileCount)));
+  stats.Set("compileMs", state.stats.compileMs);
+  stats.Set("dispatchCount", Napi::Number::New(info.Env(), static_cast<double>(state.stats.dispatchCount)));
+  stats.Set("dispatchMs", state.stats.dispatchMs);
+  stats.Set("memoryBytes", Napi::Number::New(info.Env(), static_cast<double>(state.stats.memoryBytes)));
+  stats.Set("permitted", state.stats.permitted);
+  stats.Set("hasActiveHandlers", state.stats.hasActiveHandlers);
+  out.Set("stats", stats);
+  return out;
+}
+
+Napi::Value ApplyScriptCatalog(const Napi::CallbackInfo& info) {
+  Napi::Object result = Napi::Object::New(info.Env());
+  result.Set("ok", false);
+  if (info.Length() < 1 || !info[0].IsObject()) {
+    result.Set("error", "Некорректный каталог скриптов.");
+    return result;
+  }
+  physim::ScriptCatalog catalog;
+  if (!catalogFromJs(info[0].As<Napi::Object>(), catalog)) {
+    result.Set("error", "Некорректный каталог скриптов.");
+    return result;
+  }
+  std::uint32_t sceneEpoch = 0;
+  if (info.Length() > 1 && info[1].IsNumber()) {
+    sceneEpoch = info[1].As<Napi::Number>().Uint32Value();
+  }
+  std::string error;
+  const bool ok = sim().applyScriptCatalog(catalog, error, sceneEpoch);
+  result.Set("ok", ok);
+  result.Set("error", error);
+  return result;
+}
+
+Napi::Value SetScriptsEnabled(const Napi::CallbackInfo& info) {
+  if (info.Length() < 1 || !info[0].IsBoolean()) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  std::uint32_t sceneEpoch = 0;
+  if (info.Length() > 1 && info[1].IsNumber()) {
+    sceneEpoch = info[1].As<Napi::Number>().Uint32Value();
+  }
+  sim().setScriptsEnabled(info[0].As<Napi::Boolean>().Value(), sceneEpoch);
+  return Napi::Boolean::New(info.Env(), true);
+}
+
+Napi::Value SetScriptGlobal(const Napi::CallbackInfo& info) {
+  Napi::Object result = Napi::Object::New(info.Env());
+  result.Set("ok", false);
+  if (info.Length() < 2 || !info[0].IsString() || !info[1].IsString()) {
+    result.Set("error", "Некорректное поле global.");
+    return result;
+  }
+  std::string error;
+  const bool ok = sim().setScriptGlobal(info[0].As<Napi::String>().Utf8Value(), info[1].As<Napi::String>().Utf8Value(), error);
+  result.Set("ok", ok);
+  result.Set("error", error);
+  return result;
+}
+
+Napi::Value ClearScriptLogs(const Napi::CallbackInfo& info) {
+  (void)info;
+  sim().clearScriptLogs();
+  return info.Env().Undefined();
+}
+
 Napi::Value NewEmptyScene(const Napi::CallbackInfo& info) {
   if (info.Length() > 0 && info[0].IsObject()) {
     const Napi::Object config = info[0].As<Napi::Object>();
@@ -1821,6 +2102,11 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("loadScene", Napi::Function::New(env, LoadScene));
   exports.Set("newEmptyScene", Napi::Function::New(env, NewEmptyScene));
   exports.Set("loadDemoScene", Napi::Function::New(env, LoadDemoScene));
+  exports.Set("getScriptState", Napi::Function::New(env, GetScriptState));
+  exports.Set("applyScriptCatalog", Napi::Function::New(env, ApplyScriptCatalog));
+  exports.Set("setScriptsEnabled", Napi::Function::New(env, SetScriptsEnabled));
+  exports.Set("setScriptGlobal", Napi::Function::New(env, SetScriptGlobal));
+  exports.Set("clearScriptLogs", Napi::Function::New(env, ClearScriptLogs));
   return exports;
 }
 

@@ -3,6 +3,8 @@
 #include "physim/editor_ops.hpp"
 #include "physim/joint.hpp"
 #include "physim/scene_capture.hpp"
+#include "physim/script_runtime.hpp"
+#include "physim/script_types.hpp"
 #include "physim/snapshot.hpp"
 #include "physim/types.hpp"
 
@@ -63,6 +65,21 @@ class Simulation {
   bool setJointWorldAnchor(std::uint32_t id, bool first, float worldX, float worldY, std::uint32_t sceneEpoch = 0);
   bool jointProperties(std::uint32_t id, JointRecord& out) const;
   EditorOpResult editorOp(const EditorOp& op, std::uint32_t sceneEpoch = 0);
+  bool applyScriptCatalog(const ScriptCatalog& catalog, std::string& error, std::uint32_t sceneEpoch = 0);
+  void setScriptsEnabled(bool enabled, std::uint32_t sceneEpoch = 0);
+  bool scriptsEnabled() const;
+  struct ScriptUiState {
+    ScriptCatalog catalog;
+    std::vector<ScriptLogEntry> logs;
+    std::vector<ScriptProblem> problems;
+    std::vector<ScriptGlobalField> globals;
+    ScriptRuntimeStats stats;
+    std::uint32_t sceneEpoch = 0;
+    bool permitted = false;
+  };
+  ScriptUiState scriptState() const;
+  bool setScriptGlobal(const std::string& name, const std::string& value, std::string& error);
+  void clearScriptLogs();
 
   Snapshot copySnapshot() const;
   std::vector<std::uint8_t> copySnapshotBytes() const;
@@ -131,6 +148,11 @@ class Simulation {
     SetJointProperties,
     SetJointWorldAnchor,
     EditorOp,
+    ApplyScripts,
+    SetScriptsEnabled,
+    QueryScripts,
+    SetScriptGlobal,
+    ClearScriptLogs,
   };
 
   struct SceneRequest {
@@ -177,6 +199,20 @@ class Simulation {
     std::uint32_t sceneEpoch = 0;
   };
 
+  struct ScriptRequest {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool done = false;
+    bool ok = true;
+    bool enabled = false;
+    ScriptCatalog catalog{};
+    ScriptUiState state{};
+    std::string name;
+    std::string value;
+    std::string error;
+    std::uint32_t sceneEpoch = 0;
+  };
+
   struct Command {
     CommandType type = CommandType::Pause;
     SimulationParams params{};
@@ -198,6 +234,7 @@ class Simulation {
     std::shared_ptr<BodyEditRequest> bodyRequest;
     std::shared_ptr<JointEditRequest> jointRequest;
     std::shared_ptr<EditorOpRequest> editorRequest;
+    std::shared_ptr<ScriptRequest> scriptRequest;
   };
 
   struct VisualState;
@@ -214,10 +251,14 @@ class Simulation {
   bool applyLoadedScene(const SceneCapture& scene, bool asOpened);
   bool loadedParamsValid(const SimulationParams& params) const;
   void resetProfiler();
+  void rebindScripts(bool keepPermission);
+  void stepSimulation(float dt);
+  void fillScriptState(ScriptUiState& state) const;
   void finishSceneRequest(const std::shared_ptr<SceneRequest>& request, bool ok);
   void finishBodyRequest(const std::shared_ptr<BodyEditRequest>& request, bool ok, std::uint32_t bodyId = 0);
   void finishJointRequest(const std::shared_ptr<JointEditRequest>& request, bool ok, std::uint32_t jointId = 0);
   void finishEditorRequest(const std::shared_ptr<EditorOpRequest>& request, bool ok);
+  void finishScriptRequest(const std::shared_ptr<ScriptRequest>& request, bool ok);
   EditorOpResult applyEditorOp(const EditorOp& op);
   void publishStaticScene(bool replaceScene = false);
   void publishPropertyUpdate(std::uint32_t id, const MaterialPatch* material, const AppearancePatch* appearance,
@@ -236,6 +277,8 @@ class Simulation {
   SceneCapture lastCapture_{};
   SimulationParams params_{};
   std::unique_ptr<PhysicsWorld> world_;
+  ScriptRuntime scripts_;
+  std::atomic<bool> scriptsEnabled_{false};
   std::unique_ptr<VisualState> visual_;
   enum class SceneOrigin { Demo, Empty, Document };
   SceneOrigin origin_ = SceneOrigin::Demo;

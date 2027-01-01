@@ -199,6 +199,10 @@ struct EmitterTemplate {
   std::uint16_t collisionLayers = kDefaultCollisionLayers;
   bool sensor = false;
   bool contactEvents = false;
+  std::uint32_t bodyScriptId = 0;
+  bool bodyScriptEnabled = true;
+  std::uint32_t figureScriptId = 0;
+  bool figureScriptEnabled = true;
 };
 
 struct EmitterRecord {

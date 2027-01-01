@@ -185,6 +185,87 @@ canvas {
   color: #8fdbac;
 }
 
+.float-dialog[data-window-id='scripts'] {
+  width: min(920px, calc(100vw - 24px));
+}
+
+.scripts-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 420px;
+}
+
+.scripts-toolbar,
+.scripts-editbar,
+.scripts-create,
+.scripts-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.scripts-main {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 8px;
+  min-height: 260px;
+}
+
+.scripts-catalog,
+.scripts-editor,
+.scripts-bottom {
+  min-width: 0;
+}
+
+.scripts-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.scripts-list button,
+.scripts-log button {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.scripts-tabs [aria-selected='true'] {
+  color: var(--accent);
+  position: relative;
+}
+
+.scripts-tabs [aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 1px;
+  border-bottom: 2px solid var(--accent);
+}
+
+.scripts-code {
+  height: 240px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.scripts-code .cm-editor {
+  height: 100%;
+}
+
+.scripts-log,
+.scripts-global {
+  max-height: 120px;
+  overflow: auto;
+}
+
 .float-dialog {
   position: absolute;
   width: 258px;

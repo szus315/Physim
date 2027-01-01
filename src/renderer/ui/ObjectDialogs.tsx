@@ -8,7 +8,7 @@ import { formatTime, MIN_CIRCLE_RADIUS_M } from './formatNumber';
 import type { StaticEmitter } from '../protocol';
 import { MATERIAL_PRESETS } from './materials';
 
-export type ObjectDialogKind = 'appearance' | 'text' | 'material' | 'circle' | 'velocity' | 'info' | 'layers' | 'sensor' | 'lifetime';
+export type ObjectDialogKind = 'appearance' | 'text' | 'material' | 'circle' | 'velocity' | 'info' | 'layers' | 'sensor' | 'lifetime' | 'scripts';
 
 export function objectDialogTitle(kind: ObjectDialogKind): string {
   if (kind === 'material') {
@@ -34,6 +34,9 @@ export function objectDialogTitle(kind: ObjectDialogKind): string {
   }
   if (kind === 'lifetime') {
     return 'Время жизни';
+  }
+  if (kind === 'scripts') {
+    return 'Скрипты';
   }
   return 'Внешний вид';
 }

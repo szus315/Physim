@@ -203,8 +203,14 @@ export class ViewportInput {
     if (event.repeat) {
       return;
     }
-    const target = event.target as HTMLElement | null;
-    const typing = target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA');
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const typing =
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'SELECT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.isContentEditable ||
+        Boolean(target.closest('.cm-editor, .scripts-panel')));
     if (typing) {
       return;
     }

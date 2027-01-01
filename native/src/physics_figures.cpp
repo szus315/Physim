@@ -559,6 +559,9 @@ bool PhysicsWorld::mergeBodies(const std::vector<std::uint32_t>& bodyIds, std::u
     error = "Слишком много фигур для одного тела.";
     return false;
   }
+  if (!prepareMergeScriptBindings(bodyIds, primaryId, error)) {
+    return false;
+  }
 
   std::uint32_t beltBody = 0;
   for (const JointRecord& joint : capture.joints) {
@@ -605,6 +608,7 @@ bool PhysicsWorld::mergeBodies(const std::vector<std::uint32_t>& bodyIds, std::u
   const std::uint32_t savedNextBody = nextBodyId_;
   const std::uint32_t savedNextFigure = nextFigureId_;
   const std::uint32_t savedNextJoint = nextJointId_;
+  const std::vector<ScriptBinding> savedBindings = scripts_.bindings;
   auto rollbackMerge = [&]() {
     if (!loadScene(capture)) {
       error = "Не удалось восстановить сцену после ошибки объединения.";
@@ -880,6 +884,8 @@ bool PhysicsWorld::mergeBodies(const std::vector<std::uint32_t>& bodyIds, std::u
     }
   }
   mergedId = primaryId;
+  scripts_.bindings = savedBindings;
+  finishMergeScriptBindings(bodyIds, mergedId);
   dropUnusedAngleTracks();
   refreshEventReporting();
   return true;
@@ -917,6 +923,7 @@ bool PhysicsWorld::splitBody(std::uint32_t bodyId, std::vector<std::uint32_t>& c
   const std::uint32_t savedNextBody = nextBodyId_;
   const std::uint32_t savedNextFigure = nextFigureId_;
   const std::uint32_t savedNextJoint = nextJointId_;
+  const std::vector<ScriptBinding> savedBindings = scripts_.bindings;
   auto rollbackSplit = [&]() {
     if (!loadScene(capture)) {
       error = "Не удалось восстановить сцену после ошибки разъединения.";
@@ -1063,6 +1070,8 @@ bool PhysicsWorld::splitBody(std::uint32_t bodyId, std::vector<std::uint32_t>& c
       return false;
     }
   }
+  scripts_.bindings = savedBindings;
+  finishSplitScriptBindings(bodyId, createdIds);
   dropUnusedAngleTracks();
   refreshEventReporting();
   return true;

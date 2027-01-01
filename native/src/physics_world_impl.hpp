@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physim/physics_world.hpp"
+#include "physim/script_types.hpp"
 
 #include <box2d/box2d.h>
 
@@ -131,6 +132,12 @@ struct PhysicsWorld::Impl {
   float physicsDt = 1.0f / 320.0f;
   bool topologyChanged = false;
   int lastSpawnSkipped = 0;
+  std::vector<FigureEvent> stepEvents;
+  std::unordered_map<std::uint32_t, std::uint32_t> bodyGeneration;
+  std::unordered_map<std::uint32_t, std::uint32_t> figureGeneration;
+  std::unordered_map<std::uint32_t, std::uint32_t> jointGeneration;
+  std::unordered_map<std::uint32_t, std::uint32_t> emitterGeneration;
+  std::uint32_t nextEntityGeneration = 1;
 };
 
 inline PhysicsWorld::Impl::NativePairKey makeNativePairKey(b2ShapeId first, b2ShapeId second, bool sensor) {

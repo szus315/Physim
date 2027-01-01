@@ -170,6 +170,11 @@ void PhysicsWorld::clearBodies() {
   impl_->nextLifetimeToken = 1;
   impl_->emitterCursor = 0;
   impl_->topologyChanged = false;
+  impl_->stepEvents.clear();
+  impl_->bodyGeneration.clear();
+  impl_->figureGeneration.clear();
+  impl_->jointGeneration.clear();
+  impl_->emitterGeneration.clear();
 }
 
 void PhysicsWorld::adoptScene(const DemoSceneResult& scene) {
@@ -226,6 +231,7 @@ void PhysicsWorld::loadEmptyScene() {
   clearBodies();
   nextBodyId_ = 1;
   nextJointId_ = 1;
+  scripts_ = {};
   rebuildWalls();
 }
 
@@ -392,6 +398,7 @@ void PhysicsWorld::captureScene(SceneCapture& out) const {
     }
     out.bodies.push_back(record);
   }
+  out.scripts = scripts_;
 }
 
 bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
@@ -598,6 +605,10 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
     impl_->bodyEmitter[record.desc.id] = record.emitterId;
     impl_->emitterLiveCount[record.emitterId] += 1;
   }
+  noteEntityCreated(ScriptOwnerKind::Body, record.desc.id);
+  for (std::uint32_t figureId : bodyFigureIds(record.desc.id)) {
+    noteEntityCreated(ScriptOwnerKind::Figure, figureId);
+  }
   return true;
 }
 
@@ -636,6 +647,7 @@ bool PhysicsWorld::loadScene(const SceneCapture& scene) {
     nextFigureId_ = 1;
     syncNextFigureId();
     nextJointId_ = liveNextJoint;
+    scripts_ = live.scripts;
     rebuildWalls();
     refreshEventReporting();
   };
@@ -672,6 +684,8 @@ bool PhysicsWorld::loadScene(const SceneCapture& scene) {
   }
   syncNextJointId();
   rebuildWalls();
+  scripts_ = scene.scripts;
+  pruneScriptBindings();
   clearEventRuntime();
   refreshEventReporting();
   dropUnusedAngleTracks();
@@ -1022,6 +1036,7 @@ void PhysicsWorld::step(float dt, int substeps) {
   }
 
   wakeTransmissionGraph();
+  impl_->stepEvents.clear();
   b2World_Step(impl_->worldId, dt, substeps);
   impl_->stepIndex += 1;
   impl_->physicsDt = dt > 0.0f ? dt : impl_->physicsDt;
@@ -1138,6 +1153,64 @@ void PhysicsWorld::applyForceToCenter(std::uint32_t bodyId, float fx, float fy) 
     return;
   }
   b2Body_ApplyForceToCenter(impl_->bodies[it->second], {fx, fy}, true);
+}
+
+bool PhysicsWorld::applyForce(std::uint32_t bodyId, float fx, float fy, float worldX, float worldY) {
+  const auto it = impl_->idToIndex.find(bodyId);
+  if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size() || !std::isfinite(fx) || !std::isfinite(fy) ||
+      !std::isfinite(worldX) || !std::isfinite(worldY)) {
+    return false;
+  }
+  b2Body_ApplyForce(impl_->bodies[it->second], {fx, fy}, {worldX, worldY}, true);
+  return true;
+}
+
+bool PhysicsWorld::applyLinearImpulse(std::uint32_t bodyId, float ix, float iy, float worldX, float worldY) {
+  const auto it = impl_->idToIndex.find(bodyId);
+  if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size() || !std::isfinite(ix) || !std::isfinite(iy) ||
+      !std::isfinite(worldX) || !std::isfinite(worldY)) {
+    return false;
+  }
+  b2Body_ApplyLinearImpulse(impl_->bodies[it->second], {ix, iy}, {worldX, worldY}, true);
+  return true;
+}
+
+bool PhysicsWorld::applyTorque(std::uint32_t bodyId, float torque) {
+  const auto it = impl_->idToIndex.find(bodyId);
+  if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size() || !std::isfinite(torque)) {
+    return false;
+  }
+  b2Body_ApplyTorque(impl_->bodies[it->second], torque, true);
+  return true;
+}
+
+bool PhysicsWorld::applyAngularImpulse(std::uint32_t bodyId, float impulse) {
+  const auto it = impl_->idToIndex.find(bodyId);
+  if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size() || !std::isfinite(impulse)) {
+    return false;
+  }
+  b2Body_ApplyAngularImpulse(impl_->bodies[it->second], impulse, true);
+  return true;
+}
+
+bool PhysicsWorld::readBodyDynamic(std::uint32_t bodyId, BodyDynamicState& out, float& mass, float& inertia) const {
+  const auto it = impl_->idToIndex.find(bodyId);
+  if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size() || !b2Body_IsValid(impl_->bodies[it->second])) {
+    return false;
+  }
+  const b2BodyId handle = impl_->bodies[it->second];
+  const b2Pos p = b2Body_GetPosition(handle);
+  const b2Vec2 v = b2Body_GetLinearVelocity(handle);
+  out.id = bodyId;
+  out.x = static_cast<float>(p.x);
+  out.y = static_cast<float>(p.y);
+  out.angle = b2Rot_GetAngle(b2Body_GetRotation(handle));
+  out.vx = v.x;
+  out.vy = v.y;
+  out.omega = b2Body_GetAngularVelocity(handle);
+  mass = b2Body_GetMass(handle);
+  inertia = b2Body_GetRotationalInertia(handle);
+  return true;
 }
 
 void PhysicsWorld::setLinearVelocity(std::uint32_t bodyId, float vx, float vy) {
@@ -1395,6 +1468,62 @@ bool PhysicsWorld::validateLoadedScene(const SceneCapture& scene) const {
   for (const SceneBodyRecord& body : scene.bodies) {
     if (body.emitterId != 0 && emitterIds.find(body.emitterId) == emitterIds.end()) {
       return false;
+    }
+  }
+  std::string scriptError;
+  if (!validateScriptCatalog(scene.scripts, scriptError)) {
+    return false;
+  }
+  for (const ScriptBinding& binding : scene.scripts.bindings) {
+    if (binding.ownerKind == ScriptOwnerKind::Scene) {
+      continue;
+    }
+    if (binding.ownerKind == ScriptOwnerKind::Body && bodyIds.count(binding.ownerId) == 0) {
+      return false;
+    }
+    if (binding.ownerKind == ScriptOwnerKind::Figure && figureIds.count(binding.ownerId) == 0) {
+      return false;
+    }
+    if (binding.ownerKind == ScriptOwnerKind::Emitter && emitterIds.count(binding.ownerId) == 0) {
+      return false;
+    }
+    if (scriptOwnerIsJoint(binding.ownerKind)) {
+      bool found = false;
+      for (const JointRecord& joint : scene.joints) {
+        if (joint.id == binding.ownerId && scriptOwnerKindFromJoint(joint.kind) == binding.ownerKind) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        return false;
+      }
+    }
+  }
+  for (const EmitterRecord& emitter : scene.emitters) {
+    if (emitter.templ.bodyScriptId != 0) {
+      const ScriptResource* script = nullptr;
+      for (const ScriptResource& item : scene.scripts.scripts) {
+        if (item.id == emitter.templ.bodyScriptId) {
+          script = &item;
+          break;
+        }
+      }
+      if (!script || script->ownerKind != ScriptOwnerKind::Body) {
+        return false;
+      }
+    }
+    if (emitter.templ.figureScriptId != 0) {
+      const ScriptResource* script = nullptr;
+      for (const ScriptResource& item : scene.scripts.scripts) {
+        if (item.id == emitter.templ.figureScriptId) {
+          script = &item;
+          break;
+        }
+      }
+      if (!script || script->ownerKind != ScriptOwnerKind::Figure) {
+        return false;
+      }
     }
   }
   return true;

@@ -2,6 +2,8 @@
 #include "physim/physics_world.hpp"
 #include "physim/polygon_geometry.hpp"
 #include "physim/scene_capture.hpp"
+#include "physim/script_runtime.hpp"
+#include "physim/script_types.hpp"
 #include "physim/simulation.hpp"
 #include "physim/snapshot.hpp"
 #include "physim/types.hpp"
@@ -13,6 +15,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -6175,6 +6178,505 @@ int main() {
     if (validId == 0 || invalid.loadScene(broken) || invalid.emitters().size() != 1 || invalid.findEmitter(validId) == nullptr) {
       return fail("invalid emitter load damaged live scene");
     }
+  }
+
+  {
+    PhysicsWorld scriptWorld;
+    scriptWorld.createEmpty(params);
+    scriptWorld.configureWorld(boundsFromWorldSize(40.0f, 20.0f), allWallsEnabled());
+    scriptWorld.loadEmptyScene();
+    SceneBodyRecord bodyA;
+    bodyA.x = -1.0f;
+    bodyA.y = 2.0f;
+    bodyA.desc.shape = ShapeKind::Circle;
+    bodyA.desc.radius = 0.25f;
+    SceneBodyRecord bodyB = bodyA;
+    bodyB.x = 1.0f;
+    const std::uint32_t idA = scriptWorld.spawnBody(bodyA);
+    const std::uint32_t idB = scriptWorld.spawnBody(bodyB);
+    if (idA == 0 || idB == 0) {
+      return fail("script bodies were not spawned");
+    }
+    ScriptCatalog catalog;
+    ScriptResource bodyScript;
+    bodyScript.id = 1;
+    bodyScript.name = "mover";
+    bodyScript.ownerKind = ScriptOwnerKind::Body;
+    bodyScript.source =
+        "function onStart(body, state) { state.n = 0; }\n"
+        "function onStep(body, state) { state.n += 1; global.hits = (global.hits || 0) + 1; body.vx = 1; }\n";
+    catalog.scripts.push_back(bodyScript);
+    catalog.bindings.push_back({ScriptOwnerKind::Body, idA, 1, true});
+    catalog.bindings.push_back({ScriptOwnerKind::Body, idB, 1, true});
+    catalog.nextScriptId = 2;
+    std::string scriptError;
+    if (!scriptWorld.setScriptCatalog(catalog, scriptError)) {
+      return fail("script catalog rejected");
+    }
+    ScriptCatalog incompatible = catalog;
+    incompatible.bindings.front().ownerKind = ScriptOwnerKind::Figure;
+    if (scriptWorld.validateScriptCatalog(incompatible, scriptError)) {
+      return fail("incompatible script binding accepted");
+    }
+    ScriptRuntime runtime;
+    runtime.setWorld(&scriptWorld);
+    if (!runtime.applyCatalog(catalog, scriptError)) {
+      return fail("script runtime catalog failed");
+    }
+    ScriptStepClock clock;
+    clock.dt = 1.0f / 320.0f;
+    clock.hz = 320.0f;
+    runtime.beforeStep(clock);
+    scriptWorld.step(clock.dt, 4);
+    runtime.afterEvents(clock);
+    if (runtime.stats().dispatchCount != 0) {
+      return fail("scripts ran before permission");
+    }
+    runtime.setPermitted(true);
+    for (int i = 0; i < 3; ++i) {
+      clock.tick = static_cast<std::uint64_t>(i + 1);
+      clock.time = static_cast<double>(i) * clock.dt;
+      runtime.beforeStep(clock);
+      scriptWorld.step(clock.dt, 4);
+      runtime.afterEvents(clock);
+    }
+    if (runtime.stats().compileCount != 1) {
+      return fail("script compiled more than once for one revision");
+    }
+    if (runtime.stats().dispatchCount < 6) {
+      return fail("onStep was not dispatched for both bindings");
+    }
+    BodyDynamicState dynA;
+    BodyDynamicState dynB;
+    float mass = 0.0f;
+    float inertia = 0.0f;
+    if (!scriptWorld.readBodyDynamic(idA, dynA, mass, inertia) || !scriptWorld.readBodyDynamic(idB, dynB, mass, inertia) ||
+        dynA.vx < 0.5f || dynB.vx < 0.5f) {
+      return fail("script velocity write failed");
+    }
+    bool sawHits = false;
+    for (const ScriptGlobalField& field : runtime.globalFields()) {
+      if (field.name == "hits") {
+        sawHits = true;
+      }
+      if (field.name == "tick" && !field.builtin) {
+        return fail("builtin global lost read-only mark");
+      }
+    }
+    if (!sawHits) {
+      return fail("shared global field missing");
+    }
+
+    ScriptCatalog many = catalog;
+    many.bindings.clear();
+    for (int i = 0; i < 100; ++i) {
+      SceneBodyRecord extra = bodyA;
+      extra.x = -8.0f + static_cast<float>(i) * 0.15f;
+      extra.y = 6.0f;
+      const std::uint32_t id = scriptWorld.spawnBody(extra);
+      many.bindings.push_back({ScriptOwnerKind::Body, id, 1, i != 0});
+    }
+    if (!runtime.applyCatalog(many, scriptError)) {
+      return fail("100 bindings catalog failed");
+    }
+    const auto compilesBefore = runtime.stats().compileCount;
+    runtime.beforeStep(clock);
+    scriptWorld.step(clock.dt, 4);
+    runtime.afterEvents(clock);
+    if (runtime.stats().compileCount != compilesBefore) {
+      return fail("rebinding recompiled an unchanged script");
+    }
+
+    ScriptCatalog broken = many;
+    broken.scripts.front().source = "function onStep( {";
+    if (!runtime.applyCatalog(broken, scriptError) || runtime.problems().empty()) {
+      return fail("syntax error was not reported");
+    }
+    runtime.beforeStep(clock);
+    scriptWorld.step(clock.dt, 4);
+    runtime.afterEvents(clock);
+
+    ScriptCatalog looping = many;
+    looping.scripts.front().source = "function onStep(body, state) { while (true) {} }\n";
+    if (!runtime.applyCatalog(looping, scriptError)) {
+      return fail("loop script catalog failed");
+    }
+    const auto loopBegin = std::chrono::steady_clock::now();
+    runtime.beforeStep(clock);
+    scriptWorld.step(clock.dt, 4);
+    runtime.afterEvents(clock);
+    const double loopMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - loopBegin).count();
+    if (loopMs > 250.0) {
+      return fail("infinite loop hung the simulation");
+    }
+
+    SceneCapture saved;
+    scriptWorld.captureScene(saved);
+    if (saved.scripts.scripts.empty() || saved.scripts.bindings.empty()) {
+      return fail("script catalog was not captured");
+    }
+    PhysicsWorld loaded;
+    loaded.createEmpty(params);
+    if (!loaded.loadScene(saved) || loaded.scriptCatalog().scripts.size() != saved.scripts.scripts.size()) {
+      return fail("script catalog was not restored");
+    }
+    SceneCapture damaged = saved;
+    damaged.scripts.bindings.front().scriptId = 999;
+    PhysicsWorld reject;
+    reject.createEmpty(params);
+    reject.configureWorld(boundsFromWorldSize(40.0f, 20.0f), allWallsEnabled());
+    reject.loadEmptyScene();
+    const std::uint32_t keepId = reject.spawnBody(bodyA);
+    if (keepId == 0 || reject.loadScene(damaged) || reject.findStaticBody(keepId) == nullptr) {
+      return fail("damaged script load mutated the live scene");
+    }
+
+    const std::uint32_t boundCloneSource = many.bindings.front().ownerId;
+    std::vector<std::uint32_t> cloned;
+    if (scriptWorld.findBinding(ScriptOwnerKind::Body, boundCloneSource) == nullptr ||
+        !scriptWorld.cloneBodies({boundCloneSource}, 0.5f, 0.0f, cloned) || cloned.empty() ||
+        scriptWorld.findBinding(ScriptOwnerKind::Body, cloned.front()) == nullptr) {
+      return fail("clone did not copy script binding");
+    }
+  }
+
+  {
+    PhysicsWorld extra;
+    extra.createEmpty(params);
+    extra.configureWorld(boundsFromWorldSize(40.0f, 20.0f), allWallsEnabled());
+    extra.loadEmptyScene();
+    extra.setGravity(0.0f);
+    SceneBodyRecord left;
+    left.x = -0.4f;
+    left.y = 2.0f;
+    left.desc.shape = ShapeKind::Circle;
+    left.desc.radius = 0.25f;
+    SceneBodyRecord right = left;
+    right.x = 0.4f;
+    const std::uint32_t leftId = extra.spawnBody(left);
+    const std::uint32_t rightId = extra.spawnBody(right);
+    ScriptCatalog catalog;
+    ScriptResource bodyScript;
+    bodyScript.id = 1;
+    bodyScript.name = "api";
+    bodyScript.ownerKind = ScriptOwnerKind::Body;
+    bodyScript.source =
+        "function onStart(body, state) { state.starts = (state.starts || 0) + 1; }\n"
+        "function onStep(body, state) {\n"
+        "  state.steps = (state.steps || 0) + 1;\n"
+        "  if (typeof eval !== 'undefined' || typeof Promise !== 'undefined' || typeof Date !== 'undefined' || typeof setTimeout !== 'undefined') {\n"
+        "    throw new Error('unsafe api');\n"
+        "  }\n"
+        "  try { global.tick = 0; global.failedReadonly = 1; } catch (e) { global.readonlyOk = 1; }\n"
+        "  if (body.id === " +
+        std::to_string(leftId) +
+        ") { body.applyImpulse(2, 0, body.x, body.y); body.applyTorque(4); }\n"
+        "}\n";
+    catalog.scripts.push_back(bodyScript);
+    catalog.bindings.push_back({ScriptOwnerKind::Body, leftId, 1, true});
+    catalog.bindings.push_back({ScriptOwnerKind::Body, rightId, 1, false});
+    catalog.nextScriptId = 2;
+    std::string scriptError;
+    ScriptRuntime runtime;
+    runtime.setWorld(&extra);
+    if (leftId == 0 || rightId == 0 || !runtime.applyCatalog(catalog, scriptError)) {
+      return fail("extended script scene failed");
+    }
+    runtime.setPermitted(true);
+    ScriptStepClock clock;
+    clock.dt = 1.0f / 320.0f;
+    clock.hz = 320.0f;
+    clock.timeScale = 0.5f;
+    clock.tick = 1;
+    runtime.beforeStep(clock);
+    extra.step(clock.dt, 4);
+    runtime.afterEvents(clock);
+    BodyDynamicState leftDyn;
+    BodyDynamicState rightDyn;
+    float mass = 0.0f;
+    float inertia = 0.0f;
+    if (!extra.readBodyDynamic(leftId, leftDyn, mass, inertia) || !extra.readBodyDynamic(rightId, rightDyn, mass, inertia) ||
+        leftDyn.vx < 0.5f || std::fabs(rightDyn.vx) > 0.05f) {
+      return fail("impulse or disabled binding failed");
+    }
+    bool sawReadonly = false;
+    bool sawTimeScale = false;
+    for (const ScriptGlobalField& field : runtime.globalFields()) {
+      if (field.name == "readonlyOk") {
+        sawReadonly = true;
+      }
+      if (field.name == "timeScale" && field.builtin && std::fabs(std::strtod(field.value.c_str(), nullptr) - 0.5) < 1.0e-5) {
+        sawTimeScale = true;
+      }
+    }
+    if (!sawReadonly || !sawTimeScale || runtime.stats().compileCount != 1) {
+      return fail("readonly global, timeScale or compile-once failed");
+    }
+
+    ScriptCatalog thousand = catalog;
+    thousand.bindings.clear();
+    thousand.bindings.push_back({ScriptOwnerKind::Body, leftId, 1, true});
+    for (int i = 0; i < 999; ++i) {
+      SceneBodyRecord extraBody = left;
+      extraBody.x = -18.0f + static_cast<float>(i % 40) * 0.9f;
+      extraBody.y = 4.0f + static_cast<float>(i / 40) * 0.5f;
+      const std::uint32_t id = extra.spawnBody(extraBody);
+      thousand.bindings.push_back({ScriptOwnerKind::Body, id, 1, true});
+    }
+    if (!runtime.applyCatalog(thousand, scriptError) || runtime.stats().compileCount != 1) {
+      return fail("1000 bindings recompiled the source");
+    }
+
+    PhysicsWorld sensors;
+    sensors.createEmpty(params);
+    sensors.configureWorld(boundsFromWorldSize(40.0f, 20.0f), allWallsEnabled());
+    sensors.loadEmptyScene();
+    SceneBodyRecord sensorBody;
+    sensorBody.x = 0.0f;
+    sensorBody.y = 2.0f;
+    sensorBody.desc.shape = ShapeKind::Circle;
+    sensorBody.desc.kind = BodyKind::Static;
+    sensorBody.desc.radius = 0.6f;
+    const std::uint32_t sensorId = sensors.spawnBody(sensorBody);
+    const std::uint32_t sensorFigure = sensors.bodyFigureIds(sensorId).front();
+    SensorPatch sensorPatch;
+    sensorPatch.hasSensor = true;
+    sensorPatch.sensor = true;
+    bool sensorChanged = false;
+    SceneBodyRecord visitor = sensorBody;
+    visitor.desc.kind = BodyKind::Dynamic;
+    visitor.desc.radius = 0.2f;
+    visitor.y = 2.0f;
+    const std::uint32_t visitorId = sensors.spawnBody(visitor);
+    ScriptCatalog figureCatalog;
+    ScriptResource figureScript;
+    figureScript.id = 1;
+    figureScript.name = "sensor";
+    figureScript.ownerKind = ScriptOwnerKind::Figure;
+    figureScript.source =
+        "function onSensorEnter(figure, event, state) { global.enters = (global.enters || 0) + 1; if (event.otherBody) event.otherBody.ttl = 0.5; }\n"
+        "function onSensorExit(figure, event, state) { global.exits = (global.exits || 0) + 1; }\n";
+    figureCatalog.scripts.push_back(figureScript);
+    figureCatalog.bindings.push_back({ScriptOwnerKind::Figure, sensorFigure, 1, true});
+    figureCatalog.nextScriptId = 2;
+    ScriptRuntime sensorRuntime;
+    sensorRuntime.setWorld(&sensors);
+    if (sensorId == 0 || visitorId == 0 || !sensors.setFigureSensor(sensorFigure, sensorPatch, sensorChanged) ||
+        !sensorRuntime.applyCatalog(figureCatalog, scriptError)) {
+      return fail("sensor script setup failed");
+    }
+    sensorRuntime.setPermitted(true);
+    clock.timeScale = 1.0f;
+    clock.tick = 1;
+    sensorRuntime.beforeStep(clock);
+    sensors.step(clock.dt, 4);
+    sensorRuntime.afterEvents(clock);
+    bool sawEnter = false;
+    for (const ScriptGlobalField& field : sensorRuntime.globalFields()) {
+      if (field.name == "enters") {
+        sawEnter = true;
+      }
+    }
+    BodyLifetime visitorLife;
+    if (!sawEnter || !sensors.bodyLifetime(visitorId, visitorLife) || !visitorLife.enabled) {
+      return fail("sensor enter script or ttl write failed");
+    }
+
+    PhysicsWorld joints;
+    joints.createEmpty(params);
+    joints.configureWorld(boundsFromWorldSize(40.0f, 20.0f), allWallsEnabled());
+    joints.loadEmptyScene();
+    joints.setGravity(0.0f);
+    SceneBodyRecord pivot = left;
+    pivot.desc.kind = BodyKind::Static;
+    pivot.x = 0.0f;
+    pivot.y = 4.0f;
+    SceneBodyRecord bob = left;
+    bob.x = 1.2f;
+    bob.y = 4.0f;
+    const std::uint32_t pivotId = joints.spawnBody(pivot);
+    const std::uint32_t bobId = joints.spawnBody(bob);
+    JointCreateDesc hinge;
+    hinge.kind = JointKind::Revolute;
+    hinge.bodyA = pivotId;
+    hinge.bodyB = bobId;
+    hinge.anchorAx = 0.0f;
+    hinge.anchorAy = 4.0f;
+    hinge.anchorBx = 0.0f;
+    hinge.anchorBy = 4.0f;
+    const std::uint32_t hingeId = joints.createJoint(hinge);
+    ScriptCatalog jointCatalog;
+    ScriptResource jointScript;
+    jointScript.id = 1;
+    jointScript.name = "motor";
+    jointScript.ownerKind = ScriptOwnerKind::Revolute;
+    jointScript.source =
+        "function onStep(joint, state) { joint.enableMotor = true; joint.motorSpeed = 8; joint.maxMotorForce = 200; }\n";
+    jointCatalog.scripts.push_back(jointScript);
+    jointCatalog.bindings.push_back({ScriptOwnerKind::Revolute, hingeId, 1, true});
+    jointCatalog.nextScriptId = 2;
+    ScriptRuntime jointRuntime;
+    jointRuntime.setWorld(&joints);
+    if (hingeId == 0 || !jointRuntime.applyCatalog(jointCatalog, scriptError)) {
+      return fail("joint script setup failed");
+    }
+    jointRuntime.setPermitted(true);
+    for (int i = 0; i < 80; ++i) {
+      clock.tick = static_cast<std::uint64_t>(i + 1);
+      jointRuntime.beforeStep(clock);
+      joints.step(clock.dt, 4);
+      jointRuntime.afterEvents(clock);
+    }
+    BodyDynamicState bobDyn;
+    if (!joints.readBodyDynamic(bobId, bobDyn, mass, inertia) || std::fabs(bobDyn.omega) < 0.2f) {
+      return fail("script motor did not spin the hinge");
+    }
+
+    PhysicsWorld mergeWorld;
+    mergeWorld.createEmpty(params);
+    mergeWorld.configureWorld(boundsFromWorldSize(40.0f, 20.0f), allWallsEnabled());
+    mergeWorld.loadEmptyScene();
+    const std::uint32_t mergeA = mergeWorld.spawnBody(left);
+    const std::uint32_t mergeB = mergeWorld.spawnBody(right);
+    ScriptCatalog mergeCatalog;
+    ScriptResource mergeScriptA = bodyScript;
+    mergeScriptA.source = "function onStep(body, state) {}\n";
+    ScriptResource mergeScriptB = mergeScriptA;
+    mergeScriptB.id = 2;
+    mergeScriptB.name = "other";
+    mergeCatalog.scripts.push_back(mergeScriptA);
+    mergeCatalog.scripts.push_back(mergeScriptB);
+    mergeCatalog.bindings.push_back({ScriptOwnerKind::Body, mergeA, 1, true});
+    mergeCatalog.bindings.push_back({ScriptOwnerKind::Body, mergeB, 1, true});
+    mergeCatalog.nextScriptId = 3;
+    if (mergeA == 0 || mergeB == 0 || !mergeWorld.setScriptCatalog(mergeCatalog, scriptError)) {
+      return fail("merge script catalog failed");
+    }
+    std::uint32_t mergedId = 0;
+    if (!mergeWorld.mergeBodies({mergeA, mergeB}, mergeA, mergedId, scriptError) ||
+        mergeWorld.findBinding(ScriptOwnerKind::Body, mergedId) == nullptr) {
+      return fail("compatible merge lost body script");
+    }
+    std::vector<std::uint32_t> splitIds;
+    if (!mergeWorld.splitBody(mergedId, splitIds, scriptError) || splitIds.empty()) {
+      return fail("split after scripted merge failed");
+    }
+    for (std::uint32_t id : splitIds) {
+      if (mergeWorld.findBinding(ScriptOwnerKind::Body, id) == nullptr) {
+        return fail("split did not inherit body script");
+      }
+    }
+    const std::uint32_t conflictA = mergeWorld.spawnBody(left);
+    const std::uint32_t conflictB = mergeWorld.spawnBody(right);
+    mergeCatalog = mergeWorld.scriptCatalog();
+    mergeCatalog.bindings.push_back({ScriptOwnerKind::Body, conflictA, 1, true});
+    mergeCatalog.bindings.push_back({ScriptOwnerKind::Body, conflictB, 2, true});
+    if (!mergeWorld.setScriptCatalog(mergeCatalog, scriptError)) {
+      return fail("conflict catalog failed");
+    }
+    mergedId = 0;
+    if (mergeWorld.mergeBodies({conflictA, conflictB}, conflictA, mergedId, scriptError) ||
+        mergeWorld.findStaticBody(conflictA) == nullptr || mergeWorld.findStaticBody(conflictB) == nullptr) {
+      return fail("conflicting body scripts were merged");
+    }
+
+    PhysicsWorld emitWorld;
+    emitWorld.createEmpty(params);
+    emitWorld.configureWorld(boundsFromWorldSize(40.0f, 20.0f), allWallsEnabled());
+    emitWorld.loadEmptyScene();
+    const std::uint32_t templateBody = emitWorld.spawnBody(left);
+    ScriptCatalog emitCatalog;
+    emitCatalog.scripts.push_back(mergeScriptA);
+    emitCatalog.bindings.push_back({ScriptOwnerKind::Body, templateBody, 1, true});
+    emitCatalog.nextScriptId = 2;
+    EmitterRecord emitter;
+    emitter.y = 8.0f;
+    const std::uint32_t emitterId = emitWorld.spawnEmitter(emitter);
+    if (templateBody == 0 || emitterId == 0 || !emitWorld.setScriptCatalog(emitCatalog, scriptError) ||
+        !emitWorld.setEmitterTemplateFromBody(emitterId, templateBody, scriptError)) {
+      return fail("emitter template script setup failed");
+    }
+    std::vector<std::uint32_t> spawned;
+    if (!emitWorld.fireEmitterOnce(emitterId, spawned, scriptError) || spawned.empty() ||
+        emitWorld.findBinding(ScriptOwnerKind::Body, spawned.front()) == nullptr) {
+      return fail("emitter spawn did not copy script binding");
+    }
+
+    PhysicsWorld boom;
+    boom.createEmpty(params);
+    boom.configureWorld(boundsFromWorldSize(40.0f, 20.0f), allWallsEnabled());
+    boom.loadEmptyScene();
+    const std::uint32_t boomId = boom.spawnBody(left);
+    ScriptCatalog boomCatalog;
+    ScriptResource boomScript;
+    boomScript.id = 1;
+    boomScript.name = "boom";
+    boomScript.ownerKind = ScriptOwnerKind::Body;
+    boomScript.source = "function onStep(body, state) { throw new Error('boom'); }\n";
+    boomCatalog.scripts.push_back(boomScript);
+    boomCatalog.bindings.push_back({ScriptOwnerKind::Body, boomId, 1, true});
+    boomCatalog.nextScriptId = 2;
+    ScriptRuntime boomRuntime;
+    boomRuntime.setWorld(&boom);
+    if (boomId == 0 || !boomRuntime.applyCatalog(boomCatalog, scriptError)) {
+      return fail("exception script setup failed");
+    }
+    boomRuntime.setPermitted(true);
+    clock.tick = 1;
+    boomRuntime.beforeStep(clock);
+    boom.step(clock.dt, 4);
+    boomRuntime.afterEvents(clock);
+    if (boomRuntime.problems().empty() || boom.findStaticBody(boomId) == nullptr) {
+      return fail("runtime exception was not isolated");
+    }
+  }
+
+  {
+    Simulation scriptSim;
+    scriptSim.start();
+    scriptSim.newEmptyScene(30.0f, 16.0f, allWallsEnabled());
+    scriptSim.setPaused(true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    SceneBodyRecord body;
+    body.y = 3.0f;
+    body.desc.shape = ShapeKind::Box;
+    body.desc.halfWidth = 0.3f;
+    body.desc.halfHeight = 0.3f;
+    const std::uint32_t bodyId = scriptSim.spawnBody(body);
+    ScriptCatalog catalog;
+    ScriptResource script;
+    script.id = 1;
+    script.name = "stepper";
+    script.ownerKind = ScriptOwnerKind::Body;
+    script.source = "function onStep(body, state) { state.n = (state.n || 0) + 1; global.n = (global.n || 0) + 1; }\n";
+    catalog.scripts.push_back(script);
+    catalog.bindings.push_back({ScriptOwnerKind::Body, bodyId, 1, true});
+    std::string scriptError;
+    if (bodyId == 0 || !scriptSim.applyScriptCatalog(catalog, scriptError)) {
+      scriptSim.stop();
+      return fail("simulation script catalog failed");
+    }
+    scriptSim.requestSingleStep();
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    if (scriptSim.scriptState().stats.dispatchCount != 0) {
+      scriptSim.stop();
+      return fail("paused load executed scripts without permission");
+    }
+    scriptSim.setScriptsEnabled(true);
+    scriptSim.requestSingleStep();
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    const auto afterOne = scriptSim.scriptState();
+    if (afterOne.stats.dispatchCount == 0) {
+      scriptSim.stop();
+      return fail("single step did not run onStep");
+    }
+    const auto pausedDispatch = afterOne.stats.dispatchCount;
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    if (scriptSim.scriptState().stats.dispatchCount != pausedDispatch) {
+      scriptSim.stop();
+      return fail("pause executed hidden script steps");
+    }
+    scriptSim.stop();
   }
 
   std::cout << "physim_core_test ok: " << dynamicCount << " dynamic bodies, contacts=" << header->contactCount

@@ -257,11 +257,16 @@ bool PhysicsWorld::setFigureSensor(std::uint32_t figureId, const SensorPatch& pa
 
 void PhysicsWorld::pushFigureEvent(FigureEvent event) {
   event.sequence = ++impl_->eventSequence;
+  impl_->stepEvents.push_back(event);
   if (impl_->events.size() >= static_cast<std::size_t>(kMaxFigureEvents)) {
     impl_->events.erase(impl_->events.begin());
     impl_->eventOverflow = true;
   }
   impl_->events.push_back(event);
+}
+
+const std::vector<FigureEvent>& PhysicsWorld::stepFigureEvents() const {
+  return impl_->stepEvents;
 }
 
 void PhysicsWorld::markReconcileDirty(std::uint32_t figureId) {
@@ -342,6 +347,7 @@ void PhysicsWorld::emitFigureGone(std::uint32_t figureId) {
 void PhysicsWorld::collectFigureEvents() {
   // Pause keeps the last stepped overlap/contact state for figures that still exist.
   // The next real step reconciles native pairs with Box2D sensor/contact data.
+  impl_->stepEvents.clear();
   if (B2_IS_NULL(impl_->worldId) || (!impl_->sensorReporting && !impl_->contactReporting)) {
     return;
   }
@@ -708,6 +714,7 @@ void PhysicsWorld::clearEventRuntime() {
   impl_->figureNativePairs.clear();
   impl_->sensorVisitors.clear();
   impl_->events.clear();
+  impl_->stepEvents.clear();
   impl_->eventOverflow = false;
 }
 

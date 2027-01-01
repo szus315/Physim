@@ -393,6 +393,10 @@ export class SceneSession {
       camera: document.camera,
       bodies: document.bodies,
       joints: document.joints,
+      emitters: document.emitters,
+      scripts: document.scripts,
+      scriptBindings: document.scriptBindings,
+      nextScriptId: document.nextScriptId,
     });
   }
 

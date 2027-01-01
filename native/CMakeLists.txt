@@ -27,6 +27,17 @@ set(BOX2D_BENCHMARKS OFF CACHE BOOL "" FORCE)
 set(BOX2D_DOCS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(box2d)
 
+FetchContent_Declare(
+  quickjs
+  GIT_REPOSITORY https://github.com/quickjs-ng/quickjs.git
+  GIT_TAG v0.19.0
+  GIT_SHALLOW TRUE
+  GIT_PROGRESS TRUE
+)
+set(QJS_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+set(QJS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(quickjs)
+
 # Keep the fetched tree on v3.2.0 and apply the current repo patch revision.
 set(PHYSIM_BOX2D_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/patches/box2d-3.2.0-substep-callback.patch")
 set(PHYSIM_BOX2D_PATCH_MARK "${box2d_SOURCE_DIR}/include/box2d/box2d.h")
@@ -77,6 +88,8 @@ add_library(physim_core STATIC
   src/physics_figures.cpp
   src/physics_events.cpp
   src/physics_runtime.cpp
+  src/physics_scripts.cpp
+  src/script_runtime.cpp
   src/demo_scene.cpp
   src/simulation.cpp
   src/snapshot.cpp
@@ -87,7 +100,7 @@ add_library(physim_core STATIC
 target_include_directories(physim_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
-target_link_libraries(physim_core PUBLIC box2d)
+target_link_libraries(physim_core PUBLIC box2d qjs)
 target_compile_features(physim_core PUBLIC cxx_std_20)
 if(WIN32)
   target_link_libraries(physim_core PUBLIC psapi advapi32)
@@ -114,6 +127,11 @@ if(PHYSIM_BUILD_BENCHMARK)
   target_link_libraries(physim_benchmark PRIVATE physim_core)
   if(MSVC)
     target_compile_options(physim_benchmark PRIVATE /W4 /permissive- /fp:precise /EHsc)
+  endif()
+  add_executable(physim_scripting_benchmark src/scripting_benchmark.cpp)
+  target_link_libraries(physim_scripting_benchmark PRIVATE physim_core)
+  if(MSVC)
+    target_compile_options(physim_scripting_benchmark PRIVATE /W4 /permissive- /fp:precise /EHsc)
   endif()
 endif()
 

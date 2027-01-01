@@ -48,6 +48,7 @@ if (coreTest || benchmark) {
     targets.push('physim_core_test');
   }
   run(cmake, ['--build', buildDir, '--config', 'Release', '--target', 'physim_benchmark']);
+  run(cmake, ['--build', buildDir, '--config', 'Release', '--target', 'physim_scripting_benchmark']);
   if (coreTest || benchmark) {
     run(cmake, ['--build', buildDir, '--config', 'Release', '--target', 'physim_core_test']);
   }

@@ -90,6 +90,7 @@ std::vector<ScenarioConfig> visualConfigsFor(const std::string& suiteName) {
 Simulation::Simulation() : world_(std::make_unique<PhysicsWorld>()), visual_(std::make_unique<VisualState>()) {
   params_.workerAuto = true;
   params_.workerCount = hardwareWorkerHint();
+  scripts_.setWorld(world_.get());
 }
 
 Simulation::~Simulation() {
@@ -388,6 +389,59 @@ void Simulation::finishEditorRequest(const std::shared_ptr<EditorOpRequest>& req
     request->done = true;
   }
   request->cv.notify_one();
+}
+
+void Simulation::finishScriptRequest(const std::shared_ptr<ScriptRequest>& request, bool ok) {
+  if (!request) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(request->mutex);
+    request->ok = ok && request->ok;
+    request->done = true;
+  }
+  request->cv.notify_one();
+}
+
+void Simulation::fillScriptState(ScriptUiState& state) const {
+  state.catalog = world_ ? world_->scriptCatalog() : ScriptCatalog{};
+  state.logs = scripts_.logs();
+  state.problems = scripts_.problems();
+  state.globals = scripts_.globalFields();
+  state.stats = scripts_.stats();
+  state.sceneEpoch = sceneEpoch_;
+  state.permitted = scriptsEnabled_.load();
+}
+
+void Simulation::rebindScripts(bool keepPermission) {
+  scripts_.reset();
+  scripts_.setWorld(world_.get());
+  scripts_.setSceneEpoch(sceneEpoch_);
+  if (!keepPermission) {
+    scriptsEnabled_.store(false);
+  }
+  scripts_.setPermitted(scriptsEnabled_.load());
+  scripts_.syncCatalog();
+}
+
+void Simulation::stepSimulation(float dt) {
+  ScriptStepClock clock;
+  clock.tick = stepIndex_ + 1;
+  clock.dt = dt;
+  clock.time = simTime_;
+  clock.hz = params_.physicsHz;
+  clock.timeScale = params_.timeScale;
+  if (scriptsEnabled_.load()) {
+    scripts_.beforeStep(clock);
+  }
+  world_->step(dt, params_.substeps);
+  if (scriptsEnabled_.load()) {
+    scripts_.afterEvents(clock);
+  } else {
+    scripts_.pruneInstances();
+  }
+  simTime_ += dt;
+  stepIndex_ += 1;
 }
 
 EditorOpResult Simulation::applyEditorOp(const EditorOp& op) {
@@ -748,6 +802,100 @@ EditorOpResult Simulation::editorOp(const EditorOp& op, std::uint32_t sceneEpoch
   std::unique_lock<std::mutex> lock(request->mutex);
   request->cv.wait(lock, [&]() { return request->done; });
   return request->result;
+}
+
+bool Simulation::applyScriptCatalog(const ScriptCatalog& catalog, std::string& error, std::uint32_t sceneEpoch) {
+  auto request = std::make_shared<ScriptRequest>();
+  request->catalog = catalog;
+  request->sceneEpoch = sceneEpoch;
+  if (!running_.load()) {
+    if (!epochMatches(sceneEpoch)) {
+      error = "Сцена изменилась.";
+      return false;
+    }
+    return scripts_.applyCatalog(catalog, error);
+  }
+  Command command;
+  command.type = CommandType::ApplyScripts;
+  command.scriptRequest = request;
+  enqueue(std::move(command));
+  std::unique_lock<std::mutex> lock(request->mutex);
+  request->cv.wait(lock, [&]() { return request->done; });
+  error = request->error;
+  return request->ok;
+}
+
+void Simulation::setScriptsEnabled(bool enabled, std::uint32_t sceneEpoch) {
+  auto request = std::make_shared<ScriptRequest>();
+  request->enabled = enabled;
+  request->sceneEpoch = sceneEpoch;
+  if (!running_.load()) {
+    if (!epochMatches(sceneEpoch)) {
+      return;
+    }
+    scriptsEnabled_.store(enabled);
+    scripts_.setPermitted(enabled);
+    if (enabled) {
+      scripts_.syncCatalog();
+    }
+    return;
+  }
+  Command command;
+  command.type = CommandType::SetScriptsEnabled;
+  command.scriptRequest = request;
+  enqueue(std::move(command));
+  std::unique_lock<std::mutex> lock(request->mutex);
+  request->cv.wait(lock, [&]() { return request->done; });
+}
+
+bool Simulation::scriptsEnabled() const {
+  return scriptsEnabled_.load();
+}
+
+Simulation::ScriptUiState Simulation::scriptState() const {
+  auto request = std::make_shared<ScriptRequest>();
+  if (!running_.load()) {
+    fillScriptState(request->state);
+    return request->state;
+  }
+  Command command;
+  command.type = CommandType::QueryScripts;
+  command.scriptRequest = request;
+  const_cast<Simulation*>(this)->enqueue(std::move(command));
+  std::unique_lock<std::mutex> lock(request->mutex);
+  request->cv.wait(lock, [&]() { return request->done; });
+  return request->state;
+}
+
+bool Simulation::setScriptGlobal(const std::string& name, const std::string& value, std::string& error) {
+  auto request = std::make_shared<ScriptRequest>();
+  request->name = name;
+  request->value = value;
+  if (!running_.load()) {
+    return scripts_.setGlobalField(name, value, error);
+  }
+  Command command;
+  command.type = CommandType::SetScriptGlobal;
+  command.scriptRequest = request;
+  enqueue(std::move(command));
+  std::unique_lock<std::mutex> lock(request->mutex);
+  request->cv.wait(lock, [&]() { return request->done; });
+  error = request->error;
+  return request->ok;
+}
+
+void Simulation::clearScriptLogs() {
+  auto request = std::make_shared<ScriptRequest>();
+  if (!running_.load()) {
+    scripts_.clearLogs();
+    return;
+  }
+  Command command;
+  command.type = CommandType::ClearScriptLogs;
+  command.scriptRequest = request;
+  enqueue(std::move(command));
+  std::unique_lock<std::mutex> lock(request->mutex);
+  request->cv.wait(lock, [&]() { return request->done; });
 }
 
 SceneCapture Simulation::captureScene() {
@@ -1430,6 +1578,7 @@ void Simulation::recreateWorld(bool restoreLive) {
     world_->loadScene(openedScene_);
   }
   publishStaticScene(true);
+  rebindScripts(restoreLive);
   resetProfiler();
 }
 
@@ -1463,6 +1612,7 @@ bool Simulation::applyLoadedScene(const SceneCapture& scene, bool asOpened) {
     openedScene_.params = params_;
   }
   publishStaticScene(true);
+  rebindScripts(false);
   resetProfiler();
   paused_.store(true);
   return true;
@@ -1659,7 +1809,8 @@ void Simulation::processCommands() {
         } else {
           world_->loadScene(openedScene_);
         }
-        publishStaticScene();
+        publishStaticScene(true);
+        rebindScripts(false);
         resetProfiler();
         break;
       case CommandType::CaptureScene:
@@ -1690,6 +1841,7 @@ void Simulation::processCommands() {
           world_->captureScene(openedScene_);
           openedScene_.params = params_;
           publishStaticScene(true);
+          rebindScripts(false);
           resetProfiler();
           paused_.store(true);
         }
@@ -1704,6 +1856,7 @@ void Simulation::processCommands() {
           world_->captureScene(openedScene_);
           openedScene_.params = params_;
           publishStaticScene(true);
+          rebindScripts(false);
           resetProfiler();
         }
         finishSceneRequest(command.sceneRequest, !visualActive());
@@ -1896,6 +2049,48 @@ void Simulation::processCommands() {
           finishEditorRequest(command.editorRequest, command.editorRequest->result.ok);
         }
         break;
+      case CommandType::ApplyScripts:
+        if (visualActive() || !command.scriptRequest || !epochMatches(command.scriptRequest->sceneEpoch)) {
+          if (command.scriptRequest) {
+            command.scriptRequest->ok = false;
+            command.scriptRequest->error = "Сцена изменилась.";
+          }
+          finishScriptRequest(command.scriptRequest, false);
+          break;
+        }
+        command.scriptRequest->ok = scripts_.applyCatalog(command.scriptRequest->catalog, command.scriptRequest->error);
+        finishScriptRequest(command.scriptRequest, command.scriptRequest->ok);
+        break;
+      case CommandType::SetScriptsEnabled:
+        if (visualActive() || !command.scriptRequest || !epochMatches(command.scriptRequest->sceneEpoch)) {
+          finishScriptRequest(command.scriptRequest, false);
+          break;
+        }
+        scriptsEnabled_.store(command.scriptRequest->enabled);
+        scripts_.setPermitted(command.scriptRequest->enabled);
+        if (command.scriptRequest->enabled) {
+          scripts_.syncCatalog();
+        }
+        finishScriptRequest(command.scriptRequest, true);
+        break;
+      case CommandType::QueryScripts:
+        if (command.scriptRequest) {
+          fillScriptState(command.scriptRequest->state);
+        }
+        finishScriptRequest(command.scriptRequest, true);
+        break;
+      case CommandType::SetScriptGlobal:
+        if (!command.scriptRequest) {
+          break;
+        }
+        command.scriptRequest->ok = scripts_.setGlobalField(command.scriptRequest->name, command.scriptRequest->value,
+                                                            command.scriptRequest->error);
+        finishScriptRequest(command.scriptRequest, command.scriptRequest->ok);
+        break;
+      case CommandType::ClearScriptLogs:
+        scripts_.clearLogs();
+        finishScriptRequest(command.scriptRequest, true);
+        break;
     }
   }
 
@@ -2067,9 +2262,7 @@ void Simulation::threadMain() {
     } else if (doSingle && paused) {
       const auto stepBegin = Clock::now();
       processCommands();
-      world_->step(dt, params_.substeps);
-      simTime_ += dt;
-      stepIndex_ += 1;
+      stepSimulation(dt);
       lastStepMs = static_cast<float>(secondsSince(stepBegin, Clock::now()) * 1000.0);
       steps = 1;
       snapshotDirty_ = true;
@@ -2078,9 +2271,7 @@ void Simulation::threadMain() {
       const auto stepBegin = Clock::now();
       while (accumulator >= dt && steps < kMaxCatchUpSteps) {
         processCommands();
-        world_->step(dt, params_.substeps);
-        simTime_ += dt;
-        stepIndex_ += 1;
+        stepSimulation(dt);
         accumulator -= dt;
         steps += 1;
       }
@@ -2135,6 +2326,7 @@ void Simulation::threadMain() {
     }
   }
 
+  scripts_.reset();
   world_->destroy();
 }
 

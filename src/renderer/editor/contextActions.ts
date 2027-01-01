@@ -101,6 +101,12 @@ export const CONTEXT_ACTIONS: ContextAction[] = [
   { key: 'sensor', label: 'Сенсор', group: 'main', attachId: 'sensor', available: bodiesOnly },
   { key: 'lifetime', label: 'Время жизни', group: 'main', attachId: 'lifetime', available: bodiesOnly },
   {
+    key: 'scripts',
+    label: 'Скрипты',
+    group: 'main',
+    available: (selection) => bodiesOnly(selection) || jointsOnly(selection),
+  },
+  {
     key: 'make-emitter',
     label: 'Создать генератор из объекта',
     group: 'main',

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physim/joint.hpp"
+#include "physim/script_types.hpp"
 #include "physim/types.hpp"
 
 #include <cstdint>
@@ -37,6 +38,7 @@ struct SceneCapture {
   std::vector<SceneBodyRecord> bodies;
   std::vector<JointRecord> joints;
   std::vector<EmitterRecord> emitters;
+  ScriptCatalog scripts;
 };
 
 }  // namespace physim

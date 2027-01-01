@@ -139,6 +139,7 @@ bool PhysicsWorld::cloneBodies(const std::vector<std::uint32_t>& bodyIds, float 
       return false;
     }
   }
+  copyCloneScriptBindings(bodyIds, createdIds);
   return true;
 }
 

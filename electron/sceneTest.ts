@@ -843,7 +843,7 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
       name: 'Sensor small',
       camera: { x: 0, y: 6, pixelsPerMeter: 42 },
     });
-    if (sensorDoc.formatVersion !== 4 || sensorDoc.bodies[0]?.figures[0]?.sensor !== true || Math.abs((sensorDoc.bodies[0]?.halfWidth ?? 0) - 0.03125) > 1e-6) {
+    if (sensorDoc.formatVersion !== 5 || sensorDoc.bodies[0]?.figures[0]?.sensor !== true || Math.abs((sensorDoc.bodies[0]?.halfWidth ?? 0) - 0.03125) > 1e-6) {
       throw new Error('sensor flag or small size was not saved');
     }
     const sensorPath = path.join(userData, 'sensor-small.physcene');
@@ -917,6 +917,50 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     }
     if ((restoredCapture.emitters ?? []).length !== 1 || restoredCapture.emitters?.[0]?.id !== emitterOp.createdIds[0]) {
       throw new Error('emitter was not restored from scene');
+    }
+
+    const live = documentFromCapture(native.captureScene() as unknown as NativeSceneCapture, {
+      id: 'scripts',
+      name: 'Scripts',
+      camera: { x: 0, y: 6, pixelsPerMeter: 42 },
+    });
+    const scripted = cloneDocument(live);
+    scripted.scripts = [{ id: 1, name: 'mover', ownerKind: 'body', source: 'function onStep(body, state) { body.vx = 0; }\n' }];
+    scripted.scriptBindings = [{ ownerKind: 'body', ownerId: scripted.bodies[0]?.id ?? 1, scriptId: 1, enabled: true }];
+    scripted.nextScriptId = 2;
+    const scriptedPath = path.join(userData, 'scripts.physcene');
+    fs.writeFileSync(scriptedPath, serializeScene(scripted));
+    const openedScripts = await session.openFile(scriptedPath);
+    if (!openedScripts.ok) {
+      throw new Error(openedScripts.error || 'script scene failed to open');
+    }
+    const restoredScripts = documentFromCapture(native.captureScene() as unknown as NativeSceneCapture, {
+      id: 'scripts',
+      name: 'Scripts',
+      camera: { x: 0, y: 6, pixelsPerMeter: 42 },
+    });
+    if (restoredScripts.scripts[0]?.source.indexOf('onStep') < 0 || restoredScripts.scriptBindings[0]?.scriptId !== 1) {
+      throw new Error('script source or binding was not restored');
+    }
+    const nativeScripts = native as NativeLike & {
+      getScriptState?: () => { permitted: boolean; stats: { dispatchCount: number } };
+    };
+    if (nativeScripts.getScriptState && nativeScripts.getScriptState().permitted) {
+      throw new Error('scripts executed or were permitted immediately after load');
+    }
+    const v4Path = path.join(userData, 'old-v4.physcene');
+    fs.writeFileSync(v4Path, serializeScene({ ...scripted, formatVersion: 4 }));
+    const rejectedV4 = await session.openFile(v4Path);
+    if (rejectedV4.ok) {
+      throw new Error('format version 4 was accepted');
+    }
+    const brokenScripts = cloneDocument(scripted);
+    brokenScripts.scriptBindings = [{ ownerKind: 'body', ownerId: 999999, scriptId: 1, enabled: true }];
+    const brokenPath = path.join(userData, 'broken-scripts.physcene');
+    fs.writeFileSync(brokenPath, serializeScene(brokenScripts));
+    const rejectedBroken = await session.openFile(brokenPath);
+    if (rejectedBroken.ok) {
+      throw new Error('damaged script bindings were accepted');
     }
 
     result.ok = true;

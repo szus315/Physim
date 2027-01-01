@@ -275,6 +275,7 @@ bool PhysicsWorld::destroyJoint(std::uint32_t id) {
   joints_.erase(joints_.begin() + static_cast<std::ptrdiff_t>(index));
   rebuildJointIndex();
   dropUnusedAngleTracks();
+  pruneScriptBindings();
   return true;
 }
 
@@ -812,6 +813,7 @@ std::uint32_t PhysicsWorld::restoreJoint(const JointRecord& incoming) {
       recaptureJointPhase(stored);
     }
   }
+  noteEntityCreated(scriptOwnerKindFromJoint(record.kind), record.id);
   return record.id;
 }
 

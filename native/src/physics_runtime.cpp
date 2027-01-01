@@ -302,6 +302,7 @@ bool PhysicsWorld::destroyBodies(const std::vector<std::uint32_t>& bodyIds) {
   }
   dropUnusedAngleTracks();
   syncEventReportingMode();
+  pruneScriptBindings();
   impl_->topologyChanged = true;
   return true;
 }
@@ -405,6 +406,7 @@ std::uint32_t PhysicsWorld::spawnEmitter(const EmitterRecord& record) {
   }
   impl_->emitters[emitter.id] = emitter;
   impl_->emitterLiveCount[emitter.id] = impl_->emitterLiveCount[emitter.id];
+  noteEntityCreated(ScriptOwnerKind::Emitter, emitter.id);
   impl_->topologyChanged = true;
   return emitter.id;
 }
@@ -423,6 +425,8 @@ bool PhysicsWorld::destroyEmitter(std::uint32_t id) {
   for (std::uint32_t bodyId : owned) {
     impl_->bodyEmitter.erase(bodyId);
   }
+  unbindScript(ScriptOwnerKind::Emitter, id);
+  pruneScriptBindings();
   impl_->topologyChanged = true;
   return true;
 }
@@ -510,6 +514,14 @@ bool PhysicsWorld::setEmitterTemplateFromBody(std::uint32_t emitterId, std::uint
     error = "Шаблон объекта недопустим.";
     return false;
   }
+  if (const ScriptBinding* bodyBinding = findBinding(ScriptOwnerKind::Body, bodyId)) {
+    templ.bodyScriptId = bodyBinding->scriptId;
+    templ.bodyScriptEnabled = bodyBinding->enabled;
+  }
+  if (const ScriptBinding* figureBinding = findBinding(ScriptOwnerKind::Figure, figure->id)) {
+    templ.figureScriptId = figureBinding->scriptId;
+    templ.figureScriptEnabled = figureBinding->enabled;
+  }
   emitterIt->second.templ = templ;
   impl_->topologyChanged = true;
   return true;
@@ -526,6 +538,7 @@ bool PhysicsWorld::spawnEmitterInstance(EmitterRecord& emitter, std::uint32_t& c
   if (createdId == 0) {
     return false;
   }
+  applyEmitterTemplateScripts(createdId);
   impl_->topologyChanged = true;
   return true;
 }

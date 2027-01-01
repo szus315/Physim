@@ -114,8 +114,8 @@ if (roundTrip.document.simulation.gravity !== 9.81) {
 if (roundTrip.document.walls.left || roundTrip.document.walls.bottom) {
   fail('legacy capture gained walls');
 }
-if (roundTrip.document.formatVersion !== 4 || roundTrip.document.bodies[0].figures?.length !== 1) {
-  fail('v4 round trip missing figures');
+if (roundTrip.document.formatVersion !== 5 || roundTrip.document.bodies[0].figures?.length !== 1) {
+  fail('v5 round trip missing figures');
 }
 if (roundTrip.document.bodies[0].figures[0].sensor !== false || roundTrip.document.bodies[0].figures[0].contactEvents !== false) {
   fail('default sensor flags missing');
@@ -137,6 +137,12 @@ v3.formatVersion = 3;
 const rejectedV3 = loadSceneText(JSON.stringify(v3));
 if (rejectedV3.ok || !rejectedV3.error.includes('Неподдерживаемая версия')) {
   fail('v3 scene was not rejected');
+}
+const v4 = structuredClone(document);
+v4.formatVersion = 4;
+const rejectedV4 = loadSceneText(JSON.stringify(v4));
+if (rejectedV4.ok || !rejectedV4.error.includes('Неподдерживаемая версия')) {
+  fail('v4 scene was not rejected');
 }
 const missingFlags = structuredClone(document);
 delete missingFlags.bodies[0].figures[0].sensor;

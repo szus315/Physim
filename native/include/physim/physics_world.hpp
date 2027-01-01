@@ -3,6 +3,7 @@
 #include "physim/demo_scene.hpp"
 #include "physim/joint.hpp"
 #include "physim/scene_capture.hpp"
+#include "physim/script_types.hpp"
 #include "physim/types.hpp"
 
 #include <cstdint>
@@ -83,6 +84,11 @@ class PhysicsWorld {
   bool findDynamicBody(float worldX, float worldY, std::uint32_t& bodyId, float& bodyX, float& bodyY) const;
 
   void applyForceToCenter(std::uint32_t bodyId, float fx, float fy);
+  bool applyForce(std::uint32_t bodyId, float fx, float fy, float worldX, float worldY);
+  bool applyLinearImpulse(std::uint32_t bodyId, float ix, float iy, float worldX, float worldY);
+  bool applyTorque(std::uint32_t bodyId, float torque);
+  bool applyAngularImpulse(std::uint32_t bodyId, float impulse);
+  bool readBodyDynamic(std::uint32_t bodyId, BodyDynamicState& out, float& mass, float& inertia) const;
   void setLinearVelocity(std::uint32_t bodyId, float vx, float vy);
 
   void captureDynamicState(std::vector<BodyDynamicState>& out) const;
@@ -103,6 +109,7 @@ class PhysicsWorld {
   bool setFigureSensor(std::uint32_t figureId, const SensorPatch& patch, bool& changed);
   void collectFigureEvents();
   const std::vector<FigureEvent>& recentEvents() const;
+  const std::vector<FigureEvent>& stepFigureEvents() const;
   std::uint32_t eventSequence() const;
   bool eventOverflow() const;
   std::uint32_t sensorVisitorCount(std::uint32_t figureId) const;
@@ -145,6 +152,28 @@ class PhysicsWorld {
   std::uint64_t box2dBytes() const;
   void* nativeWorldHandle() const;
   bool hasWorld() const;
+
+  const ScriptCatalog& scriptCatalog() const { return scripts_; }
+  ScriptCatalog& scriptCatalog() { return scripts_; }
+  bool setScriptCatalog(const ScriptCatalog& catalog, std::string& error);
+  bool bindScript(ScriptOwnerKind ownerKind, std::uint32_t ownerId, std::uint32_t scriptId, bool enabled, std::string& error);
+  bool unbindScript(ScriptOwnerKind ownerKind, std::uint32_t ownerId);
+  const ScriptBinding* findBinding(ScriptOwnerKind ownerKind, std::uint32_t ownerId) const;
+  const ScriptResource* findScript(std::uint32_t scriptId) const;
+  int scriptBindingCount(std::uint32_t scriptId) const;
+  bool deleteScript(std::uint32_t scriptId, int& unbound, std::string& error);
+  bool validateScriptCatalog(const ScriptCatalog& catalog, std::string& error) const;
+  void pruneScriptBindings();
+  void copyCloneScriptBindings(const std::vector<std::uint32_t>& sourceBodies, const std::vector<std::uint32_t>& createdBodies);
+  bool prepareMergeScriptBindings(const std::vector<std::uint32_t>& bodyIds, std::uint32_t primaryId, std::string& error);
+  void finishMergeScriptBindings(const std::vector<std::uint32_t>& bodyIds, std::uint32_t mergedId);
+  void finishSplitScriptBindings(std::uint32_t sourceBodyId, const std::vector<std::uint32_t>& createdIds);
+  void applyEmitterTemplateScripts(std::uint32_t bodyId);
+  std::uint32_t bodyGeneration(std::uint32_t id) const;
+  std::uint32_t figureGeneration(std::uint32_t id) const;
+  std::uint32_t jointGeneration(std::uint32_t id) const;
+  std::uint32_t emitterGeneration(std::uint32_t id) const;
+  void noteEntityCreated(ScriptOwnerKind kind, std::uint32_t id);
 
  private:
   bool addBody(const SceneBodyRecord& record);
@@ -251,6 +280,7 @@ class PhysicsWorld {
   std::vector<std::uint32_t> lastJointFrameUpdates_;
   float pendingCursorX_ = 0.0f;
   float pendingCursorY_ = 0.0f;
+  ScriptCatalog scripts_{};
 };
 
 }  // namespace physim

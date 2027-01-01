@@ -80,6 +80,11 @@ type NativeAddon = {
   getVisualStatus: () => string;
   captureScene: () => NativeSceneCapture;
   loadScene: (capture: NativeSceneCapture) => boolean;
+  getScriptState: () => unknown;
+  applyScriptCatalog: (catalog: unknown, sceneEpoch?: number) => { ok: boolean; error: string };
+  setScriptsEnabled: (enabled: boolean, sceneEpoch?: number) => boolean;
+  setScriptGlobal: (name: string, value: string) => { ok: boolean; error: string };
+  clearScriptLogs: () => void;
   newEmptyScene: (config?: { width: number; height: number; left: boolean; right: boolean; bottom: boolean; top: boolean }) => void;
   loadDemoScene: () => void;
   isPaused: () => boolean;
@@ -561,6 +566,15 @@ app.whenReady().then(async () => {
     ipcMain.handle('physim:getJointProperties', (_event, id: number) => requireNative().getJointProperties(id));
     ipcMain.handle('physim:editorOp', (_event, op: Record<string, unknown>, sceneEpoch?: number) => requireNative().editorOp(op, sceneEpoch));
     ipcMain.handle('physim:captureScene', () => requireNative().captureScene());
+    ipcMain.handle('physim:getScriptState', () => requireNative().getScriptState());
+    ipcMain.handle('physim:applyScriptCatalog', (_event, catalog: unknown, sceneEpoch?: number) =>
+      requireNative().applyScriptCatalog(catalog, sceneEpoch),
+    );
+    ipcMain.handle('physim:setScriptsEnabled', (_event, enabled: boolean, sceneEpoch?: number) =>
+      requireNative().setScriptsEnabled(enabled, sceneEpoch),
+    );
+    ipcMain.handle('physim:setScriptGlobal', (_event, name: string, value: string) => requireNative().setScriptGlobal(name, value));
+    ipcMain.handle('physim:clearScriptLogs', () => requireNative().clearScriptLogs());
     ipcMain.on('physim:cameraReply', (_event, camera: SceneCamera) => {
       if (!cameraWaiter) {
         return;

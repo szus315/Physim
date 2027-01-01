@@ -29,11 +29,16 @@
     "benchmark:full": "node scripts/run-benchmark.mjs --full",
     "benchmark:visual": "node scripts/run-visual-benchmark.mjs",
     "benchmark:compare": "node scripts/run-benchmark.mjs --compare",
+    "benchmark:scripting": "node scripts/run-scripting-benchmark.mjs",
     "benchmark:renderer": "node scripts/run-renderer-benchmark.mjs",
     "benchmark:research": "node scripts/run-benchmark.mjs --research",
     "benchmark:research-quick": "node scripts/run-benchmark.mjs --research-quick"
   },
   "dependencies": {
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/lint": "6.9.7",
+    "@codemirror/search": "6.7.1",
+    "codemirror": "6.0.2",
     "node-addon-api": "8.9.2",
     "pixi.js": "8.24.0",
     "react": "19.3.1",

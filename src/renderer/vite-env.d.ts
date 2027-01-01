@@ -189,6 +189,14 @@ interface PhysimApi {
   ) => Promise<{ ok: boolean; createdIds: number[]; error?: string }>;
   getJointProperties: (id: number) => Promise<unknown>;
   captureScene: () => Promise<unknown>;
+  getScriptState: () => Promise<import('./scripts/types').ScriptStateUi>;
+  applyScriptCatalog: (
+    catalog: import('./scripts/types').ScriptCatalogUi,
+    sceneEpoch?: number,
+  ) => Promise<{ ok: boolean; error: string }>;
+  setScriptsEnabled: (enabled: boolean, sceneEpoch?: number) => Promise<boolean>;
+  setScriptGlobal: (name: string, value: string) => Promise<{ ok: boolean; error: string }>;
+  clearScriptLogs: () => Promise<void>;
   startVisualSuite: (suite: string, outputRoot: string) => Promise<void>;
   getVisualStatus: () => Promise<string>;
   getLaunchMode: () => Promise<{ visual: boolean; suite: string }>;

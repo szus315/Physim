@@ -1,5 +1,5 @@
 export const SCENE_FORMAT = 'physcene';
-export const SCENE_FORMAT_VERSION = 4;
+export const SCENE_FORMAT_VERSION = 5;
 export const MIN_CIRCLE_RADIUS = 0.0078125;
 export const MIN_BOX_HALF = 0.0078125;
 
@@ -143,7 +143,39 @@ export interface SceneDocument {
   joints: SceneJointDocument[];
   emitters: SceneEmitterDocument[];
   materials: unknown[];
-  scripts: unknown[];
+  scripts: SceneScriptDocument[];
+  scriptBindings: SceneScriptBindingDocument[];
+  nextScriptId: number;
+}
+
+export const SCRIPT_OWNER_KINDS = [
+  'scene',
+  'body',
+  'figure',
+  'revolute',
+  'weld',
+  'distance',
+  'prismatic',
+  'wheel',
+  'coupling',
+  'belt',
+  'emitter',
+] as const;
+
+export type ScriptOwnerKindName = (typeof SCRIPT_OWNER_KINDS)[number];
+
+export interface SceneScriptDocument {
+  id: number;
+  name: string;
+  ownerKind: ScriptOwnerKindName;
+  source: string;
+}
+
+export interface SceneScriptBindingDocument {
+  ownerKind: ScriptOwnerKindName;
+  ownerId: number;
+  scriptId: number;
+  enabled: boolean;
 }
 
 export interface SceneEmitterTemplateDocument {
@@ -163,6 +195,10 @@ export interface SceneEmitterTemplateDocument {
   collisionLayers: number;
   sensor: boolean;
   contactEvents: boolean;
+  bodyScriptId: number;
+  bodyScriptEnabled: boolean;
+  figureScriptId: number;
+  figureScriptEnabled: boolean;
 }
 
 export interface SceneEmitterDocument {
@@ -272,8 +308,21 @@ export interface NativeSceneCapture {
       collisionLayers?: number;
       sensor?: boolean;
       contactEvents?: boolean;
+      bodyScriptId?: number;
+      bodyScriptEnabled?: boolean;
+      figureScriptId?: number;
+      figureScriptEnabled?: boolean;
     };
   }>;
+  scripts?:
+    | Array<{ id: number; name: string; ownerKind: string; source: string }>
+    | {
+        nextScriptId?: number;
+        scripts?: Array<{ id: number; name: string; ownerKind: string; source: string }>;
+        bindings?: Array<{ ownerKind: string; ownerId: number; scriptId: number; enabled?: boolean }>;
+      };
+  scriptBindings?: Array<{ ownerKind: string; ownerId: number; scriptId: number; enabled?: boolean }>;
+  nextScriptId?: number;
   joints?: Array<{
     id: number;
     kind: number;
@@ -513,6 +562,10 @@ export function documentFromCapture(
         collisionLayers: emitter.template?.collisionLayers ?? 1,
         sensor: emitter.template?.sensor === true,
         contactEvents: emitter.template?.sensor === true ? false : emitter.template?.contactEvents === true,
+        bodyScriptId: emitter.template?.bodyScriptId ?? 0,
+        bodyScriptEnabled: emitter.template?.bodyScriptEnabled !== false,
+        figureScriptId: emitter.template?.figureScriptId ?? 0,
+        figureScriptEnabled: emitter.template?.figureScriptEnabled !== false,
       },
     })),
     joints: (capture.joints ?? []).map((joint) => ({
@@ -555,8 +608,45 @@ export function documentFromCapture(
       displayWidth: joint.displayWidth ?? 1.6,
     })),
     materials: [],
-    scripts: [],
+    scripts: nativeScripts(capture).scripts,
+    scriptBindings: nativeScripts(capture).bindings,
+    nextScriptId: nativeScripts(capture).nextScriptId,
   };
+}
+
+function isScriptOwnerKind(value: string): value is ScriptOwnerKindName {
+  return (SCRIPT_OWNER_KINDS as readonly string[]).includes(value);
+}
+
+function nativeScripts(capture: NativeSceneCapture): {
+  scripts: SceneScriptDocument[];
+  bindings: SceneScriptBindingDocument[];
+  nextScriptId: number;
+} {
+  const raw = capture.scripts;
+  const resources = Array.isArray(raw) ? raw : raw?.scripts ?? [];
+  const bindings = Array.isArray(raw) ? capture.scriptBindings ?? [] : raw?.bindings ?? capture.scriptBindings ?? [];
+  const scripts: SceneScriptDocument[] = [];
+  for (const item of resources) {
+    if (!isScriptOwnerKind(item.ownerKind)) {
+      continue;
+    }
+    scripts.push({ id: item.id, name: item.name, ownerKind: item.ownerKind, source: item.source });
+  }
+  const parsedBindings: SceneScriptBindingDocument[] = [];
+  for (const item of bindings) {
+    if (!isScriptOwnerKind(item.ownerKind)) {
+      continue;
+    }
+    parsedBindings.push({
+      ownerKind: item.ownerKind,
+      ownerId: item.ownerId,
+      scriptId: item.scriptId,
+      enabled: item.enabled !== false,
+    });
+  }
+  const nextScriptId = (!Array.isArray(raw) && raw?.nextScriptId) || capture.nextScriptId || scripts.reduce((max, script) => Math.max(max, script.id + 1), 1);
+  return { scripts, bindings: parsedBindings, nextScriptId };
 }
 
 export function captureFromDocument(document: SceneDocument): NativeSceneCapture {
@@ -653,6 +743,10 @@ export function captureFromDocument(document: SceneDocument): NativeSceneCapture
         collisionLayers: emitter.template.collisionLayers,
         sensor: emitter.template.sensor,
         contactEvents: emitter.template.sensor ? false : emitter.template.contactEvents,
+        bodyScriptId: emitter.template.bodyScriptId ?? 0,
+        bodyScriptEnabled: emitter.template.bodyScriptEnabled !== false,
+        figureScriptId: emitter.template.figureScriptId ?? 0,
+        figureScriptEnabled: emitter.template.figureScriptEnabled !== false,
       },
     })),
     joints: document.joints.map((joint) => ({
@@ -696,6 +790,11 @@ export function captureFromDocument(document: SceneDocument): NativeSceneCapture
       colorB: joint.color.b,
       displayWidth: joint.displayWidth,
     })),
+    scripts: {
+      nextScriptId: document.nextScriptId ?? 1,
+      scripts: (document.scripts ?? []).map((script) => ({ ...script })),
+      bindings: (document.scriptBindings ?? []).map((binding) => ({ ...binding })),
+    },
   };
 }
 
@@ -1367,6 +1466,10 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
           collisionLayers: Number(templ.collisionLayers),
           sensor: templ.sensor,
           contactEvents: templ.sensor === true ? false : templ.contactEvents,
+          bodyScriptId: Number.isInteger(templ.bodyScriptId) ? Number(templ.bodyScriptId) : 0,
+          bodyScriptEnabled: templ.bodyScriptEnabled !== false,
+          figureScriptId: Number.isInteger(templ.figureScriptId) ? Number(templ.figureScriptId) : 0,
+          figureScriptEnabled: templ.figureScriptEnabled !== false,
         },
       });
     });
@@ -1375,6 +1478,134 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
     if (body.emitterId !== 0 && !emitterIds.has(body.emitterId)) {
       errors.push(`Тело ${body.id}: ссылка на отсутствующий генератор.`);
     }
+  }
+  const scripts: SceneScriptDocument[] = [];
+  const scriptBindings: SceneScriptBindingDocument[] = [];
+  const scriptIds = new Set<number>();
+  const scriptNames = new Set<string>();
+  if (raw.scripts !== undefined && !Array.isArray(raw.scripts)) {
+    errors.push('Поле scripts должно быть массивом.');
+  } else {
+    for (const item of (raw.scripts ?? []) as unknown[]) {
+      if (!item || typeof item !== 'object') {
+        errors.push('Повреждённая запись скрипта.');
+        continue;
+      }
+      const script = item as Record<string, unknown>;
+      if (!Number.isInteger(script.id) || Number(script.id) <= 0 || scriptIds.has(Number(script.id))) {
+        errors.push('Повторяющийся или пустой идентификатор скрипта.');
+        continue;
+      }
+      if (typeof script.name !== 'string' || script.name.trim().length === 0 || script.name.length > 80 || scriptNames.has(script.name)) {
+        errors.push('Имя скрипта пустое, слишком длинное или не уникально.');
+        continue;
+      }
+      if (typeof script.ownerKind !== 'string' || !isScriptOwnerKind(script.ownerKind)) {
+        errors.push(`Скрипт ${String(script.name)}: неизвестный тип владельца.`);
+        continue;
+      }
+      if (typeof script.source !== 'string' || script.source.length > 256 * 1024) {
+        errors.push(`Скрипт ${script.name}: исходник отсутствует или слишком большой.`);
+        continue;
+      }
+      scriptIds.add(Number(script.id));
+      scriptNames.add(script.name);
+      scripts.push({
+        id: Number(script.id),
+        name: script.name,
+        ownerKind: script.ownerKind,
+        source: script.source,
+      });
+    }
+  }
+  const figureIds = new Set(bodies.flatMap((body) => body.figures.map((figure) => figure.id)));
+  const jointById = new Map(joints.map((joint) => [joint.id, joint]));
+  const bindingOwners = new Set<string>();
+  if (raw.scriptBindings !== undefined && !Array.isArray(raw.scriptBindings)) {
+    errors.push('Поле scriptBindings должно быть массивом.');
+  } else {
+    for (const item of (raw.scriptBindings ?? []) as unknown[]) {
+      if (!item || typeof item !== 'object') {
+        errors.push('Повреждённая привязка скрипта.');
+        continue;
+      }
+      const binding = item as Record<string, unknown>;
+      if (typeof binding.ownerKind !== 'string' || !isScriptOwnerKind(binding.ownerKind) || !Number.isInteger(binding.ownerId) || !Number.isInteger(binding.scriptId)) {
+        errors.push('Повреждённая привязка скрипта.');
+        continue;
+      }
+      const ownerKey = `${binding.ownerKind}:${String(binding.ownerId)}`;
+      if (bindingOwners.has(ownerKey)) {
+        errors.push('У сущности больше одной привязки скрипта.');
+        continue;
+      }
+      const script = scripts.find((entry) => entry.id === Number(binding.scriptId));
+      if (!script || script.ownerKind !== binding.ownerKind) {
+        errors.push('Привязка ссылается на отсутствующий или несовместимый скрипт.');
+        continue;
+      }
+      if (binding.ownerKind === 'scene') {
+        if (Number(binding.ownerId) !== 0) {
+          errors.push('Привязка сцены должна иметь нулевой идентификатор.');
+          continue;
+        }
+      } else if (Number(binding.ownerId) <= 0) {
+        errors.push('Привязка сущности должна иметь ненулевой идентификатор.');
+        continue;
+      } else if (binding.ownerKind === 'body' && !bodies.some((body) => body.id === Number(binding.ownerId))) {
+        errors.push('Привязка ссылается на отсутствующее тело.');
+        continue;
+      } else if (binding.ownerKind === 'figure' && !figureIds.has(Number(binding.ownerId))) {
+        errors.push('Привязка ссылается на отсутствующую фигуру.');
+        continue;
+      } else if (binding.ownerKind === 'emitter' && !emitterIds.has(Number(binding.ownerId))) {
+        errors.push('Привязка ссылается на отсутствующий генератор.');
+        continue;
+      } else if (
+        binding.ownerKind === 'revolute' ||
+        binding.ownerKind === 'weld' ||
+        binding.ownerKind === 'distance' ||
+        binding.ownerKind === 'prismatic' ||
+        binding.ownerKind === 'wheel' ||
+        binding.ownerKind === 'coupling' ||
+        binding.ownerKind === 'belt'
+      ) {
+        const joint = jointById.get(Number(binding.ownerId));
+        if (!joint || joint.type !== binding.ownerKind) {
+          errors.push('Привязка ссылается на отсутствующее или несовместимое соединение.');
+          continue;
+        }
+      }
+      if (typeof binding.enabled !== 'boolean') {
+        errors.push('У привязки скрипта должен быть флаг enabled.');
+        continue;
+      }
+      bindingOwners.add(ownerKey);
+      scriptBindings.push({
+        ownerKind: binding.ownerKind,
+        ownerId: Number(binding.ownerId),
+        scriptId: Number(binding.scriptId),
+        enabled: binding.enabled,
+      });
+    }
+  }
+  for (const emitter of emitters) {
+    if (emitter.template.bodyScriptId !== 0) {
+      const script = scripts.find((entry) => entry.id === emitter.template.bodyScriptId);
+      if (!script || script.ownerKind !== 'body') {
+        errors.push(`Генератор ${emitter.id}: шаблон ссылается на несовместимый скрипт тела.`);
+      }
+    }
+    if (emitter.template.figureScriptId !== 0) {
+      const script = scripts.find((entry) => entry.id === emitter.template.figureScriptId);
+      if (!script || script.ownerKind !== 'figure') {
+        errors.push(`Генератор ${emitter.id}: шаблон ссылается на несовместимый скрипт фигуры.`);
+      }
+    }
+  }
+  const nextScriptId = raw.nextScriptId === undefined ? scripts.reduce((max, script) => Math.max(max, script.id + 1), 1) : Number(raw.nextScriptId);
+  if (!Number.isInteger(nextScriptId) || nextScriptId <= 0) {
+    errors.push('Некорректный nextScriptId.');
   }
   if (errors.length > 0) {
     return { ok: false, error: errors[0] };
@@ -1413,7 +1644,9 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
       joints,
       emitters,
       materials: Array.isArray(raw.materials) ? raw.materials : [],
-      scripts: Array.isArray(raw.scripts) ? raw.scripts : [],
+      scripts,
+      scriptBindings,
+      nextScriptId,
     },
   };
 }

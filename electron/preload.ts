@@ -99,6 +99,14 @@ const api = {
   editorOp: (op: Record<string, unknown>, sceneEpoch?: number): Promise<{ ok: boolean; createdIds: number[] }> =>
     ipcRenderer.invoke('physim:editorOp', op, sceneEpoch),
   captureScene: (): Promise<unknown> => ipcRenderer.invoke('physim:captureScene'),
+  getScriptState: (): Promise<unknown> => ipcRenderer.invoke('physim:getScriptState'),
+  applyScriptCatalog: (catalog: unknown, sceneEpoch?: number): Promise<{ ok: boolean; error: string }> =>
+    ipcRenderer.invoke('physim:applyScriptCatalog', catalog, sceneEpoch),
+  setScriptsEnabled: (enabled: boolean, sceneEpoch?: number): Promise<boolean> =>
+    ipcRenderer.invoke('physim:setScriptsEnabled', enabled, sceneEpoch),
+  setScriptGlobal: (name: string, value: string): Promise<{ ok: boolean; error: string }> =>
+    ipcRenderer.invoke('physim:setScriptGlobal', name, value),
+  clearScriptLogs: (): Promise<void> => ipcRenderer.invoke('physim:clearScriptLogs'),
   startVisualSuite: (suite: string, outputRoot: string): Promise<void> =>
     ipcRenderer.invoke('physim:startVisualSuite', suite, outputRoot),
   getVisualStatus: (): Promise<string> => ipcRenderer.invoke('physim:getVisualStatus'),

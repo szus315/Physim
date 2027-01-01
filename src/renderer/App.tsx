@@ -34,6 +34,9 @@ import {
   type ObjectDialogKind,
 } from './ui/ObjectDialogs';
 import { JointDialogBody, jointDialogTitle } from './ui/JointDialog';
+import { ScriptAssign } from './ui/ScriptAssign';
+import { ScriptsPanel } from './ui/ScriptsPanel';
+import { jointKindName } from './scripts/types';
 
 const defaultParams: SimulationUiParams = {
   physicsHz: 320,
@@ -67,9 +70,10 @@ interface ObjectWindow {
   z: number;
 }
 
-const defaultSystemDialogs: Record<'settings' | 'profiler', SystemDialogState> = {
+const defaultSystemDialogs: Record<'settings' | 'profiler' | 'scripts', SystemDialogState> = {
   settings: { open: false, collapsed: false, x: 0, y: 88, z: 10 },
   profiler: { open: false, collapsed: false, x: 0, y: 128, z: 11 },
+  scripts: { open: false, collapsed: false, x: 24, y: 72, z: 12 },
 };
 
 const defaultNewScene = {
@@ -143,6 +147,7 @@ export function App() {
   } | null>(null);
   const [showJoints, setShowJoints] = useState(true);
   const [systemDialogs, setSystemDialogs] = useState(defaultSystemDialogs);
+  const [openScriptId, setOpenScriptId] = useState<number | null>(null);
   const [windows, setWindows] = useState<ObjectWindow[]>([]);
   const [emitterWindow, setEmitterWindow] = useState<{ id: number; x: number; y: number; z: number; collapsed: boolean } | null>(null);
   const [newSceneOpen, setNewSceneOpen] = useState(false);
@@ -161,7 +166,7 @@ export function App() {
   });
   const paused = hud.paused;
 
-  const persistDialogs = (next: Record<'settings' | 'profiler', SystemDialogState>): void => {
+  const persistDialogs = (next: Record<'settings' | 'profiler' | 'scripts', SystemDialogState>): void => {
     if (persistTimer.current !== null) {
       window.clearTimeout(persistTimer.current);
     }
@@ -180,7 +185,9 @@ export function App() {
   };
 
   const updateSystemDialogs = (
-    updater: (current: Record<'settings' | 'profiler', SystemDialogState>) => Record<'settings' | 'profiler', SystemDialogState>,
+    updater: (
+      current: Record<'settings' | 'profiler' | 'scripts', SystemDialogState>,
+    ) => Record<'settings' | 'profiler' | 'scripts', SystemDialogState>,
   ): void => {
     setSystemDialogs((current) => {
       const next = updater(current);
@@ -305,7 +312,7 @@ export function App() {
         setSystemDialogs((current) => {
           const next = { ...current };
           for (const [id, value] of Object.entries(stored.dialogs)) {
-            if (id === 'settings' || id === 'profiler') {
+            if (id === 'settings' || id === 'profiler' || id === 'scripts') {
               next[id] = { ...next[id], ...value };
             }
           }
@@ -379,7 +386,7 @@ export function App() {
     closeContext();
   };
 
-  const openSystemDialog = (id: 'settings' | 'profiler'): void => {
+  const openSystemDialog = (id: 'settings' | 'profiler' | 'scripts'): void => {
     updateSystemDialogs((current) => {
       return {
         ...current,
@@ -388,14 +395,14 @@ export function App() {
           open: true,
           collapsed: false,
           z: raiseLayer(),
-          x: current[id].x || Math.max(12, window.innerWidth - 280),
+          x: current[id].x || (id === 'scripts' ? 24 : Math.max(12, window.innerWidth - 280)),
         },
       };
     });
     setMenu(null);
   };
 
-  const focusSystemDialog = (id: 'settings' | 'profiler'): void => {
+  const focusSystemDialog = (id: 'settings' | 'profiler' | 'scripts'): void => {
     setSystemDialogs((current) => {
       return { ...current, [id]: { ...current[id], z: raiseLayer() } };
     });
@@ -715,6 +722,10 @@ export function App() {
       openObjectWindow('info', selectedBodies[0] ?? 0, false, menu.x + 12, menu.y + 12);
       return;
     }
+    if (key === 'scripts') {
+      openObjectWindow('scripts', selectedBodies[0] ?? 0, false, menu.x + 12, menu.y + 12);
+      return;
+    }
     if (key === 'coupling') {
       void createTransmission('coupling');
       return;
@@ -869,6 +880,9 @@ export function App() {
         </IconButton>
         <IconButton title="Профайлер" onClick={() => openSystemDialog('profiler')}>
           {Icons.info}
+        </IconButton>
+        <IconButton title="Скрипты" onClick={() => openSystemDialog('scripts')}>
+          {Icons.file}
         </IconButton>
       </div>
 
@@ -1043,6 +1057,7 @@ export function App() {
           <MenuItem onSelect={() => runtimeRef.current?.fitScene()}>Вписать сцену</MenuItem>
           <MenuItem onSelect={() => openSystemDialog('settings')}>Симуляция</MenuItem>
           <MenuItem onSelect={() => openSystemDialog('profiler')}>Профайлер</MenuItem>
+          <MenuItem onSelect={() => openSystemDialog('scripts')}>Скрипты</MenuItem>
           <MenuItem
             onSelect={() => {
               const next = !showJoints;
@@ -1090,7 +1105,7 @@ export function App() {
           onHoverIdle={closeAttachedDialogs}
           onHoverPlain={closeAttachedDialogs}
           onHoverAttach={(attachId, item) => {
-            if (attachId === 'appearance' || attachId === 'text' || attachId === 'material' || attachId === 'circle' || attachId === 'layers' || attachId === 'sensor' || attachId === 'lifetime') {
+            if (attachId === 'appearance' || attachId === 'text' || attachId === 'material' || attachId === 'circle' || attachId === 'layers' || attachId === 'sensor' || attachId === 'lifetime' || attachId === 'scripts') {
               attachCategory(attachId, item);
             }
           }}
@@ -1300,6 +1315,14 @@ export function App() {
         </button>
         {sessionError ? <p className="error">{sessionError}</p> : null}
         {hud.error ? <p className="error">{hud.error}</p> : null}
+        <ScriptAssign
+          ownerKind="scene"
+          ownerIds={[0]}
+          onOpenEditor={(scriptId) => {
+            setOpenScriptId(scriptId);
+            openSystemDialog('scripts');
+          }}
+        />
       </FloatingDialog>
 
       <FloatingDialog
@@ -1354,6 +1377,32 @@ export function App() {
             <dd>{header?.paused ? 'пауза' : 'работа'}</dd>
           </div>
         </dl>
+      </FloatingDialog>
+
+      <FloatingDialog
+        windowId="scripts"
+        title="Скрипты"
+        open={systemDialogs.scripts.open}
+        collapsed={systemDialogs.scripts.collapsed}
+        x={systemDialogs.scripts.x}
+        y={systemDialogs.scripts.y}
+        zIndex={systemDialogs.scripts.z}
+        onClose={() => updateSystemDialogs((current) => ({ ...current, scripts: { ...current.scripts, open: false } }))}
+        onToggleCollapse={() =>
+          updateSystemDialogs((current) => ({
+            ...current,
+            scripts: { ...current.scripts, collapsed: !current.scripts.collapsed },
+          }))
+        }
+        onFocus={() => focusSystemDialog('scripts')}
+        onMove={(x, y) => updateSystemDialogs((current) => ({ ...current, scripts: { ...current.scripts, x, y } }))}
+      >
+        <ScriptsPanel
+          openScriptId={openScriptId}
+          onOpenScript={(scriptId) => {
+            setOpenScriptId(scriptId);
+          }}
+        />
       </FloatingDialog>
 
       {jointWindow && liveJoint ? (
@@ -1457,6 +1506,18 @@ export function App() {
               }
             }}
           />
+          {liveJoints.every((joint) => joint.kind === liveJoint.kind) ? (
+            <ScriptAssign
+              ownerKind={jointKindName(liveJoint.kind)}
+              ownerIds={liveJoints.map((joint) => joint.id)}
+              onOpenEditor={(scriptId) => {
+                setOpenScriptId(scriptId);
+                openSystemDialog('scripts');
+              }}
+            />
+          ) : (
+            <p className="hint">Скрипт можно назначить только соединениям одного типа.</p>
+          )}
         </FloatingDialog>
       ) : null}
 
@@ -1467,7 +1528,7 @@ export function App() {
           ? [selectedFigure]
           : item.bodyIds.flatMap((id) => (runtimeRef.current?.scene.staticBodies ?? []).filter((figure) => (figure.bodyId ?? figure.id) === id));
         const body = selectedFigure ?? bodies[0] ?? bodyOf(item.bodyId);
-        if (item.kind !== 'info' && item.kind !== 'lifetime' && !body) {
+        if (item.kind !== 'info' && item.kind !== 'lifetime' && item.kind !== 'scripts' && !body) {
           return null;
         }
         if (item.kind === 'text' && (!body || bodies.some((entry) => entry.shape !== 1))) {
@@ -1704,6 +1765,22 @@ export function App() {
               />
               );
             })() : null}
+            {item.kind === 'scripts' ? (
+              <ScriptAssign
+                ownerKind={selectedFigure ? 'figure' : item.jointIds.length > 0 && item.bodyIds.filter((id) => id > 0).length === 0 ? jointKindName(runtimeRef.current?.scene.staticJoints.find((joint) => joint.id === item.jointIds[0])?.kind ?? 0) : 'body'}
+                ownerIds={
+                  selectedFigure
+                    ? [selectedFigure.id]
+                    : item.jointIds.length > 0 && item.bodyIds.filter((id) => id > 0).length === 0
+                      ? item.jointIds
+                      : item.bodyIds
+                }
+                onOpenEditor={(scriptId) => {
+                  setOpenScriptId(scriptId);
+                  openSystemDialog('scripts');
+                }}
+              />
+            ) : null}
             {item.kind === 'info' ? (
               <InfoDialogBody
                 lines={(() => {
@@ -1799,6 +1876,14 @@ export function App() {
             }}
             onFire={() => {
               void runtimeRef.current?.commands.editorOp({ kind: 'fireEmitter', emitterIds: [emitterWindow.id] });
+            }}
+          />
+          <ScriptAssign
+            ownerKind="emitter"
+            ownerIds={[emitterWindow.id]}
+            onOpenEditor={(scriptId) => {
+              setOpenScriptId(scriptId);
+              openSystemDialog('scripts');
             }}
           />
         </FloatingDialog>

@@ -2057,7 +2057,7 @@ export async function runEditorTest(
         if (!(await openMenuItem('Информация'))) return { error: 'info item missing' };
         const propertyDialogs = () => [...document.querySelectorAll('.float-dialog')].filter((dialog) => {
           const id = dialog.getAttribute('data-window-id') || '';
-          return id !== 'new-scene' && id !== 'settings' && id !== 'profiler';
+          return id !== 'new-scene' && id !== 'settings' && id !== 'profiler' && id !== 'scripts';
         });
         let dialogs = propertyDialogs();
         if (dialogs.length < 2) return { error: 'expected overlapping property windows' };
@@ -2726,6 +2726,46 @@ export async function runEditorTest(
     `)) as { ok?: boolean; error?: string };
     if (m52.error || !m52.ok) {
       throw new Error(m52.error || 'm52 editor tests failed');
+    }
+
+    const scriptsUi = (await execute(`
+      (async () => {
+        const cameraBefore = window.physimDebug?.camera?.() ?? null;
+        const button = document.querySelector('button[title="Скрипты"]');
+        if (!(button instanceof HTMLElement)) return { error: 'scripts button missing' };
+        button.click();
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        const dialog = document.querySelector('.float-dialog[data-window-id="scripts"]');
+        if (!(dialog instanceof HTMLElement)) return { error: 'scripts dialog missing' };
+        const create = [...dialog.querySelectorAll('button')].find((item) => item.textContent === 'Создать');
+        if (!(create instanceof HTMLElement)) return { error: 'create script missing' };
+        create.click();
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        const apply = [...dialog.querySelectorAll('button')].find((item) => item.textContent === 'Применить');
+        if (!(apply instanceof HTMLElement)) return { error: 'apply missing' };
+        const editor = dialog.querySelector('.cm-editor');
+        if (!editor) return { error: 'codemirror missing' };
+        const filter = dialog.querySelector('.scripts-catalog select');
+        if (!(filter instanceof HTMLSelectElement)) return { error: 'script filter missing' };
+        filter.value = 'figure';
+        filter.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const state = await window.physim.getScriptState();
+        if (!state.catalog.scripts.length) return { error: 'script catalog empty after create' };
+        const cameraAfter = window.physimDebug?.camera?.() ?? cameraBefore;
+        if (cameraBefore && cameraAfter && (Math.abs(cameraAfter.x - cameraBefore.x) > 1e-4 || Math.abs(cameraAfter.y - cameraBefore.y) > 1e-4 || Math.abs(cameraAfter.pixelsPerMeter - cameraBefore.pixelsPerMeter) > 1e-4)) {
+          return { error: 'scripts editor moved the camera' };
+        }
+        const consoles = [...dialog.querySelectorAll('button')].map((item) => item.textContent);
+        if (!consoles.includes('Консоль') || !consoles.includes('Проблемы') || !consoles.includes('Global')) {
+          return { error: 'script bottom panels missing' };
+        }
+        dialog.querySelector('button[title="Закрыть"]')?.click();
+        return { error: '', ok: true };
+      })()
+    `)) as { ok?: boolean; error?: string };
+    if (scriptsUi.error || !scriptsUi.ok) {
+      throw new Error(scriptsUi.error || 'scripts editor tests failed');
     }
 
     result.ok = true;
