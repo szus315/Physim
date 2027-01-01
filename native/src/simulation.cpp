@@ -91,6 +91,7 @@ Simulation::Simulation() : world_(std::make_unique<PhysicsWorld>()), visual_(std
   params_.workerAuto = true;
   params_.workerCount = hardwareWorkerHint();
   scripts_.setWorld(world_.get());
+  world_->setScriptRuntime(&scripts_);
 }
 
 Simulation::~Simulation() {
@@ -416,6 +417,7 @@ void Simulation::fillScriptState(ScriptUiState& state) const {
 void Simulation::rebindScripts(bool keepPermission) {
   scripts_.reset();
   scripts_.setWorld(world_.get());
+  world_->setScriptRuntime(&scripts_);
   scripts_.setSceneEpoch(sceneEpoch_);
   if (!keepPermission) {
     scriptsEnabled_.store(false);
@@ -431,6 +433,7 @@ void Simulation::stepSimulation(float dt) {
   clock.time = simTime_;
   clock.hz = params_.physicsHz;
   clock.timeScale = params_.timeScale;
+  world_->resetEmitterSpawnBudget();
   if (scriptsEnabled_.load()) {
     scripts_.beforeStep(clock);
   }
@@ -732,8 +735,14 @@ EditorOpResult Simulation::applyEditorOp(const EditorOp& op) {
       }
       break;
     case EditorOpKind::EmitterTemplate:
-      result.ok = !op.emitterIds.empty() && op.templateBodyId != 0 &&
-                  world_->setEmitterTemplateFromBody(op.emitterIds.front(), op.templateBodyId, result.error);
+      if (op.emitterIds.empty()) {
+        result.ok = false;
+        result.error = "Генератор не указан.";
+      } else if (op.templateBodyId != 0) {
+        result.ok = world_->setEmitterTemplateFromBody(op.emitterIds.front(), op.templateBodyId, result.error);
+      } else {
+        result.ok = world_->setEmitterTemplate(op.emitterIds.front(), op.emitter.templ, result.error);
+      }
       break;
     case EditorOpKind::FireEmitter:
       result.ok = !op.emitterIds.empty() && world_->fireEmitterOnce(op.emitterIds.front(), result.createdIds, result.error);

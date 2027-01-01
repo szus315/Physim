@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdlib>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -20,6 +22,55 @@ bool nameValid(const std::string& name) {
     }
   }
   return true;
+}
+
+bool identStart(unsigned char ch) {
+  return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_' || ch == '$';
+}
+
+bool identPart(unsigned char ch) {
+  return identStart(ch) || (ch >= '0' && ch <= '9');
+}
+
+bool reservedGlobalName(const std::string& name) {
+  return name == "tick" || name == "dt" || name == "time" || name == "hz" || name == "timeScale" || name == "constructor" ||
+         name == "prototype" || name == "__proto__" || name == "eval" || name == "arguments" || name == "undefined" ||
+         name == "NaN" || name == "Infinity";
+}
+
+bool globalNameValid(const std::string& name) {
+  if (name.empty() || name.size() > 64 || reservedGlobalName(name) || !identStart(static_cast<unsigned char>(name[0]))) {
+    return false;
+  }
+  for (std::size_t i = 1; i < name.size(); ++i) {
+    if (!identPart(static_cast<unsigned char>(name[i]))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool globalDeclValid(const ScriptGlobalDecl& decl, std::string& error) {
+  if (!globalNameValid(decl.name)) {
+    error = "Имя глобальной переменной недопустимо.";
+    return false;
+  }
+  if (decl.type == "null") {
+    return decl.value.empty() || decl.value == "null";
+  }
+  if (decl.type == "boolean") {
+    return decl.value == "true" || decl.value == "false";
+  }
+  if (decl.type == "string") {
+    return true;
+  }
+  if (decl.type == "number") {
+    char* end = nullptr;
+    const double number = std::strtod(decl.value.c_str(), &end);
+    return end && *end == '\0' && std::isfinite(number);
+  }
+  error = "Тип глобальной переменной должен быть number, boolean, string или null.";
+  return false;
 }
 
 bool ownerExists(const PhysicsWorld& world, ScriptOwnerKind kind, std::uint32_t ownerId) {
@@ -122,6 +173,16 @@ bool PhysicsWorld::validateScriptCatalog(const ScriptCatalog& catalog, std::stri
   if (sceneBindings > 1) {
     error = "У сцены может быть только один скрипт.";
     return false;
+  }
+  std::unordered_set<std::string> globalNames;
+  for (const ScriptGlobalDecl& decl : catalog.globals) {
+    if (!globalNames.insert(decl.name).second) {
+      error = "Имя глобальной переменной повторяется.";
+      return false;
+    }
+    if (!globalDeclValid(decl, error)) {
+      return false;
+    }
   }
   return true;
 }

@@ -1,6 +1,6 @@
 export const SNAPSHOT_MAGIC = 0x4d595350;
 export const STATIC_MAGIC = 0x54415453;
-export const STATIC_SCENE_VERSION = 9;
+export const STATIC_SCENE_VERSION = 10;
 export const SNAPSHOT_VERSION = 3;
 export const SNAPSHOT_HEADER_SIZE = 132;
 export const SNAPSHOT_BODY_SIZE = 32;
@@ -166,6 +166,12 @@ export interface StaticEmitter {
     collisionLayers: number;
     sensor: boolean;
     contactEvents: boolean;
+    showBorder: boolean;
+    text: string;
+    bodyScriptId: number;
+    bodyScriptEnabled: boolean;
+    figureScriptId: number;
+    figureScriptEnabled: boolean;
   };
 }
 
@@ -372,6 +378,22 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): {
     const sensor = view.getUint8(offset + 15) !== 0;
     const contactEvents = view.getUint8(offset + 16) !== 0;
     offset += 17;
+    if (offset + 3 > view.byteLength) {
+      throw new Error('static scene emitter template appearance is truncated');
+    }
+    const showBorder = view.getUint8(offset) !== 0;
+    const textLen = view.getUint16(offset + 1, true);
+    offset += 3;
+    if (offset + textLen + 10 > view.byteLength) {
+      throw new Error('static scene emitter template text is truncated');
+    }
+    const text = new TextDecoder().decode(bytes.subarray(offset, offset + textLen));
+    offset += textLen;
+    const bodyScriptId = view.getUint32(offset, true);
+    const bodyScriptEnabled = view.getUint8(offset + 4) !== 0;
+    const figureScriptId = view.getUint32(offset + 5, true);
+    const figureScriptEnabled = view.getUint8(offset + 9) !== 0;
+    offset += 10;
     emitters.push({
       id,
       x,
@@ -401,6 +423,12 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): {
         collisionLayers,
         sensor,
         contactEvents,
+        showBorder,
+        text,
+        bodyScriptId,
+        bodyScriptEnabled,
+        figureScriptId,
+        figureScriptEnabled,
       },
     });
   }

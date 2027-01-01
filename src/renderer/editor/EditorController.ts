@@ -8,6 +8,7 @@ import {
   findBody,
   pickBodies,
   pickBody,
+  pickFigure,
   pickEmitter,
   pickJoint,
   pickSpringAnchor,
@@ -59,6 +60,7 @@ export class EditorController {
   selectedJoints: number[] = [];
   selectedEmitters: number[] = [];
   pendingEmitterTemplateBody: number | null = null;
+  pendingEmitterTemplateTarget: number | null = null;
   selectedSpringEnd: 'A' | 'B' | null = null;
   preview: EditorPreview = null;
   previewLabel = '';
@@ -85,6 +87,9 @@ export class EditorController {
   pixelsPerMeter = 42;
   snapEnabled = false;
 
+  private lastClickAt = 0;
+  private lastClickScreenX = 0;
+  private lastClickScreenY = 0;
   private drawing = false;
   private moving = false;
   private rotating = false;
@@ -285,6 +290,7 @@ export class EditorController {
   }
 
   cancelAction(): void {
+    this.pendingEmitterTemplateTarget = null;
     this.drawing = false;
     this.moving = false;
     this.rotating = false;
@@ -376,6 +382,19 @@ export class EditorController {
       ((bodyHit !== null && this.isSelectedBody(bodyHit)) || (emitterHit !== null && this.selectedEmitters.includes(emitterHit))) &&
       !this.additive &&
       !this.pressPreferJoint;
+    if (this.pendingEmitterTemplateTarget !== null) {
+      const hit = pickBody(this.scene, worldX, worldY);
+      if (hit !== null) {
+        void this.commands.editorOp({
+          kind: 'emitterTemplate',
+          emitterIds: [this.pendingEmitterTemplateTarget],
+          templateBodyId: hit,
+        });
+      }
+      this.pendingEmitterTemplateTarget = null;
+      this.pointerActive = false;
+      return;
+    }
     if (this.tool === 'generator') {
       const start = this.snap(worldX, worldY);
       void this.placeEmitter(start.x, start.y);
@@ -951,6 +970,21 @@ export class EditorController {
       return;
     }
     if (this.pressBody !== null) {
+      const now = performance.now();
+      const doubled =
+        now - this.lastClickAt < 350 &&
+        Math.hypot(this.pointerScreenX - this.lastClickScreenX, this.pointerScreenY - this.lastClickScreenY) < 6;
+      this.lastClickAt = now;
+      this.lastClickScreenX = this.pointerScreenX;
+      this.lastClickScreenY = this.pointerScreenY;
+      if (!this.additive && (this.pointerMods.alt || doubled)) {
+        const figureHit = pickFigure(this.scene, this.pointerWorldX, this.pointerWorldY);
+        if (figureHit && figureHit.bodyId === this.pressBody) {
+          this.select(figureHit.bodyId);
+          this.selectFigure(figureHit.figureId);
+          return;
+        }
+      }
       if (this.additive) {
         this.toggleBody(this.pressBody);
       } else {

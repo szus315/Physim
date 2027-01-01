@@ -132,6 +132,8 @@ struct PhysicsWorld::Impl {
   float physicsDt = 1.0f / 320.0f;
   bool topologyChanged = false;
   int lastSpawnSkipped = 0;
+  int emitterSpawnBudget = kEmitterSpawnBudgetPerStep;
+  bool emitterBudgetFresh = false;
   std::vector<FigureEvent> stepEvents;
   std::unordered_map<std::uint32_t, std::uint32_t> bodyGeneration;
   std::unordered_map<std::uint32_t, std::uint32_t> figureGeneration;

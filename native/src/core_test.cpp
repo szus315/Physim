@@ -6632,6 +6632,134 @@ int main() {
   }
 
   {
+    PhysicsWorld apiWorld;
+    apiWorld.createEmpty(params);
+    apiWorld.configureWorld(boundsFromWorldSize(40.0f, 20.0f), allWallsEnabled());
+    apiWorld.loadEmptyScene();
+    ScriptRuntime apiRuntime;
+    apiRuntime.setWorld(&apiWorld);
+    apiWorld.setScriptRuntime(&apiRuntime);
+    ScriptCatalog apiCatalog;
+    ScriptResource apiScript;
+    apiScript.id = 1;
+    apiScript.name = "api";
+    apiScript.ownerKind = ScriptOwnerKind::Scene;
+    apiScript.source =
+        "function onStart(scene, state) {\n"
+        "  const body = scene.createBody({ kind: 'dynamic', geometry: { kind: 'circle', radius: 0.2 }, position: { x: 1, y: 3 }, velocity: { x: 2, y: 0 }, density: 1.5, friction: 0.3, restitution: 0.4, collisionLayers: 1 | 4, ttl: 1.5 });\n"
+        "  body.position = { x: 2, y: 4 };\n"
+        "  body.angle = 0.5;\n"
+        "  body.velocity = { x: 0, y: -1 };\n"
+        "  global.ok = body.figure && Math.abs(body.figure.density - 1.5) < 1e-4 && body.figure.collisionLayers === 5 && body.x === 2 && body.y === 4;\n"
+        "  body.figure.restitution = 0.8;\n"
+        "  const keys = Object.keys(body).concat(Object.keys(body.figure)).concat(Object.keys(scene));\n"
+        "  global.keys = keys.indexOf('createBody') >= 0 && keys.indexOf('linearDamping') >= 0 && keys.indexOf('collisionLayers') >= 0 && keys.indexOf('_gen') < 0;\n"
+        "  try { scene.createBody({ geometry: { kind: 'circle', radius: 0.2 }, density: Number.NaN }); global.bad = false; } catch (e) { global.bad = true; }\n"
+        "  try { scene.createBody({ geometry: { kind: 'box', width: 0.4, height: 0.3 }, collisionLayers: 0 }); global.box = true; } catch (e) { global.box = false; }\n"
+        "}\n";
+    apiCatalog.scripts.push_back(apiScript);
+    apiCatalog.bindings.push_back({ScriptOwnerKind::Scene, 0, 1, true});
+    apiCatalog.globals.push_back({"intakeOpen", "boolean", "false"});
+    apiCatalog.nextScriptId = 2;
+    std::string apiError;
+    if (!apiRuntime.applyCatalog(apiCatalog, apiError)) {
+      return fail("m54 api catalog rejected");
+    }
+    bool sawDecl = false;
+    for (const ScriptGlobalField& field : apiRuntime.globalFields()) {
+      if (field.name == "intakeOpen" && field.declared && field.value == "false") {
+        sawDecl = true;
+      }
+    }
+    if (!sawDecl) {
+      return fail("declared global missing before run");
+    }
+    apiRuntime.setPermitted(true);
+    ScriptStepClock apiClock;
+    apiClock.dt = 1.0f / 320.0f;
+    apiClock.hz = 320.0f;
+    apiRuntime.beforeStep(apiClock);
+    apiWorld.step(apiClock.dt, 4);
+    apiRuntime.afterEvents(apiClock);
+    bool apiOk = false;
+    bool apiBad = false;
+    bool apiKeys = false;
+    bool apiBox = false;
+    for (const ScriptGlobalField& field : apiRuntime.globalFields()) {
+      if (field.name == "ok" && field.value == "true") {
+        apiOk = true;
+      }
+      if (field.name == "bad" && field.value == "true") {
+        apiBad = true;
+      }
+      if (field.name == "keys" && field.value == "true") {
+        apiKeys = true;
+      }
+      if (field.name == "box" && field.value == "true") {
+        apiBox = true;
+      }
+    }
+    if (!apiOk || !apiBad || !apiKeys || !apiBox || apiWorld.staticBodies().size() != 2) {
+      return fail("createBody/read-write API failed");
+    }
+
+    PhysicsWorld emitWorld2;
+    emitWorld2.createEmpty(params);
+    emitWorld2.configureWorld(boundsFromWorldSize(40.0f, 20.0f), allWallsEnabled());
+    emitWorld2.loadEmptyScene();
+    ScriptRuntime emitRuntime;
+    emitRuntime.setWorld(&emitWorld2);
+    emitWorld2.setScriptRuntime(&emitRuntime);
+    EmitterRecord emitRec;
+    emitRec.y = 6.0f;
+    emitRec.ttlEnabled = true;
+    emitRec.ttlSeconds = 0.5f;
+    const std::uint32_t emitId = emitWorld2.spawnEmitter(emitRec);
+    ScriptCatalog emitCatalog2;
+    ScriptResource emitScript;
+    emitScript.id = 1;
+    emitScript.name = "emit";
+    emitScript.ownerKind = ScriptOwnerKind::Emitter;
+    emitScript.source =
+        "function onEmit(emitter, draft, state) {\n"
+        "  state.n = (state.n || 0) + 1;\n"
+        "  if (state.n === 2) return null;\n"
+        "  return { ...draft, geometry: { kind: 'circle', radius: 0.11 }, velocity: { x: 0, y: -2 }, ttl: 0.2 };\n"
+        "}\n";
+    emitCatalog2.scripts.push_back(emitScript);
+    emitCatalog2.bindings.push_back({ScriptOwnerKind::Emitter, emitId, 1, true});
+    emitCatalog2.nextScriptId = 2;
+    if (emitId == 0 || !emitRuntime.applyCatalog(emitCatalog2, apiError)) {
+      return fail("onEmit catalog failed");
+    }
+    emitRuntime.setPermitted(true);
+    std::vector<std::uint32_t> firstFire;
+    std::vector<std::uint32_t> secondFire;
+    if (!emitWorld2.fireEmitterOnce(emitId, firstFire, apiError) || firstFire.size() != 1) {
+      return fail("onEmit first fire failed");
+    }
+    const FigureStaticDesc* spawnedFigure = emitWorld2.findFigure(emitWorld2.bodyFigureIds(firstFire.front()).front());
+    BodyDynamicState spawnedState;
+    float spawnedMass = 0, spawnedInertia = 0;
+    if (!spawnedFigure || std::fabs(spawnedFigure->radius - 0.11f) > 1e-4f ||
+        !emitWorld2.readBodyDynamic(firstFire.front(), spawnedState, spawnedMass, spawnedInertia) || spawnedState.vy > -1.5f) {
+      return fail("onEmit did not override radius/velocity");
+    }
+    if (!emitWorld2.fireEmitterOnce(emitId, secondFire, apiError) || !secondFire.empty() || emitWorld2.staticBodies().size() != 1) {
+      return fail("onEmit null did not skip spawn");
+    }
+    const EmitterRecord* liveEmitter = emitWorld2.findEmitter(emitId);
+    if (!liveEmitter || std::fabs(liveEmitter->templ.radius - 0.2f) > 1e-5f) {
+      return fail("onEmit mutated emitter template");
+    }
+    bool propsChanged = true;
+    EmitterRecord same = *liveEmitter;
+    if (!emitWorld2.setEmitterProperties(emitId, same, propsChanged) || propsChanged) {
+      return fail("emitter no-op raised change");
+    }
+  }
+
+  {
     Simulation scriptSim;
     scriptSim.start();
     scriptSim.newEmptyScene(30.0f, 16.0f, allWallsEnabled());

@@ -1,6 +1,8 @@
 import { javascript } from '@codemirror/lang-javascript';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { linter, lintGutter, type Diagnostic } from '@codemirror/lint';
+import { scriptAssistExtensions } from '../scripts/scriptAssist';
+import { handlersForOwner, membersForType, NATIVE_API_NAMES, type ApiTypeName } from '../scripts/apiCatalog';
 import { EditorState, Prec } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
@@ -12,6 +14,7 @@ import {
   SCRIPT_OWNER_KINDS,
   emptyCatalog,
   type ScriptCatalogUi,
+  type ScriptGlobalDeclUi,
   type ScriptOwnerKindName,
   type ScriptStateUi,
 } from '../scripts/types';
@@ -209,9 +212,26 @@ export const ScriptsPanel = forwardRef<
   );
   const [menu, setMenu] = useState<null | { scriptId: number; x: number; y: number }>(null);
   const [globalEdits, setGlobalEdits] = useState<Record<string, string>>({});
-  const catalog = state?.catalog ?? emptyCatalog();
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [helpQuery, setHelpQuery] = useState('');
+  const [globalForm, setGlobalForm] = useState<{ name: string; type: ScriptGlobalDeclUi['type']; value: string; error: string } | null>(null);
+  const catalog = state?.catalog ? { ...emptyCatalog(), ...state.catalog, globals: state.catalog.globals ?? [] } : emptyCatalog();
   const active = catalog.scripts.find((script) => script.id === activeId) ?? null;
   const draft = active ? (drafts[active.id] ?? active.source) : '';
+  const assistRef = useRef({
+    ownerKind: 'body' as ScriptOwnerKindName,
+    source: '',
+    catalogSources: [] as string[],
+    declaredGlobals: [] as ScriptGlobalDeclUi[],
+    runtimeGlobals: [] as string[],
+  });
+  assistRef.current = {
+    ownerKind: active?.ownerKind ?? 'body',
+    source: draft,
+    catalogSources: catalog.scripts.map((script) => (script.id === active?.id ? draft : (drafts[script.id] ?? script.source))),
+    declaredGlobals: catalog.globals,
+    runtimeGlobals: (state?.globals ?? []).filter((field) => !field.builtin).map((field) => field.name),
+  };
   const dirty = Boolean(active && draft !== active.source);
   problemsRef.current = state?.problems ?? [];
   draftsRef.current = drafts;
@@ -356,6 +376,7 @@ export const ScriptsPanel = forwardRef<
               Prec.highest(editorTheme),
               Prec.highest(syntaxHighlighting(editorHighlight)),
               EditorState.tabSize.of(4),
+              ...scriptAssistExtensions(() => assistRef.current),
               linter(() =>
                 problemsRef.current
                   .filter((problem) => problem.scriptId === active.id && problem.line > 0)
@@ -503,6 +524,7 @@ export const ScriptsPanel = forwardRef<
       source: defaultSource(form.kind),
     };
     void applyCatalog({
+      ...catalog,
       nextScriptId: id + 1,
       scripts: [...catalog.scripts, script],
       bindings: catalog.bindings,
@@ -528,6 +550,7 @@ export const ScriptsPanel = forwardRef<
       return;
     }
     void applyCatalog({
+      ...catalog,
       nextScriptId: catalog.nextScriptId,
       scripts: catalog.scripts.filter((item) => item.id !== scriptId),
       bindings: catalog.bindings.filter((binding) => binding.scriptId !== scriptId),
@@ -705,8 +728,37 @@ export const ScriptsPanel = forwardRef<
                 <button type="button" className="scripts-apply" disabled={!dirty} onClick={() => void applyDraft()} title="Применить (Ctrl+S)">
                   Применить
                 </button>
+                <button type="button" className="scripts-icon" title="Справка по API" onClick={() => setHelpOpen((value) => !value)}>
+                  ?
+                </button>
               </div>
               <div ref={hostRef} className="scripts-code" />
+              {helpOpen ? (
+                <div className="scripts-help">
+                  <input value={helpQuery} onChange={(event) => setHelpQuery(event.target.value)} placeholder="Поиск по API" />
+                  <div className="scripts-helpbody">
+                    {handlersForOwner(active.ownerKind)
+                      .filter((handler) => `${handler.name} ${handler.detail}`.toLowerCase().includes(helpQuery.toLowerCase()))
+                      .map((handler) => (
+                        <p key={handler.name}>
+                          <strong>{handler.name}</strong> — {handler.detail}
+                        </p>
+                      ))}
+                    {(['body', 'figure', 'joint', 'emitter', 'scene', 'event', 'draft', 'console', 'global'] as ApiTypeName[])
+                      .flatMap((type) => membersForType(type).map((member) => ({ type, member })))
+                      .filter((item) => `${item.type}.${item.member.name} ${item.member.detail}`.toLowerCase().includes(helpQuery.toLowerCase()))
+                      .map((item) => (
+                        <p key={`${item.type}.${item.member.name}`}>
+                          <strong>
+                            {item.type}.{item.member.name}
+                          </strong>{' '}
+                          · {item.member.access} {item.member.type} — {item.member.detail}
+                        </p>
+                      ))}
+                    <p className="scripts-helpmeta">Native: body {NATIVE_API_NAMES.body.join(', ')}</p>
+                  </div>
+                </div>
+              ) : null}
               <div className="scripts-status">
                 <span>JavaScript</span>
                 <span className="scripts-spacer" />
@@ -811,11 +863,95 @@ export const ScriptsPanel = forwardRef<
           </div>
         ) : (
           <div className="scripts-global">
+            <div className="scripts-globaltools">
+              <button type="button" className="scripts-minor" onClick={() => setGlobalForm({ name: '', type: 'number', value: '0', error: '' })}>
+                Добавить
+              </button>
+            </div>
+            {globalForm ? (
+              <form
+                className="scripts-globalform"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const name = globalForm.name.trim();
+                  if (
+                    !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ||
+                    ['tick', 'dt', 'time', 'hz', 'timeScale', 'constructor', 'prototype', '__proto__', 'eval', 'arguments', 'undefined', 'NaN', 'Infinity'].includes(name)
+                  ) {
+                    setGlobalForm({ ...globalForm, error: 'Имя недопустимо.' });
+                    return;
+                  }
+                  if (catalog.globals.some((item) => item.name === name)) {
+                    setGlobalForm({ ...globalForm, error: 'Имя уже объявлено.' });
+                    return;
+                  }
+                  const nextGlobals = [...catalog.globals, { name, type: globalForm.type, value: globalForm.type === 'null' ? 'null' : globalForm.value }];
+                  void applyCatalog({ ...catalog, globals: nextGlobals }).then((result) => {
+                    if (result.ok) {
+                      setGlobalForm(null);
+                    } else {
+                      setGlobalForm((current) => (current ? { ...current, error: result.error } : current));
+                    }
+                  });
+                }}
+              >
+                <input value={globalForm.name} onChange={(event) => setGlobalForm({ ...globalForm, name: event.target.value })} placeholder="имя" />
+                <select
+                  value={globalForm.type}
+                  onChange={(event) => setGlobalForm({ ...globalForm, type: event.target.value as ScriptGlobalDeclUi['type'] })}
+                >
+                  <option value="number">number</option>
+                  <option value="boolean">boolean</option>
+                  <option value="string">string</option>
+                  <option value="null">null</option>
+                </select>
+                {globalForm.type === 'null' ? null : (
+                  <input value={globalForm.value} onChange={(event) => setGlobalForm({ ...globalForm, value: event.target.value })} placeholder="начальное" />
+                )}
+                <button type="submit" className="scripts-apply">
+                  OK
+                </button>
+                <button type="button" className="scripts-minor" onClick={() => setGlobalForm(null)}>
+                  Отмена
+                </button>
+                {globalForm.error ? <span className="scripts-error">{globalForm.error}</span> : null}
+              </form>
+            ) : null}
             <table className="scripts-vars">
+              <thead>
+                <tr>
+                  <td>Имя</td>
+                  <td>Начальное</td>
+                  <td>Текущее</td>
+                  <td />
+                </tr>
+              </thead>
               <tbody>
                 {(state?.globals ?? []).map((field) => (
                   <tr key={field.name}>
                     <td>global.{field.name}</td>
+                    <td>
+                      {field.builtin ? (
+                        '—'
+                      ) : field.declared ? (
+                        <input
+                          defaultValue={field.initial ?? ''}
+                          onBlur={(event) => {
+                            const value = event.target.value;
+                            const decl = catalog.globals.find((item) => item.name === field.name);
+                            if (!decl || decl.value === value) {
+                              return;
+                            }
+                            void applyCatalog({
+                              ...catalog,
+                              globals: catalog.globals.map((item) => (item.name === field.name ? { ...item, value } : item)),
+                            });
+                          }}
+                        />
+                      ) : (
+                        '—'
+                      )}
+                    </td>
                     <td>
                       {field.builtin ? (
                         field.value
@@ -843,7 +979,40 @@ export const ScriptsPanel = forwardRef<
                         />
                       )}
                     </td>
-                    <td>{field.builtin ? 'Только чтение' : 'Пользовательская'}</td>
+                    <td>
+                      {field.builtin ? (
+                        'Только чтение'
+                      ) : field.declared ? (
+                        <>
+                          <button
+                            type="button"
+                            className="scripts-minor"
+                            onClick={() => {
+                              const decl = catalog.globals.find((item) => item.name === field.name);
+                              if (decl) {
+                                void window.physim.setScriptGlobal(field.name, decl.value).then(() => refresh());
+                              }
+                            }}
+                          >
+                            К текущему
+                          </button>
+                          <button
+                            type="button"
+                            className="scripts-minor"
+                            onClick={() => {
+                              if (!window.confirm(`Удалить объявление global.${field.name}? Текущее значение runtime останется.`)) {
+                                return;
+                              }
+                              void applyCatalog({ ...catalog, globals: catalog.globals.filter((item) => item.name !== field.name) });
+                            }}
+                          >
+                            Удалить
+                          </button>
+                        </>
+                      ) : (
+                        'Runtime'
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

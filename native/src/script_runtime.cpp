@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -66,6 +67,32 @@ bool readUint(JSContext* ctx, JSValueConst value, std::uint32_t& out) {
   return true;
 }
 
+JSValue makeVec2(JSContext* ctx, float x, float y) {
+  JSValue obj = JS_NewObject(ctx);
+  JS_SetPropertyStr(ctx, obj, "x", JS_NewFloat64(ctx, x));
+  JS_SetPropertyStr(ctx, obj, "y", JS_NewFloat64(ctx, y));
+  return obj;
+}
+
+bool readVec2(JSContext* ctx, JSValueConst value, float& x, float& y) {
+  if (!JS_IsObject(value)) {
+    return false;
+  }
+  JSValue xv = JS_GetPropertyStr(ctx, value, "x");
+  JSValue yv = JS_GetPropertyStr(ctx, value, "y");
+  double dx = 0.0;
+  double dy = 0.0;
+  const bool ok = readNumber(ctx, xv, dx) && readNumber(ctx, yv, dy);
+  JS_FreeValue(ctx, xv);
+  JS_FreeValue(ctx, yv);
+  if (!ok) {
+    return false;
+  }
+  x = static_cast<float>(dx);
+  y = static_cast<float>(dy);
+  return std::isfinite(x) && std::isfinite(y);
+}
+
 std::uint64_t bindingKey(ScriptOwnerKind kind, std::uint32_t ownerId) {
   return (static_cast<std::uint64_t>(kind) << 32) | ownerId;
 }
@@ -111,6 +138,8 @@ struct ScriptRuntime::Impl {
   std::uint32_t currentOwnerId = 0;
   std::vector<ScriptBinding> stepBindings;
   std::unordered_set<std::uint64_t> warnedReporting;
+  std::unordered_set<std::string> declaredGlobals;
+  bool inOnEmit = false;
 
   struct Compiled {
     std::uint32_t id = 0;
@@ -125,6 +154,7 @@ struct ScriptRuntime::Impl {
     JSValue onSensorExit = JS_UNDEFINED;
     JSValue onContactBegin = JS_UNDEFINED;
     JSValue onContactEnd = JS_UNDEFINED;
+    JSValue onEmit = JS_UNDEFINED;
     bool compiledOk = false;
     bool initialized = false;
     bool initFailed = false;
@@ -187,7 +217,18 @@ bool ownerAlive(PhysicsWorld* world, ScriptOwnerKind kind, std::uint32_t id, std
   return kind == ScriptOwnerKind::Scene;
 }
 
+bool rejectOnEmitMutation(JSContext* ctx) {
+  ScriptRuntime::Impl* impl = static_cast<ScriptRuntime::Impl*>(JS_GetContextOpaque(ctx));
+  if (impl && impl->inOnEmit) {
+    JS_ThrowInternalError(ctx, "onEmit cannot create, destroy, fire or change the emitter template");
+    return true;
+  }
+  return false;
+}
+
 JSValue makeOwner(JSContext* ctx, ScriptOwnerKind kind, std::uint32_t id);
+JSValue emitterTemplateGet(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic);
+JSValue emitterTemplateSet(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic);
 
 std::uint32_t thisId(JSContext* ctx, JSValueConst thisVal, std::uint32_t& generation) {
   JSValue idVal = JS_GetPropertyStr(ctx, thisVal, "id");
@@ -242,6 +283,36 @@ JSValue bodyGet(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
       }
       return JS_NewFloat64(ctx, life.remaining);
     }
+    case 10:
+      return makeVec2(ctx, state.x, state.y);
+    case 11:
+      return makeVec2(ctx, state.vx, state.vy);
+    case 12: {
+      const BodyStaticDesc* body = world->findStaticBody(id);
+      return JS_NewString(ctx, body && body->kind == BodyKind::Static ? "static" : "dynamic");
+    }
+    case 13: {
+      const std::vector<std::uint32_t>& ids = world->bodyFigureIds(id);
+      JSValue array = JS_NewArray(ctx);
+      for (std::uint32_t i = 0; i < ids.size(); ++i) {
+        JS_SetPropertyUint32(ctx, array, i, makeOwner(ctx, ScriptOwnerKind::Figure, ids[i]));
+      }
+      return array;
+    }
+    case 14: {
+      const std::vector<std::uint32_t>& ids = world->bodyFigureIds(id);
+      if (ids.size() != 1) {
+        return JS_NULL;
+      }
+      return makeOwner(ctx, ScriptOwnerKind::Figure, ids.front());
+    }
+    case 15:
+    case 16: {
+      float linear = 0.0f;
+      float angular = 0.0f;
+      world->readBodyDamping(id, linear, angular);
+      return JS_NewFloat64(ctx, magic == 15 ? linear : angular);
+    }
     default:
       return JS_NewUint32(ctx, id);
   }
@@ -256,10 +327,42 @@ JSValue bodySet(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
   const std::uint32_t id = thisId(ctx, thisVal, gen);
   double number = 0.0;
   JSValueConst value = argc > 0 ? argv[0] : JS_UNDEFINED;
-  if (!ownerAlive(world, ScriptOwnerKind::Body, id, gen) || !readNumber(ctx, value, number)) {
+  if (!ownerAlive(world, ScriptOwnerKind::Body, id, gen)) {
     return JS_UNDEFINED;
   }
-  if (magic == 4) {
+  if (magic == 10 || magic == 11) {
+    float x = 0.0f;
+    float y = 0.0f;
+    if (!readVec2(ctx, value, x, y)) {
+      return JS_ThrowTypeError(ctx, "expected {x, y} with finite numbers");
+    }
+    BodyDynamicState state;
+    float mass = 0.0f;
+    float inertia = 0.0f;
+    world->readBodyDynamic(id, state, mass, inertia);
+    if (magic == 10) {
+      world->setBodyTransform(id, x, y, state.angle);
+    } else {
+      world->setBodyVelocity(id, true, x, true, y, false, 0);
+    }
+    return JS_UNDEFINED;
+  }
+  if (!readNumber(ctx, value, number)) {
+    return JS_ThrowTypeError(ctx, "expected finite number");
+  }
+  if (magic == 1 || magic == 2 || magic == 3) {
+    BodyDynamicState state;
+    float mass = 0.0f;
+    float inertia = 0.0f;
+    world->readBodyDynamic(id, state, mass, inertia);
+    if (magic == 1) {
+      world->setBodyTransform(id, static_cast<float>(number), state.y, state.angle);
+    } else if (magic == 2) {
+      world->setBodyTransform(id, state.x, static_cast<float>(number), state.angle);
+    } else {
+      world->setBodyTransform(id, state.x, state.y, static_cast<float>(number));
+    }
+  } else if (magic == 4) {
     world->setBodyVelocity(id, true, static_cast<float>(number), false, 0, false, 0);
   } else if (magic == 5) {
     world->setBodyVelocity(id, false, 0, true, static_cast<float>(number), false, 0);
@@ -267,6 +370,9 @@ JSValue bodySet(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* ar
     world->setBodyVelocity(id, false, 0, false, 0, true, static_cast<float>(number));
   } else if (magic == 9) {
     world->setBodyLifetime(id, number > 0.0, number > 0.0 ? static_cast<float>(number) : 0.0f, true);
+  } else if (magic == 15 || magic == 16) {
+    bool changed = false;
+    world->setBodyDamping(id, magic == 15, static_cast<float>(number), magic == 16, static_cast<float>(number), changed);
   }
   return JS_UNDEFINED;
 }
@@ -301,6 +407,31 @@ JSValue figureGet(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* 
       return JS_NewBool(ctx, figure->sensor);
     case 8:
       return JS_NewBool(ctx, figure->contactEvents);
+    case 9:
+      return JS_NewString(ctx, figure->shape == ShapeKind::Box ? "box" : figure->shape == ShapeKind::Polygon ? "polygon" : "circle");
+    case 10:
+      return JS_NewFloat64(ctx, figure->halfWidth * 2.0f);
+    case 11:
+      return JS_NewFloat64(ctx, figure->halfHeight * 2.0f);
+    case 12:
+      return JS_NewFloat64(ctx, figure->localX);
+    case 13:
+      return JS_NewFloat64(ctx, figure->localY);
+    case 14:
+      return JS_NewFloat64(ctx, figure->localAngle);
+    case 15: {
+      JSValue color = JS_NewObject(ctx);
+      JS_SetPropertyStr(ctx, color, "r", JS_NewUint32(ctx, figure->color.r));
+      JS_SetPropertyStr(ctx, color, "g", JS_NewUint32(ctx, figure->color.g));
+      JS_SetPropertyStr(ctx, color, "b", JS_NewUint32(ctx, figure->color.b));
+      return color;
+    }
+    case 16:
+      return JS_NewBool(ctx, figure->showBorder);
+    case 17:
+      return JS_NewString(ctx, figure->text.c_str());
+    case 18:
+      return JS_NewBool(ctx, figure->limitRotation);
     default:
       return JS_NewUint32(ctx, id);
   }
@@ -354,6 +485,42 @@ JSValue figureSet(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* 
     patch.hasContactEvents = magic == 8;
     patch.contactEvents = JS_ToBool(ctx, value) > 0;
     world->setFigureSensor(id, patch, changed);
+  } else if (magic == 15) {
+    if (!JS_IsObject(value)) {
+      return JS_ThrowTypeError(ctx, "color must be {r, g, b}");
+    }
+    JSValue rv = JS_GetPropertyStr(ctx, value, "r");
+    JSValue gv = JS_GetPropertyStr(ctx, value, "g");
+    JSValue bv = JS_GetPropertyStr(ctx, value, "b");
+    std::uint32_t r = 0, g = 0, b = 0;
+    const bool ok = readUint(ctx, rv, r) && readUint(ctx, gv, g) && readUint(ctx, bv, b) && r <= 255 && g <= 255 && b <= 255;
+    JS_FreeValue(ctx, rv);
+    JS_FreeValue(ctx, gv);
+    JS_FreeValue(ctx, bv);
+    if (!ok) {
+      return JS_ThrowTypeError(ctx, "color channels must be 0..255");
+    }
+    AppearancePatch patch;
+    patch.hasColor = true;
+    patch.color.r = static_cast<std::uint8_t>(r);
+    patch.color.g = static_cast<std::uint8_t>(g);
+    patch.color.b = static_cast<std::uint8_t>(b);
+    world->setFigureAppearance(id, patch, changed);
+  } else if (magic == 16) {
+    AppearancePatch patch;
+    patch.hasShowBorder = true;
+    patch.showBorder = JS_ToBool(ctx, value) > 0;
+    world->setFigureAppearance(id, patch, changed);
+  } else if (magic == 17) {
+    AppearancePatch patch;
+    patch.hasText = true;
+    patch.text = jsToString(ctx, value);
+    world->setFigureAppearance(id, patch, changed);
+  } else if (magic == 18) {
+    CirclePatch patch;
+    patch.hasLimitRotation = true;
+    patch.limitRotation = JS_ToBool(ctx, value) > 0;
+    world->setFigureCircle(id, patch, changed);
   }
   return JS_UNDEFINED;
 }
@@ -454,6 +621,22 @@ JSValue emitterGet(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst*
       return JS_NewFloat64(ctx, emitter->x);
     case 4:
       return JS_NewFloat64(ctx, emitter->y);
+    case 5:
+      return JS_NewInt32(ctx, emitter->burst);
+    case 6:
+      return JS_NewFloat64(ctx, emitter->speed);
+    case 7:
+      return JS_NewFloat64(ctx, emitter->omega);
+    case 8:
+      return JS_NewBool(ctx, emitter->ttlEnabled);
+    case 9:
+      return JS_NewFloat64(ctx, emitter->ttlSeconds);
+    case 10:
+      return JS_NewInt32(ctx, emitter->maxAlive);
+    case 11:
+      return JS_NewInt32(ctx, world->emitterLiveCount(id));
+    case 12:
+      return JS_NewFloat64(ctx, emitter->angle);
     default:
       return JS_NewUint32(ctx, id);
   }
@@ -471,10 +654,25 @@ JSValue emitterSet(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst*
   if (!current || world->emitterGeneration(id) != gen) {
     return JS_UNDEFINED;
   }
+  if (magic == 3 || magic == 4 || magic == 12) {
+    double number = 0.0;
+    if (!readNumber(ctx, value, number)) {
+      return JS_ThrowTypeError(ctx, "emitter transform must be finite");
+    }
+    const float x = magic == 3 ? static_cast<float>(number) : current->x;
+    const float y = magic == 4 ? static_cast<float>(number) : current->y;
+    const float angle = magic == 12 ? static_cast<float>(number) : current->angle;
+    world->setEmitterTransform(id, x, y, angle);
+    return JS_UNDEFINED;
+  }
   EmitterRecord patch = *current;
   bool changed = false;
-  if (magic == 1) {
-    patch.enabled = JS_ToBool(ctx, value) > 0;
+  if (magic == 1 || magic == 8) {
+    if (magic == 1) {
+      patch.enabled = JS_ToBool(ctx, value) > 0;
+    } else {
+      patch.ttlEnabled = JS_ToBool(ctx, value) > 0;
+    }
   } else {
     double number = 0.0;
     if (!readNumber(ctx, value, number)) {
@@ -482,6 +680,23 @@ JSValue emitterSet(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst*
     }
     if (magic == 2) {
       patch.rate = static_cast<float>(number);
+    } else if (magic == 5) {
+      if (number < 1.0 || number > kMaxEmitterBurst || std::floor(number) != number) {
+        return JS_ThrowTypeError(ctx, "burst must be 1..32");
+      }
+      patch.burst = static_cast<int>(number);
+    } else if (magic == 6) {
+      patch.speed = static_cast<float>(number);
+    } else if (magic == 7) {
+      patch.omega = static_cast<float>(number);
+    } else if (magic == 9) {
+      patch.ttlSeconds = static_cast<float>(number);
+      patch.ttlEnabled = number > 0.0;
+    } else if (magic == 10) {
+      if (number < 1.0 || number > kMaxEmitterAlive || std::floor(number) != number) {
+        return JS_ThrowTypeError(ctx, "maxAlive must be 1..10000");
+      }
+      patch.maxAlive = static_cast<int>(number);
     }
   }
   world->setEmitterProperties(id, patch, changed);
@@ -506,6 +721,9 @@ JSValue bodyMethod(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst*
   const std::uint32_t id = thisId(ctx, thisVal, gen);
   if (!ownerAlive(world, ScriptOwnerKind::Body, id, gen)) {
     return JS_UNDEFINED;
+  }
+  if ((magic == 5 || magic == 6) && rejectOnEmitMutation(ctx)) {
+    return JS_EXCEPTION;
   }
   BodyDynamicState state;
   float mass = 0, inertia = 0;
@@ -558,6 +776,9 @@ JSValue emitterFire(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst
   if (!ownerAlive(world, ScriptOwnerKind::Emitter, id, gen)) {
     return JS_UNDEFINED;
   }
+  if (rejectOnEmitMutation(ctx)) {
+    return JS_EXCEPTION;
+  }
   std::vector<std::uint32_t> created;
   std::string error;
   world->fireEmitterOnce(id, created, error);
@@ -599,15 +820,22 @@ JSValue makeOwner(JSContext* ctx, ScriptOwnerKind kind, std::uint32_t id) {
   JS_DefinePropertyValueStr(ctx, obj, "_gen", JS_NewUint32(ctx, generation), 0);
   JS_DefinePropertyValueStr(ctx, obj, "type", JS_NewString(ctx, scriptOwnerKindName(kind)), JS_PROP_ENUMERABLE);
   if (kind == ScriptOwnerKind::Body) {
-    defineGetSet(ctx, obj, "x", bodyGet, nullptr, 1);
-    defineGetSet(ctx, obj, "y", bodyGet, nullptr, 2);
-    defineGetSet(ctx, obj, "angle", bodyGet, nullptr, 3);
+    defineGetSet(ctx, obj, "x", bodyGet, bodySet, 1);
+    defineGetSet(ctx, obj, "y", bodyGet, bodySet, 2);
+    defineGetSet(ctx, obj, "angle", bodyGet, bodySet, 3);
     defineGetSet(ctx, obj, "vx", bodyGet, bodySet, 4);
     defineGetSet(ctx, obj, "vy", bodyGet, bodySet, 5);
     defineGetSet(ctx, obj, "omega", bodyGet, bodySet, 6);
     defineGetSet(ctx, obj, "mass", bodyGet, nullptr, 7);
     defineGetSet(ctx, obj, "inertia", bodyGet, nullptr, 8);
     defineGetSet(ctx, obj, "ttl", bodyGet, bodySet, 9);
+    defineGetSet(ctx, obj, "position", bodyGet, bodySet, 10);
+    defineGetSet(ctx, obj, "velocity", bodyGet, bodySet, 11);
+    defineGetSet(ctx, obj, "kind", bodyGet, nullptr, 12);
+    defineGetSet(ctx, obj, "figures", bodyGet, nullptr, 13);
+    defineGetSet(ctx, obj, "figure", bodyGet, nullptr, 14);
+    defineGetSet(ctx, obj, "linearDamping", bodyGet, bodySet, 15);
+    defineGetSet(ctx, obj, "angularDamping", bodyGet, bodySet, 16);
     JS_DefinePropertyValueStr(ctx, obj, "applyForce",
                               JS_NewCFunctionMagic(ctx, bodyMethod, "applyForce", 4, JS_CFUNC_generic_magic, 1),
                               JS_PROP_ENUMERABLE);
@@ -635,6 +863,16 @@ JSValue makeOwner(JSContext* ctx, ScriptOwnerKind kind, std::uint32_t id) {
     defineGetSet(ctx, obj, "collisionLayers", figureGet, figureSet, 6);
     defineGetSet(ctx, obj, "sensor", figureGet, figureSet, 7);
     defineGetSet(ctx, obj, "contactEvents", figureGet, figureSet, 8);
+    defineGetSet(ctx, obj, "kind", figureGet, nullptr, 9);
+    defineGetSet(ctx, obj, "width", figureGet, nullptr, 10);
+    defineGetSet(ctx, obj, "height", figureGet, nullptr, 11);
+    defineGetSet(ctx, obj, "localX", figureGet, nullptr, 12);
+    defineGetSet(ctx, obj, "localY", figureGet, nullptr, 13);
+    defineGetSet(ctx, obj, "localAngle", figureGet, nullptr, 14);
+    defineGetSet(ctx, obj, "color", figureGet, figureSet, 15);
+    defineGetSet(ctx, obj, "showBorder", figureGet, figureSet, 16);
+    defineGetSet(ctx, obj, "text", figureGet, figureSet, 17);
+    defineGetSet(ctx, obj, "limitRotation", figureGet, figureSet, 18);
   } else if (scriptOwnerIsJoint(kind)) {
     defineGetSet(ctx, obj, "kind", jointGet, nullptr, 1);
     defineGetSet(ctx, obj, "enableMotor", jointGet, jointSet, 2);
@@ -647,8 +885,17 @@ JSValue makeOwner(JSContext* ctx, ScriptOwnerKind kind, std::uint32_t id) {
   } else if (kind == ScriptOwnerKind::Emitter) {
     defineGetSet(ctx, obj, "enabled", emitterGet, emitterSet, 1);
     defineGetSet(ctx, obj, "rate", emitterGet, emitterSet, 2);
-    defineGetSet(ctx, obj, "x", emitterGet, nullptr, 3);
-    defineGetSet(ctx, obj, "y", emitterGet, nullptr, 4);
+    defineGetSet(ctx, obj, "x", emitterGet, emitterSet, 3);
+    defineGetSet(ctx, obj, "y", emitterGet, emitterSet, 4);
+    defineGetSet(ctx, obj, "burst", emitterGet, emitterSet, 5);
+    defineGetSet(ctx, obj, "speed", emitterGet, emitterSet, 6);
+    defineGetSet(ctx, obj, "omega", emitterGet, emitterSet, 7);
+    defineGetSet(ctx, obj, "ttlEnabled", emitterGet, emitterSet, 8);
+    defineGetSet(ctx, obj, "ttl", emitterGet, emitterSet, 9);
+    defineGetSet(ctx, obj, "maxAlive", emitterGet, emitterSet, 10);
+    defineGetSet(ctx, obj, "liveCount", emitterGet, nullptr, 11);
+    defineGetSet(ctx, obj, "angle", emitterGet, emitterSet, 12);
+    defineGetSet(ctx, obj, "template", emitterTemplateGet, emitterTemplateSet, 13);
     JS_DefinePropertyValueStr(ctx, obj, "fire", JS_NewCFunction(ctx, emitterFire, "fire", 0), JS_PROP_ENUMERABLE);
   }
   return obj;
@@ -680,9 +927,438 @@ JSValue sceneGet(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* a
   return makeOwner(ctx, ScriptOwnerKind::Emitter, id);
 }
 
-JSValue sceneCreate(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic) {
-  (void)thisVal;
-  if (!chargeApi(ctx)) {
+bool jsHas(JSContext* ctx, JSValueConst obj, const char* name) {
+  JSAtom atom = JS_NewAtom(ctx, name);
+  const int has = JS_HasProperty(ctx, obj, atom);
+  JS_FreeAtom(ctx, atom);
+  return has > 0;
+}
+
+bool readColor(JSContext* ctx, JSValueConst value, ColorRgb& color) {
+  if (!JS_IsObject(value)) {
+    return false;
+  }
+  JSValue rv = JS_GetPropertyStr(ctx, value, "r");
+  JSValue gv = JS_GetPropertyStr(ctx, value, "g");
+  JSValue bv = JS_GetPropertyStr(ctx, value, "b");
+  std::uint32_t r = 0, g = 0, b = 0;
+  const bool ok = readUint(ctx, rv, r) && readUint(ctx, gv, g) && readUint(ctx, bv, b) && r <= 255 && g <= 255 && b <= 255;
+  JS_FreeValue(ctx, rv);
+  JS_FreeValue(ctx, gv);
+  JS_FreeValue(ctx, bv);
+  if (!ok) {
+    return false;
+  }
+  color.r = static_cast<std::uint8_t>(r);
+  color.g = static_cast<std::uint8_t>(g);
+  color.b = static_cast<std::uint8_t>(b);
+  return true;
+}
+
+bool rejectUnknownKeys(JSContext* ctx, JSValueConst obj, const char* const* allowed, int count, std::string& error) {
+  JSPropertyEnum* tab = nullptr;
+  uint32_t len = 0;
+  if (JS_GetOwnPropertyNames(ctx, &tab, &len, obj, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) != 0) {
+    error = "Не удалось прочитать описание тела.";
+    return false;
+  }
+  bool ok = true;
+  for (uint32_t i = 0; i < len; ++i) {
+    const char* name = JS_AtomToCString(ctx, tab[i].atom);
+    if (!name) {
+      continue;
+    }
+    bool found = false;
+    for (int k = 0; k < count; ++k) {
+      if (std::strcmp(name, allowed[k]) == 0) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      error = std::string("Неизвестное поле описания: ") + name;
+      ok = false;
+    }
+    JS_FreeCString(ctx, name);
+    if (!ok) {
+      break;
+    }
+  }
+  JS_FreePropertyEnum(ctx, tab, len);
+  return ok;
+}
+
+void syncRecordFigure(SceneBodyRecord& record) {
+  record.density = record.desc.density;
+  record.friction = record.desc.friction;
+  record.restitution = record.desc.restitution;
+  FigureStaticDesc figure;
+  figure.shape = record.desc.shape;
+  figure.color = record.desc.color;
+  figure.radius = record.desc.radius;
+  figure.halfWidth = record.desc.halfWidth;
+  figure.halfHeight = record.desc.halfHeight;
+  figure.vertices = record.desc.vertices;
+  figure.showBorder = record.desc.showBorder;
+  figure.text = record.desc.text;
+  figure.density = record.desc.density;
+  figure.friction = record.desc.friction;
+  figure.restitution = record.desc.restitution;
+  figure.limitRotation = record.desc.limitRotation;
+  figure.collisionLayers = record.desc.collisionLayers;
+  record.figures.clear();
+  record.figures.push_back(figure);
+}
+
+bool parseBodyDescription(JSContext* ctx, JSValueConst desc, PhysicsWorld* world, SceneBodyRecord& record, std::uint32_t& bodyScriptId,
+                          bool& bodyScriptEnabled, std::uint32_t& figureScriptId, bool& figureScriptEnabled, std::string& error) {
+  error.clear();
+  if (!JS_IsObject(desc)) {
+    error = "Описание тела должно быть объектом.";
+    return false;
+  }
+  const char* allowed[] = {"kind",          "geometry",     "position",        "angle",           "velocity",
+                           "omega",         "density",      "friction",        "restitution",     "collisionLayers",
+                           "color",         "showBorder",   "text",            "sensor",          "contactEvents",
+                           "linearDamping", "angularDamping", "limitRotation", "ttl",             "bodyScriptId",
+                           "figureScriptId", "bodyScriptEnabled", "figureScriptEnabled", "scriptId"};
+  if (!rejectUnknownKeys(ctx, desc, allowed, 24, error)) {
+    return false;
+  }
+  record = SceneBodyRecord{};
+  record.desc.kind = BodyKind::Dynamic;
+  record.desc.density = 1.0f;
+  record.desc.friction = 0.4f;
+  record.desc.restitution = 0.1f;
+  record.desc.collisionLayers = kDefaultCollisionLayers;
+  record.desc.limitRotation = true;
+  record.desc.showBorder = true;
+  bodyScriptId = 0;
+  figureScriptId = 0;
+  bodyScriptEnabled = true;
+  figureScriptEnabled = true;
+
+  JSValue geometry = JS_GetPropertyStr(ctx, desc, "geometry");
+  if (JS_IsUndefined(geometry) || !JS_IsObject(geometry)) {
+    JS_FreeValue(ctx, geometry);
+    error = "Поле geometry обязательно.";
+    return false;
+  }
+  JSValue kindVal = JS_GetPropertyStr(ctx, geometry, "kind");
+  const std::string geomKind = jsToString(ctx, kindVal);
+  JS_FreeValue(ctx, kindVal);
+  if (geomKind == "circle") {
+    const char* geomAllowed[] = {"kind", "radius"};
+    if (!rejectUnknownKeys(ctx, geometry, geomAllowed, 2, error)) {
+      JS_FreeValue(ctx, geometry);
+      return false;
+    }
+    JSValue radiusVal = JS_GetPropertyStr(ctx, geometry, "radius");
+    double radius = 0.0;
+    const bool ok = readNumber(ctx, radiusVal, radius) && circleRadiusValid(static_cast<float>(radius));
+    JS_FreeValue(ctx, radiusVal);
+    JS_FreeValue(ctx, geometry);
+    if (!ok) {
+      error = "Радиус круга недопустим.";
+      return false;
+    }
+    record.desc.shape = ShapeKind::Circle;
+    record.desc.radius = static_cast<float>(radius);
+  } else if (geomKind == "box") {
+    const char* geomAllowed[] = {"kind", "width", "height"};
+    if (!rejectUnknownKeys(ctx, geometry, geomAllowed, 3, error)) {
+      JS_FreeValue(ctx, geometry);
+      return false;
+    }
+    JSValue wVal = JS_GetPropertyStr(ctx, geometry, "width");
+    JSValue hVal = JS_GetPropertyStr(ctx, geometry, "height");
+    double width = 0.0;
+    double height = 0.0;
+    const bool ok = readNumber(ctx, wVal, width) && readNumber(ctx, hVal, height) && boxHalfValid(static_cast<float>(width) * 0.5f) &&
+                    boxHalfValid(static_cast<float>(height) * 0.5f);
+    JS_FreeValue(ctx, wVal);
+    JS_FreeValue(ctx, hVal);
+    JS_FreeValue(ctx, geometry);
+    if (!ok) {
+      error = "Размеры прямоугольника недопустимы.";
+      return false;
+    }
+    record.desc.shape = ShapeKind::Box;
+    record.desc.halfWidth = static_cast<float>(width) * 0.5f;
+    record.desc.halfHeight = static_cast<float>(height) * 0.5f;
+  } else if (geomKind == "polygon") {
+    const char* geomAllowed[] = {"kind", "vertices"};
+    if (!rejectUnknownKeys(ctx, geometry, geomAllowed, 2, error)) {
+      JS_FreeValue(ctx, geometry);
+      return false;
+    }
+    JSValue verts = JS_GetPropertyStr(ctx, geometry, "vertices");
+    if (!JS_IsArray(verts)) {
+      JS_FreeValue(ctx, verts);
+      JS_FreeValue(ctx, geometry);
+      error = "Полигон требует массив vertices.";
+      return false;
+    }
+    JSValue lengthVal = JS_GetPropertyStr(ctx, verts, "length");
+    std::uint32_t length = 0;
+    readUint(ctx, lengthVal, length);
+    JS_FreeValue(ctx, lengthVal);
+    if (length < 3 || length > 128) {
+      JS_FreeValue(ctx, verts);
+      JS_FreeValue(ctx, geometry);
+      error = "Полигон должен содержать 3…128 вершин.";
+      return false;
+    }
+    record.desc.shape = ShapeKind::Polygon;
+    record.desc.vertices.clear();
+    for (std::uint32_t i = 0; i < length; ++i) {
+      JSValue item = JS_GetPropertyUint32(ctx, verts, i);
+      float x = 0.0f;
+      float y = 0.0f;
+      const bool ok = readVec2(ctx, item, x, y);
+      JS_FreeValue(ctx, item);
+      if (!ok) {
+        JS_FreeValue(ctx, verts);
+        JS_FreeValue(ctx, geometry);
+        error = "Вершина полигона недопустима.";
+        return false;
+      }
+      record.desc.vertices.push_back({x, y});
+    }
+    JS_FreeValue(ctx, verts);
+    JS_FreeValue(ctx, geometry);
+  } else {
+    JS_FreeValue(ctx, geometry);
+    error = "Неизвестная геометрия.";
+    return false;
+  }
+
+  if (jsHas(ctx, desc, "kind")) {
+    JSValue value = JS_GetPropertyStr(ctx, desc, "kind");
+    const std::string kind = jsToString(ctx, value);
+    JS_FreeValue(ctx, value);
+    if (kind == "static") {
+      record.desc.kind = BodyKind::Static;
+    } else if (kind != "dynamic") {
+      error = "kind должен быть dynamic или static.";
+      return false;
+    }
+  }
+  if (jsHas(ctx, desc, "position")) {
+    JSValue value = JS_GetPropertyStr(ctx, desc, "position");
+    const bool ok = readVec2(ctx, value, record.x, record.y);
+    JS_FreeValue(ctx, value);
+    if (!ok) {
+      error = "position должен быть {x, y}.";
+      return false;
+    }
+  }
+  auto readRequiredNumber = [&](const char* name, float& dest) -> bool {
+    if (!jsHas(ctx, desc, name)) {
+      return true;
+    }
+    JSValue value = JS_GetPropertyStr(ctx, desc, name);
+    double number = 0.0;
+    const bool ok = readNumber(ctx, value, number);
+    JS_FreeValue(ctx, value);
+    if (!ok) {
+      error = std::string(name) + " должен быть конечным числом.";
+      return false;
+    }
+    dest = static_cast<float>(number);
+    return true;
+  };
+  if (!readRequiredNumber("angle", record.angle) || !readRequiredNumber("omega", record.omega) ||
+      !readRequiredNumber("density", record.desc.density) || !readRequiredNumber("friction", record.desc.friction) ||
+      !readRequiredNumber("restitution", record.desc.restitution) || !readRequiredNumber("linearDamping", record.linearDamping) ||
+      !readRequiredNumber("angularDamping", record.angularDamping)) {
+    return false;
+  }
+  if (!(record.desc.density > 0.0f) || record.desc.friction < 0.0f || record.desc.restitution < 0.0f || record.linearDamping < 0.0f ||
+      record.angularDamping < 0.0f) {
+    error = "Материал или damping недопустимы.";
+    return false;
+  }
+  if (jsHas(ctx, desc, "velocity")) {
+    JSValue value = JS_GetPropertyStr(ctx, desc, "velocity");
+    const bool ok = readVec2(ctx, value, record.vx, record.vy);
+    JS_FreeValue(ctx, value);
+    if (!ok) {
+      error = "velocity должен быть {x, y}.";
+      return false;
+    }
+  }
+  if (jsHas(ctx, desc, "collisionLayers")) {
+    JSValue value = JS_GetPropertyStr(ctx, desc, "collisionLayers");
+    std::uint32_t layers = 0;
+    const bool ok = readUint(ctx, value, layers) && layers <= 65535;
+    JS_FreeValue(ctx, value);
+    if (!ok) {
+      error = "collisionLayers должен быть целым 0…65535.";
+      return false;
+    }
+    record.desc.collisionLayers = static_cast<std::uint16_t>(layers);
+  }
+  if (jsHas(ctx, desc, "color")) {
+    JSValue value = JS_GetPropertyStr(ctx, desc, "color");
+    const bool ok = readColor(ctx, value, record.desc.color);
+    JS_FreeValue(ctx, value);
+    if (!ok) {
+      error = "color должен быть {r, g, b}.";
+      return false;
+    }
+  }
+  if (jsHas(ctx, desc, "showBorder")) {
+    JSValue value = JS_GetPropertyStr(ctx, desc, "showBorder");
+    record.desc.showBorder = JS_ToBool(ctx, value) > 0;
+    JS_FreeValue(ctx, value);
+  }
+  if (jsHas(ctx, desc, "text")) {
+    JSValue value = JS_GetPropertyStr(ctx, desc, "text");
+    if (!JS_IsString(value)) {
+      JS_FreeValue(ctx, value);
+      error = "text должен быть строкой.";
+      return false;
+    }
+    record.desc.text = jsToString(ctx, value);
+    JS_FreeValue(ctx, value);
+  }
+  bool sensor = false;
+  bool contact = false;
+  if (jsHas(ctx, desc, "sensor")) {
+    JSValue value = JS_GetPropertyStr(ctx, desc, "sensor");
+    sensor = JS_ToBool(ctx, value) > 0;
+    JS_FreeValue(ctx, value);
+  }
+  if (jsHas(ctx, desc, "contactEvents")) {
+    JSValue value = JS_GetPropertyStr(ctx, desc, "contactEvents");
+    contact = JS_ToBool(ctx, value) > 0;
+    JS_FreeValue(ctx, value);
+  }
+  if (sensor && contact) {
+    error = "Сенсор не может одновременно включать contactEvents.";
+    return false;
+  }
+  if (jsHas(ctx, desc, "limitRotation")) {
+    if (record.desc.shape != ShapeKind::Circle) {
+      error = "limitRotation допустим только для круга.";
+      return false;
+    }
+    JSValue value = JS_GetPropertyStr(ctx, desc, "limitRotation");
+    record.desc.limitRotation = JS_ToBool(ctx, value) > 0;
+    JS_FreeValue(ctx, value);
+  }
+  if (jsHas(ctx, desc, "ttl")) {
+    JSValue value = JS_GetPropertyStr(ctx, desc, "ttl");
+    double ttl = 0.0;
+    const bool ok = readNumber(ctx, value, ttl);
+    JS_FreeValue(ctx, value);
+    if (!ok || ttl < 0.0 || (ttl > 0.0 && (ttl < kMinLifetimeSeconds || ttl > kMaxLifetimeSeconds))) {
+      error = "ttl недопустим.";
+      return false;
+    }
+    if (ttl > 0.0) {
+      record.lifetime.enabled = true;
+      record.lifetime.duration = static_cast<float>(ttl);
+      record.lifetime.remaining = static_cast<float>(ttl);
+    }
+  }
+  auto readScriptId = [&](const char* name, std::uint32_t& dest, ScriptOwnerKind expected) -> bool {
+    if (!jsHas(ctx, desc, name)) {
+      return true;
+    }
+    JSValue value = JS_GetPropertyStr(ctx, desc, name);
+    const bool ok = readUint(ctx, value, dest);
+    JS_FreeValue(ctx, value);
+    if (!ok) {
+      error = std::string(name) + " должен быть целым.";
+      return false;
+    }
+    if (dest == 0) {
+      return true;
+    }
+    const ScriptResource* script = world ? world->findScript(dest) : nullptr;
+    if (!script || script->ownerKind != expected) {
+      error = std::string(name) + " ссылается на несовместимый скрипт.";
+      return false;
+    }
+    return true;
+  };
+  if (!readScriptId("bodyScriptId", bodyScriptId, ScriptOwnerKind::Body) || !readScriptId("scriptId", bodyScriptId, ScriptOwnerKind::Body) ||
+      !readScriptId("figureScriptId", figureScriptId, ScriptOwnerKind::Figure)) {
+    return false;
+  }
+  if (jsHas(ctx, desc, "bodyScriptEnabled")) {
+    JSValue value = JS_GetPropertyStr(ctx, desc, "bodyScriptEnabled");
+    bodyScriptEnabled = JS_ToBool(ctx, value) > 0;
+    JS_FreeValue(ctx, value);
+  }
+  if (jsHas(ctx, desc, "figureScriptEnabled")) {
+    JSValue value = JS_GetPropertyStr(ctx, desc, "figureScriptEnabled");
+    figureScriptEnabled = JS_ToBool(ctx, value) > 0;
+    JS_FreeValue(ctx, value);
+  }
+  syncRecordFigure(record);
+  record.figures[0].sensor = sensor;
+  record.figures[0].contactEvents = sensor ? false : contact;
+  return true;
+}
+
+JSValue recordToDescription(JSContext* ctx, const SceneBodyRecord& record, std::uint32_t bodyScriptId, bool bodyScriptEnabled,
+                            std::uint32_t figureScriptId, bool figureScriptEnabled) {
+  JSValue desc = JS_NewObject(ctx);
+  JS_SetPropertyStr(ctx, desc, "kind", JS_NewString(ctx, record.desc.kind == BodyKind::Static ? "static" : "dynamic"));
+  JSValue geometry = JS_NewObject(ctx);
+  if (record.desc.shape == ShapeKind::Box) {
+    JS_SetPropertyStr(ctx, geometry, "kind", JS_NewString(ctx, "box"));
+    JS_SetPropertyStr(ctx, geometry, "width", JS_NewFloat64(ctx, record.desc.halfWidth * 2.0f));
+    JS_SetPropertyStr(ctx, geometry, "height", JS_NewFloat64(ctx, record.desc.halfHeight * 2.0f));
+  } else if (record.desc.shape == ShapeKind::Polygon) {
+    JS_SetPropertyStr(ctx, geometry, "kind", JS_NewString(ctx, "polygon"));
+    JSValue verts = JS_NewArray(ctx);
+    for (std::uint32_t i = 0; i < record.desc.vertices.size(); ++i) {
+      JS_SetPropertyUint32(ctx, verts, i, makeVec2(ctx, record.desc.vertices[i].x, record.desc.vertices[i].y));
+    }
+    JS_SetPropertyStr(ctx, geometry, "vertices", verts);
+  } else {
+    JS_SetPropertyStr(ctx, geometry, "kind", JS_NewString(ctx, "circle"));
+    JS_SetPropertyStr(ctx, geometry, "radius", JS_NewFloat64(ctx, record.desc.radius));
+  }
+  JS_SetPropertyStr(ctx, desc, "geometry", geometry);
+  JS_SetPropertyStr(ctx, desc, "position", makeVec2(ctx, record.x, record.y));
+  JS_SetPropertyStr(ctx, desc, "angle", JS_NewFloat64(ctx, record.angle));
+  JS_SetPropertyStr(ctx, desc, "velocity", makeVec2(ctx, record.vx, record.vy));
+  JS_SetPropertyStr(ctx, desc, "omega", JS_NewFloat64(ctx, record.omega));
+  JS_SetPropertyStr(ctx, desc, "density", JS_NewFloat64(ctx, record.desc.density));
+  JS_SetPropertyStr(ctx, desc, "friction", JS_NewFloat64(ctx, record.desc.friction));
+  JS_SetPropertyStr(ctx, desc, "restitution", JS_NewFloat64(ctx, record.desc.restitution));
+  JS_SetPropertyStr(ctx, desc, "collisionLayers", JS_NewUint32(ctx, record.desc.collisionLayers));
+  JSValue color = JS_NewObject(ctx);
+  JS_SetPropertyStr(ctx, color, "r", JS_NewUint32(ctx, record.desc.color.r));
+  JS_SetPropertyStr(ctx, color, "g", JS_NewUint32(ctx, record.desc.color.g));
+  JS_SetPropertyStr(ctx, color, "b", JS_NewUint32(ctx, record.desc.color.b));
+  JS_SetPropertyStr(ctx, desc, "color", color);
+  JS_SetPropertyStr(ctx, desc, "showBorder", JS_NewBool(ctx, record.desc.showBorder));
+  JS_SetPropertyStr(ctx, desc, "text", JS_NewString(ctx, record.desc.text.c_str()));
+  const bool sensor = !record.figures.empty() && record.figures[0].sensor;
+  const bool contact = !record.figures.empty() && record.figures[0].contactEvents;
+  JS_SetPropertyStr(ctx, desc, "sensor", JS_NewBool(ctx, sensor));
+  JS_SetPropertyStr(ctx, desc, "contactEvents", JS_NewBool(ctx, contact));
+  JS_SetPropertyStr(ctx, desc, "linearDamping", JS_NewFloat64(ctx, record.linearDamping));
+  JS_SetPropertyStr(ctx, desc, "angularDamping", JS_NewFloat64(ctx, record.angularDamping));
+  if (record.desc.shape == ShapeKind::Circle) {
+    JS_SetPropertyStr(ctx, desc, "limitRotation", JS_NewBool(ctx, record.desc.limitRotation));
+  }
+  JS_SetPropertyStr(ctx, desc, "ttl", JS_NewFloat64(ctx, record.lifetime.enabled ? record.lifetime.duration : 0.0));
+  JS_SetPropertyStr(ctx, desc, "bodyScriptId", JS_NewUint32(ctx, bodyScriptId));
+  JS_SetPropertyStr(ctx, desc, "bodyScriptEnabled", JS_NewBool(ctx, bodyScriptEnabled));
+  JS_SetPropertyStr(ctx, desc, "figureScriptId", JS_NewUint32(ctx, figureScriptId));
+  JS_SetPropertyStr(ctx, desc, "figureScriptEnabled", JS_NewBool(ctx, figureScriptEnabled));
+  return desc;
+}
+
+JSValue spawnFromDescription(JSContext* ctx, JSValueConst desc) {
+  if (rejectOnEmitMutation(ctx)) {
     return JS_EXCEPTION;
   }
   ScriptRuntime::Impl* impl = implOf(ctx);
@@ -690,72 +1366,173 @@ JSValue sceneCreate(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst
   if (!world || impl->creates >= kScriptCreatesPerStep) {
     return JS_ThrowInternalError(ctx, "script create budget exceeded");
   }
+  SceneBodyRecord record;
+  std::uint32_t bodyScriptId = 0;
+  std::uint32_t figureScriptId = 0;
+  bool bodyEnabled = true;
+  bool figureEnabled = true;
+  std::string error;
+  if (!parseBodyDescription(ctx, desc, world, record, bodyScriptId, bodyEnabled, figureScriptId, figureEnabled, error)) {
+    return JS_ThrowTypeError(ctx, "%s", error.c_str());
+  }
+  const std::uint32_t id = world->spawnBody(record);
+  if (id == 0) {
+    return JS_ThrowInternalError(ctx, "Не удалось создать тело.");
+  }
+  impl->creates += 1;
+  if (bodyScriptId != 0) {
+    world->bindScript(ScriptOwnerKind::Body, id, bodyScriptId, bodyEnabled, error);
+  }
+  const std::vector<std::uint32_t>& figures = world->bodyFigureIds(id);
+  if (!figures.empty() && figureScriptId != 0) {
+    world->bindScript(ScriptOwnerKind::Figure, figures.front(), figureScriptId, figureEnabled, error);
+  }
+  return makeOwner(ctx, ScriptOwnerKind::Body, id);
+}
+
+JSValue sceneCreateBody(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv) {
+  (void)thisVal;
+  if (!chargeApi(ctx) || argc < 1) {
+    return argc < 1 ? JS_ThrowTypeError(ctx, "createBody requires a description") : JS_EXCEPTION;
+  }
+  return spawnFromDescription(ctx, argv[0]);
+}
+
+JSValue sceneCreate(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic) {
+  (void)thisVal;
+  if (!chargeApi(ctx)) {
+    return JS_EXCEPTION;
+  }
   double x = 0, y = 0, a = 0.2, b = 0.2;
   if ((argc > 0 && !readNumber(ctx, argv[0], x)) || (argc > 1 && !readNumber(ctx, argv[1], y)) ||
       (argc > 2 && !readNumber(ctx, argv[2], a)) || (magic == 2 && argc > 3 && !readNumber(ctx, argv[3], b))) {
     return JS_ThrowTypeError(ctx, "create arguments must be finite");
   }
-  SceneBodyRecord record;
-  record.x = static_cast<float>(x);
-  record.y = static_cast<float>(y);
-  record.desc.kind = BodyKind::Dynamic;
+  JSValue desc = JS_NewObject(ctx);
+  JSValue geometry = JS_NewObject(ctx);
   if (magic == 1) {
-    record.desc.shape = ShapeKind::Circle;
-    record.desc.radius = static_cast<float>(a);
+    JS_SetPropertyStr(ctx, geometry, "kind", JS_NewString(ctx, "circle"));
+    JS_SetPropertyStr(ctx, geometry, "radius", JS_NewFloat64(ctx, a));
   } else {
-    record.desc.shape = ShapeKind::Box;
-    record.desc.halfWidth = static_cast<float>(a);
-    record.desc.halfHeight = static_cast<float>(b);
+    JS_SetPropertyStr(ctx, geometry, "kind", JS_NewString(ctx, "box"));
+    JS_SetPropertyStr(ctx, geometry, "width", JS_NewFloat64(ctx, a * 2.0));
+    JS_SetPropertyStr(ctx, geometry, "height", JS_NewFloat64(ctx, b * 2.0));
   }
+  JS_SetPropertyStr(ctx, desc, "geometry", geometry);
+  JS_SetPropertyStr(ctx, desc, "position", makeVec2(ctx, static_cast<float>(x), static_cast<float>(y)));
   const int optIndex = magic == 1 ? 3 : 4;
-  JSValueConst options = (argc > optIndex && JS_IsObject(argv[optIndex])) ? argv[optIndex] : JS_UNDEFINED;
-  if (!JS_IsUndefined(options)) {
-    auto readOptNumber = [&](const char* name, float& dest) {
-      JSValue value = JS_GetPropertyStr(ctx, options, name);
-      double number = 0.0;
-      if (!JS_IsUndefined(value) && readNumber(ctx, value, number)) {
-        dest = static_cast<float>(number);
+  if (argc > optIndex && JS_IsObject(argv[optIndex])) {
+    JSPropertyEnum* tab = nullptr;
+    uint32_t len = 0;
+    if (JS_GetOwnPropertyNames(ctx, &tab, &len, argv[optIndex], JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+      for (uint32_t i = 0; i < len; ++i) {
+        JSValue value = JS_GetProperty(ctx, argv[optIndex], tab[i].atom);
+        JS_SetProperty(ctx, desc, tab[i].atom, value);
       }
-      JS_FreeValue(ctx, value);
-    };
-    readOptNumber("density", record.desc.density);
-    readOptNumber("friction", record.desc.friction);
-    readOptNumber("restitution", record.desc.restitution);
-    JSValue layersVal = JS_GetPropertyStr(ctx, options, "collisionLayers");
-    std::uint32_t layers = 0;
-    if (readUint(ctx, layersVal, layers) && layers <= 65535) {
-      record.desc.collisionLayers = static_cast<std::uint16_t>(layers);
+      JS_FreePropertyEnum(ctx, tab, len);
     }
-    JS_FreeValue(ctx, layersVal);
-    JSValue ttlVal = JS_GetPropertyStr(ctx, options, "ttl");
-    double ttl = 0.0;
-    if (readNumber(ctx, ttlVal, ttl) && ttl > 0.0) {
-      record.lifetime.enabled = true;
-      record.lifetime.duration = static_cast<float>(ttl);
-      record.lifetime.remaining = static_cast<float>(ttl);
-    }
-    JS_FreeValue(ctx, ttlVal);
   }
-  const std::uint32_t id = world->spawnBody(record);
-  if (id == 0) {
-    return JS_NULL;
+  JSValue created = spawnFromDescription(ctx, desc);
+  JS_FreeValue(ctx, desc);
+  return created;
+}
+
+JSValue emitterTemplateGet(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic) {
+  (void)argc;
+  (void)argv;
+  (void)magic;
+  if (!chargeApi(ctx)) {
+    return JS_EXCEPTION;
   }
-  impl->creates += 1;
-  if (!JS_IsUndefined(options)) {
-    JSValue scriptVal = JS_GetPropertyStr(ctx, options, "scriptId");
-    std::uint32_t scriptId = 0;
-    if (readUint(ctx, scriptVal, scriptId) && scriptId != 0) {
-      std::string error;
-      world->bindScript(ScriptOwnerKind::Body, id, scriptId, true, error);
-    }
-    JS_FreeValue(ctx, scriptVal);
+  PhysicsWorld* world = worldOf(ctx);
+  std::uint32_t gen = 0;
+  const std::uint32_t id = thisId(ctx, thisVal, gen);
+  const EmitterRecord* emitter = world ? world->findEmitter(id) : nullptr;
+  if (!emitter || world->emitterGeneration(id) != gen) {
+    return JS_UNDEFINED;
   }
-  return makeOwner(ctx, ScriptOwnerKind::Body, id);
+  SceneBodyRecord record;
+  record.desc.shape = emitter->templ.shape;
+  record.desc.kind = emitter->templ.kind;
+  record.desc.color = emitter->templ.color;
+  record.desc.radius = emitter->templ.radius;
+  record.desc.halfWidth = emitter->templ.halfWidth;
+  record.desc.halfHeight = emitter->templ.halfHeight;
+  record.desc.vertices = emitter->templ.vertices;
+  record.desc.showBorder = emitter->templ.showBorder;
+  record.desc.text = emitter->templ.text;
+  record.desc.density = emitter->templ.density;
+  record.desc.friction = emitter->templ.friction;
+  record.desc.restitution = emitter->templ.restitution;
+  record.desc.limitRotation = emitter->templ.limitRotation;
+  record.desc.collisionLayers = emitter->templ.collisionLayers;
+  FigureStaticDesc figure;
+  figure.sensor = emitter->templ.sensor;
+  figure.contactEvents = emitter->templ.contactEvents;
+  record.figures.push_back(figure);
+  return recordToDescription(ctx, record, emitter->templ.bodyScriptId, emitter->templ.bodyScriptEnabled, emitter->templ.figureScriptId,
+                             emitter->templ.figureScriptEnabled);
+}
+
+JSValue emitterTemplateSet(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic) {
+  (void)magic;
+  if (!chargeApi(ctx)) {
+    return JS_EXCEPTION;
+  }
+  if (rejectOnEmitMutation(ctx)) {
+    return JS_EXCEPTION;
+  }
+  PhysicsWorld* world = worldOf(ctx);
+  std::uint32_t gen = 0;
+  const std::uint32_t id = thisId(ctx, thisVal, gen);
+  if (!world || !world->findEmitter(id) || world->emitterGeneration(id) != gen) {
+    return JS_UNDEFINED;
+  }
+  if (argc < 1) {
+    return JS_ThrowTypeError(ctx, "template requires a description");
+  }
+  SceneBodyRecord record;
+  std::uint32_t bodyScriptId = 0;
+  std::uint32_t figureScriptId = 0;
+  bool bodyEnabled = true;
+  bool figureEnabled = true;
+  std::string error;
+  if (!parseBodyDescription(ctx, argv[0], world, record, bodyScriptId, bodyEnabled, figureScriptId, figureEnabled, error)) {
+    return JS_ThrowTypeError(ctx, "%s", error.c_str());
+  }
+  EmitterTemplate templ;
+  templ.shape = record.desc.shape;
+  templ.kind = record.desc.kind;
+  templ.color = record.desc.color;
+  templ.radius = record.desc.radius;
+  templ.halfWidth = record.desc.halfWidth;
+  templ.halfHeight = record.desc.halfHeight;
+  templ.vertices = record.desc.vertices;
+  templ.showBorder = record.desc.showBorder;
+  templ.text = record.desc.text;
+  templ.density = record.desc.density;
+  templ.friction = record.desc.friction;
+  templ.restitution = record.desc.restitution;
+  templ.limitRotation = record.desc.limitRotation;
+  templ.collisionLayers = record.desc.collisionLayers;
+  templ.sensor = !record.figures.empty() && record.figures[0].sensor;
+  templ.contactEvents = !record.figures.empty() && record.figures[0].contactEvents;
+  templ.bodyScriptId = bodyScriptId;
+  templ.bodyScriptEnabled = bodyEnabled;
+  templ.figureScriptId = figureScriptId;
+  templ.figureScriptEnabled = figureEnabled;
+  if (!world->setEmitterTemplate(id, templ, error)) {
+    return JS_ThrowTypeError(ctx, "%s", error.c_str());
+  }
+  return JS_UNDEFINED;
 }
 
 JSValue sceneDestroy(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv) {
   (void)thisVal;
   if (!chargeApi(ctx)) {
+    return JS_EXCEPTION;
+  }
+  if (rejectOnEmitMutation(ctx)) {
     return JS_EXCEPTION;
   }
   PhysicsWorld* world = worldOf(ctx);
@@ -880,7 +1657,8 @@ std::string wrapSource(const std::string& source) {
       "onSensorEnter: typeof onSensorEnter === 'function' ? onSensorEnter : undefined,\n"
       "onSensorExit: typeof onSensorExit === 'function' ? onSensorExit : undefined,\n"
       "onContactBegin: typeof onContactBegin === 'function' ? onContactBegin : undefined,\n"
-      "onContactEnd: typeof onContactEnd === 'function' ? onContactEnd : undefined\n"
+      "onContactEnd: typeof onContactEnd === 'function' ? onContactEnd : undefined,\n"
+      "onEmit: typeof onEmit === 'function' ? onEmit : undefined\n"
       "};\n})";
   return wrapped;
 }
@@ -894,6 +1672,7 @@ void freeCompiled(JSContext* ctx, ScriptRuntime::Impl::Compiled& compiled) {
   JS_FreeValue(ctx, compiled.onSensorExit);
   JS_FreeValue(ctx, compiled.onContactBegin);
   JS_FreeValue(ctx, compiled.onContactEnd);
+  JS_FreeValue(ctx, compiled.onEmit);
   compiled = {};
 }
 
@@ -912,6 +1691,9 @@ JSValue handlerOf(const ScriptRuntime::Impl::Compiled& compiled, const char* nam
   }
   if (std::strcmp(name, "onContactBegin") == 0) {
     return compiled.onContactBegin;
+  }
+  if (std::strcmp(name, "onEmit") == 0) {
+    return compiled.onEmit;
   }
   return compiled.onContactEnd;
 }
@@ -1034,6 +1816,8 @@ void ScriptRuntime::ensureEngine() {
                             JS_PROP_ENUMERABLE);
   JS_DefinePropertyValueStr(impl_->ctx, impl_->sceneObj, "createBox",
                             JS_NewCFunctionMagic(impl_->ctx, sceneCreate, "createBox", 5, JS_CFUNC_generic_magic, 2),
+                            JS_PROP_ENUMERABLE);
+  JS_DefinePropertyValueStr(impl_->ctx, impl_->sceneObj, "createBody", JS_NewCFunction(impl_->ctx, sceneCreateBody, "createBody", 1),
                             JS_PROP_ENUMERABLE);
   JS_DefinePropertyValueStr(impl_->ctx, impl_->sceneObj, "destroy", JS_NewCFunction(impl_->ctx, sceneDestroy, "destroy", 1),
                             JS_PROP_ENUMERABLE);
@@ -1163,6 +1947,7 @@ bool ScriptRuntime::initializeScript(Impl& impl, std::uint32_t scriptId) {
   compiled.onSensorExit = JS_GetPropertyStr(impl.ctx, handlers, "onSensorExit");
   compiled.onContactBegin = JS_GetPropertyStr(impl.ctx, handlers, "onContactBegin");
   compiled.onContactEnd = JS_GetPropertyStr(impl.ctx, handlers, "onContactEnd");
+  compiled.onEmit = JS_GetPropertyStr(impl.ctx, handlers, "onEmit");
   compiled.initialized = true;
   return true;
 }
@@ -1182,13 +1967,14 @@ bool ScriptRuntime::applyCatalog(const ScriptCatalog& catalog, std::string& erro
       return false;
     }
   }
-  if (catalog.scripts.empty() && catalog.bindings.empty()) {
+  if (catalog.scripts.empty() && catalog.bindings.empty() && catalog.globals.empty()) {
     if (impl_->ctx) {
       reset();
     }
     return true;
   }
   ensureEngine();
+  seedDeclaredGlobals(true);
   std::unordered_set<std::uint32_t> live;
   for (const ScriptResource& script : catalog.scripts) {
     live.insert(script.id);
@@ -1348,6 +2134,56 @@ void ScriptRuntime::pruneInstances() {
   }
 }
 
+void ScriptRuntime::beginHostCall() {
+  if (!impl_) {
+    return;
+  }
+  if (Clock::now() > impl_->stepDeadline) {
+    impl_->apiCalls = 0;
+    impl_->creates = 0;
+    impl_->logsThisStep = 0;
+    impl_->stepDeadline = Clock::now() + std::chrono::microseconds(kScriptStepBudgetUs);
+  }
+}
+
+void ScriptRuntime::beginPausedHostCall() {
+  beginHostCall();
+}
+
+void ScriptRuntime::seedDeclaredGlobals(bool onlyMissing) {
+  if (!world_) {
+    return;
+  }
+  ensureEngine();
+  std::unordered_set<std::string> live;
+  for (const ScriptGlobalDecl& decl : world_->scriptCatalog().globals) {
+    live.insert(decl.name);
+    JSValue existing = JS_GetPropertyStr(impl_->ctx, impl_->globalObj, decl.name.c_str());
+    const bool missing = JS_IsUndefined(existing);
+    JS_FreeValue(impl_->ctx, existing);
+    impl_->declaredGlobals.insert(decl.name);
+    if (onlyMissing && !missing) {
+      continue;
+    }
+    if (decl.type == "null") {
+      JS_SetPropertyStr(impl_->ctx, impl_->globalObj, decl.name.c_str(), JS_NULL);
+    } else if (decl.type == "boolean") {
+      JS_SetPropertyStr(impl_->ctx, impl_->globalObj, decl.name.c_str(), JS_NewBool(impl_->ctx, decl.value == "true"));
+    } else if (decl.type == "number") {
+      JS_SetPropertyStr(impl_->ctx, impl_->globalObj, decl.name.c_str(), JS_NewFloat64(impl_->ctx, std::strtod(decl.value.c_str(), nullptr)));
+    } else {
+      JS_SetPropertyStr(impl_->ctx, impl_->globalObj, decl.name.c_str(), JS_NewString(impl_->ctx, decl.value.c_str()));
+    }
+  }
+  for (auto it = impl_->declaredGlobals.begin(); it != impl_->declaredGlobals.end();) {
+    if (!live.count(*it)) {
+      it = impl_->declaredGlobals.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
 void ScriptRuntime::beforeStep(const ScriptStepClock& clock) {
   if (!world_) {
     return;
@@ -1499,6 +2335,38 @@ std::vector<ScriptGlobalField> ScriptRuntime::globalFields() const {
     addBuiltin("hz", std::to_string(impl_->clock.hz));
     addBuiltin("timeScale", std::to_string(impl_->clock.timeScale));
   }
+  std::unordered_set<std::string> seen;
+  if (world_) {
+    for (const ScriptGlobalDecl& decl : world_->scriptCatalog().globals) {
+      ScriptGlobalField field;
+      field.name = decl.name;
+      field.type = decl.type;
+      field.value = decl.value;
+      field.declared = true;
+      field.initial = decl.value;
+      if (impl_ && impl_->ctx && !JS_IsUndefined(impl_->globalObj)) {
+        JSValue value = JS_GetPropertyStr(impl_->ctx, impl_->globalObj, decl.name.c_str());
+        if (!JS_IsUndefined(value)) {
+          if (JS_IsNull(value)) {
+            field.type = "null";
+            field.value = "null";
+          } else if (JS_IsNumber(value)) {
+            field.type = "number";
+            field.value = jsToString(impl_->ctx, value);
+          } else if (JS_IsBool(value)) {
+            field.type = "boolean";
+            field.value = JS_ToBool(impl_->ctx, value) ? "true" : "false";
+          } else if (JS_IsString(value)) {
+            field.type = "string";
+            field.value = jsToString(impl_->ctx, value);
+          }
+        }
+        JS_FreeValue(impl_->ctx, value);
+      }
+      seen.insert(decl.name);
+      fields.push_back(field);
+    }
+  }
   if (!impl_ || !impl_->ctx || JS_IsUndefined(impl_->globalObj)) {
     return fields;
   }
@@ -1514,23 +2382,28 @@ std::vector<ScriptGlobalField> ScriptRuntime::globalFields() const {
     }
     const std::string key = name;
     JS_FreeCString(impl_->ctx, name);
-    if (key == "tick" || key == "dt" || key == "time" || key == "hz" || key == "timeScale") {
+    if (key == "tick" || key == "dt" || key == "time" || key == "hz" || key == "timeScale" || seen.count(key)) {
       continue;
     }
     JSValue value = JS_GetProperty(impl_->ctx, impl_->globalObj, tab[i].atom);
     ScriptGlobalField field;
     field.name = key;
-    if (JS_IsNumber(value)) {
+    if (JS_IsNull(value)) {
+      field.type = "null";
+      field.value = "null";
+    } else if (JS_IsNumber(value)) {
       field.type = "number";
+      field.value = jsToString(impl_->ctx, value);
     } else if (JS_IsBool(value)) {
       field.type = "boolean";
+      field.value = JS_ToBool(impl_->ctx, value) ? "true" : "false";
     } else if (JS_IsString(value)) {
       field.type = "string";
+      field.value = jsToString(impl_->ctx, value);
     } else {
       JS_FreeValue(impl_->ctx, value);
       continue;
     }
-    field.value = jsToString(impl_->ctx, value);
     JS_FreeValue(impl_->ctx, value);
     fields.push_back(field);
   }
@@ -1545,6 +2418,10 @@ bool ScriptRuntime::setGlobalField(const std::string& name, const std::string& v
     return false;
   }
   ensureEngine();
+  if (value == "null") {
+    JS_SetPropertyStr(impl_->ctx, impl_->globalObj, name.c_str(), JS_NULL);
+    return true;
+  }
   if (value == "true" || value == "false") {
     JS_SetPropertyStr(impl_->ctx, impl_->globalObj, name.c_str(), JS_NewBool(impl_->ctx, value == "true"));
     return true;
@@ -1557,6 +2434,138 @@ bool ScriptRuntime::setGlobalField(const std::string& name, const std::string& v
   }
   JS_SetPropertyStr(impl_->ctx, impl_->globalObj, name.c_str(), JS_NewString(impl_->ctx, value.c_str()));
   return true;
+}
+
+ScriptRuntime::EmitPrepare ScriptRuntime::prepareEmit(const EmitterRecord& emitter, SceneBodyRecord& record, std::uint32_t& bodyScriptId,
+                                                     bool& bodyScriptEnabled, std::uint32_t& figureScriptId, bool& figureScriptEnabled,
+                                                     std::string& error) {
+  error.clear();
+  if (!permitted_ || !world_) {
+    return EmitPrepare::UseDraft;
+  }
+  const ScriptBinding* binding = world_->findBinding(ScriptOwnerKind::Emitter, emitter.id);
+  if (!binding || !binding->enabled) {
+    return EmitPrepare::UseDraft;
+  }
+  auto cit = impl_->compiled.find(binding->scriptId);
+  if (cit == impl_->compiled.end() || !cit->second.compiledOk || cit->second.source.find("onEmit") == std::string::npos) {
+    return EmitPrepare::UseDraft;
+  }
+  if (inOnEmit_) {
+    error = "Рекурсивный onEmit запрещён.";
+    return EmitPrepare::Failed;
+  }
+  beginHostCall();
+  ensureEngine();
+  if (!initializeScript(*impl_, binding->scriptId)) {
+    error = "Не удалось инициализировать скрипт генератора.";
+    disableInstance(ScriptOwnerKind::Emitter, emitter.id, error, 0);
+    return EmitPrepare::Failed;
+  }
+  Impl::Compiled& compiled = impl_->compiled[binding->scriptId];
+  if (!JS_IsFunction(impl_->ctx, compiled.onEmit)) {
+    return EmitPrepare::UseDraft;
+  }
+  Impl::Instance& instance = impl_->instances[bindingKey(ScriptOwnerKind::Emitter, emitter.id)];
+  if (instance.disabled) {
+    return EmitPrepare::UseDraft;
+  }
+  JSValue owner = makeOwner(impl_->ctx, ScriptOwnerKind::Emitter, emitter.id);
+  if (!instance.started) {
+    invoke(binding->scriptId, ScriptOwnerKind::Emitter, emitter.id, "onStart", owner, JS_UNDEFINED);
+    instance.started = true;
+  }
+  if (instance.disabled) {
+    JS_FreeValue(impl_->ctx, owner);
+    error = "Привязка генератора отключена.";
+    return EmitPrepare::Failed;
+  }
+  if (JS_IsUndefined(instance.state)) {
+    instance.state = JS_NewObject(impl_->ctx);
+  }
+  JSValue draft = recordToDescription(impl_->ctx, record, bodyScriptId, bodyScriptEnabled, figureScriptId, figureScriptEnabled);
+  impl_->handlerDeadline = Clock::now() + std::chrono::microseconds(kScriptHandlerBudgetUs);
+  impl_->interrupted = false;
+  impl_->currentScriptId = binding->scriptId;
+  impl_->currentScriptName = compiled.name;
+  impl_->currentOwnerKind = ScriptOwnerKind::Emitter;
+  impl_->currentOwnerId = emitter.id;
+  JSValue args[3] = {owner, draft, instance.state};
+  inOnEmit_ = true;
+  impl_->inOnEmit = true;
+  const auto begin = Clock::now();
+  JSValue result = JS_Call(impl_->ctx, compiled.onEmit, JS_UNDEFINED, 3, args);
+  impl_->inOnEmit = false;
+  inOnEmit_ = false;
+  impl_->dispatchCount += 1;
+  impl_->dispatchMs += std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
+  JS_FreeValue(impl_->ctx, owner);
+  if (JS_IsException(result)) {
+    int line = 0;
+    error = takeException(impl_->ctx, line);
+    disableInstance(ScriptOwnerKind::Emitter, emitter.id, error, line);
+    JS_FreeValue(impl_->ctx, result);
+    JS_FreeValue(impl_->ctx, draft);
+    return EmitPrepare::Failed;
+  }
+  if (JS_IsNull(result)) {
+    JS_FreeValue(impl_->ctx, result);
+    JS_FreeValue(impl_->ctx, draft);
+    return EmitPrepare::Skip;
+  }
+  JSValue source = draft;
+  JSValue merged = JS_UNDEFINED;
+  if (!JS_IsUndefined(result)) {
+    if (!JS_IsObject(result)) {
+      error = "onEmit должен вернуть описание, undefined или null.";
+      disableInstance(ScriptOwnerKind::Emitter, emitter.id, error, 0);
+      JS_FreeValue(impl_->ctx, result);
+      JS_FreeValue(impl_->ctx, draft);
+      return EmitPrepare::Failed;
+    }
+    merged = JS_NewObject(impl_->ctx);
+    JSPropertyEnum* tab = nullptr;
+    uint32_t len = 0;
+    if (JS_GetOwnPropertyNames(impl_->ctx, &tab, &len, draft, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+      for (uint32_t i = 0; i < len; ++i) {
+        JSValue value = JS_GetProperty(impl_->ctx, draft, tab[i].atom);
+        JS_SetProperty(impl_->ctx, merged, tab[i].atom, value);
+      }
+      JS_FreePropertyEnum(impl_->ctx, tab, len);
+    }
+    tab = nullptr;
+    len = 0;
+    if (JS_GetOwnPropertyNames(impl_->ctx, &tab, &len, result, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+      for (uint32_t i = 0; i < len; ++i) {
+        JSValue value = JS_GetProperty(impl_->ctx, result, tab[i].atom);
+        JS_SetProperty(impl_->ctx, merged, tab[i].atom, value);
+      }
+      JS_FreePropertyEnum(impl_->ctx, tab, len);
+    }
+    source = merged;
+  }
+  SceneBodyRecord parsed;
+  std::uint32_t nextBody = bodyScriptId;
+  std::uint32_t nextFigure = figureScriptId;
+  bool nextBodyEnabled = bodyScriptEnabled;
+  bool nextFigureEnabled = figureScriptEnabled;
+  const bool ok = parseBodyDescription(impl_->ctx, source, world_, parsed, nextBody, nextBodyEnabled, nextFigure, nextFigureEnabled, error);
+  if (!JS_IsUndefined(merged)) {
+    JS_FreeValue(impl_->ctx, merged);
+  }
+  JS_FreeValue(impl_->ctx, result);
+  JS_FreeValue(impl_->ctx, draft);
+  if (!ok) {
+    disableInstance(ScriptOwnerKind::Emitter, emitter.id, error, 0);
+    return EmitPrepare::Failed;
+  }
+  parsed.emitterId = emitter.id;
+  record = parsed;
+  bodyScriptId = nextBody;
+  figureScriptId = nextFigure;
+  bodyScriptEnabled = nextBodyEnabled;
+  figureScriptEnabled = nextFigureEnabled;
+  return EmitPrepare::UseDraft;
 }
 
 }  // namespace physim

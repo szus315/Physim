@@ -49,9 +49,16 @@ struct ScriptBinding {
   bool enabled = true;
 };
 
+struct ScriptGlobalDecl {
+  std::string name;
+  std::string type;
+  std::string value;
+};
+
 struct ScriptCatalog {
   std::vector<ScriptResource> scripts;
   std::vector<ScriptBinding> bindings;
+  std::vector<ScriptGlobalDecl> globals;
   std::uint32_t nextScriptId = 1;
 };
 
@@ -88,6 +95,8 @@ struct ScriptGlobalField {
   std::string type;
   std::string value;
   bool builtin = false;
+  bool declared = false;
+  std::string initial;
 };
 
 struct ScriptRuntimeStats {

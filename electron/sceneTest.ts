@@ -843,7 +843,7 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
       name: 'Sensor small',
       camera: { x: 0, y: 6, pixelsPerMeter: 42 },
     });
-    if (sensorDoc.formatVersion !== 5 || sensorDoc.bodies[0]?.figures[0]?.sensor !== true || Math.abs((sensorDoc.bodies[0]?.halfWidth ?? 0) - 0.03125) > 1e-6) {
+    if (sensorDoc.formatVersion !== 6 || sensorDoc.bodies[0]?.figures[0]?.sensor !== true || Math.abs((sensorDoc.bodies[0]?.halfWidth ?? 0) - 0.03125) > 1e-6) {
       throw new Error('sensor flag or small size was not saved');
     }
     const sensorPath = path.join(userData, 'sensor-small.physcene');
@@ -928,6 +928,10 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     scripted.scripts = [{ id: 1, name: 'mover', ownerKind: 'body', source: 'function onStep(body, state) { body.vx = 0; }\n' }];
     scripted.scriptBindings = [{ ownerKind: 'body', ownerId: scripted.bodies[0]?.id ?? 1, scriptId: 1, enabled: true }];
     scripted.nextScriptId = 2;
+    scripted.scriptGlobals = [
+      { name: 'intakeOpen', type: 'boolean', value: 'false' },
+      { name: 'fuelRate', type: 'number', value: '100' },
+    ];
     const scriptedPath = path.join(userData, 'scripts.physcene');
     fs.writeFileSync(scriptedPath, serializeScene(scripted));
     const openedScripts = await session.openFile(scriptedPath);
@@ -942,6 +946,9 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     if (restoredScripts.scripts[0]?.source.indexOf('onStep') < 0 || restoredScripts.scriptBindings[0]?.scriptId !== 1) {
       throw new Error('script source or binding was not restored');
     }
+    if (restoredScripts.scriptGlobals.find((item) => item.name === 'intakeOpen')?.value !== 'false' || restoredScripts.scriptGlobals.find((item) => item.name === 'fuelRate')?.value !== '100') {
+      throw new Error('script globals were not restored');
+    }
     const nativeScripts = native as NativeLike & {
       getScriptState?: () => { permitted: boolean; stats: { dispatchCount: number } };
     };
@@ -953,6 +960,12 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     const rejectedV4 = await session.openFile(v4Path);
     if (rejectedV4.ok) {
       throw new Error('format version 4 was accepted');
+    }
+    const v5Path = path.join(userData, 'old-v5.physcene');
+    fs.writeFileSync(v5Path, serializeScene({ ...scripted, formatVersion: 5 }));
+    const rejectedV5 = await session.openFile(v5Path);
+    if (rejectedV5.ok) {
+      throw new Error('format version 5 was accepted');
     }
     const brokenScripts = cloneDocument(scripted);
     brokenScripts.scriptBindings = [{ ownerKind: 'body', ownerId: 999999, scriptId: 1, enabled: true }];

@@ -1035,6 +1035,10 @@ void PhysicsWorld::step(float dt, int substeps) {
     impl_->mouseCursorY = pendingCursorY_;
   }
 
+  if (!impl_->emitterBudgetFresh) {
+    impl_->emitterSpawnBudget = kEmitterSpawnBudgetPerStep;
+  }
+  impl_->emitterBudgetFresh = false;
   wakeTransmissionGraph();
   impl_->stepEvents.clear();
   b2World_Step(impl_->worldId, dt, substeps);
@@ -1210,6 +1214,43 @@ bool PhysicsWorld::readBodyDynamic(std::uint32_t bodyId, BodyDynamicState& out, 
   out.omega = b2Body_GetAngularVelocity(handle);
   mass = b2Body_GetMass(handle);
   inertia = b2Body_GetRotationalInertia(handle);
+  return true;
+}
+
+bool PhysicsWorld::readBodyDamping(std::uint32_t bodyId, float& linear, float& angular) const {
+  const auto it = impl_->idToIndex.find(bodyId);
+  if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size() || !b2Body_IsValid(impl_->bodies[it->second])) {
+    return false;
+  }
+  linear = b2Body_GetLinearDamping(impl_->bodies[it->second]);
+  angular = b2Body_GetAngularDamping(impl_->bodies[it->second]);
+  return true;
+}
+
+bool PhysicsWorld::setBodyDamping(std::uint32_t bodyId, bool hasLinear, float linear, bool hasAngular, float angular, bool& changed) {
+  changed = false;
+  const auto it = impl_->idToIndex.find(bodyId);
+  if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size() || !b2Body_IsValid(impl_->bodies[it->second])) {
+    return false;
+  }
+  if ((hasLinear && (!std::isfinite(linear) || linear < 0.0f)) || (hasAngular && (!std::isfinite(angular) || angular < 0.0f))) {
+    return false;
+  }
+  const b2BodyId handle = impl_->bodies[it->second];
+  if (hasLinear) {
+    const float current = b2Body_GetLinearDamping(handle);
+    if (std::fabs(current - linear) > 1.0e-8f) {
+      b2Body_SetLinearDamping(handle, linear);
+      changed = true;
+    }
+  }
+  if (hasAngular) {
+    const float current = b2Body_GetAngularDamping(handle);
+    if (std::fabs(current - angular) > 1.0e-8f) {
+      b2Body_SetAngularDamping(handle, angular);
+      changed = true;
+    }
+  }
   return true;
 }
 

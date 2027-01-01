@@ -208,6 +208,19 @@ std::vector<std::uint8_t> encodeStaticScene(
     const std::uint8_t contactEvents = emitter.templ.contactEvents ? 1 : 0;
     appendBytes(out, &sensor, 1);
     appendBytes(out, &contactEvents, 1);
+    const std::uint8_t showBorder = emitter.templ.showBorder ? 1 : 0;
+    appendBytes(out, &showBorder, 1);
+    const std::uint16_t textLen = static_cast<std::uint16_t>(std::min<std::size_t>(emitter.templ.text.size(), 65535));
+    appendBytes(out, &textLen, sizeof(textLen));
+    if (textLen > 0) {
+      appendBytes(out, emitter.templ.text.data(), textLen);
+    }
+    appendBytes(out, &emitter.templ.bodyScriptId, sizeof(emitter.templ.bodyScriptId));
+    const std::uint8_t bodyScriptEnabled = emitter.templ.bodyScriptEnabled ? 1 : 0;
+    appendBytes(out, &bodyScriptEnabled, 1);
+    appendBytes(out, &emitter.templ.figureScriptId, sizeof(emitter.templ.figureScriptId));
+    const std::uint8_t figureScriptEnabled = emitter.templ.figureScriptEnabled ? 1 : 0;
+    appendBytes(out, &figureScriptEnabled, 1);
   }
   return out;
 }

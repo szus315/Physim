@@ -62,6 +62,36 @@ if (!model.applyFrame(null, null, 5, 5, [], [{ id: 7, motorSpeed: 3 }]) || model
 }
 `,
 ]);
+run(process.execPath, [
+  '--experimental-strip-types',
+  '--experimental-loader',
+  './scripts/resolve-ts-ext.mjs',
+  '--no-warnings',
+  '--input-type=module',
+  '-e',
+  `import { completionsAt, lintKnownApi, collectGlobalNames } from './src/renderer/scripts/scriptAssist.ts';
+import { NATIVE_API_NAMES, membersForType } from './src/renderer/scripts/apiCatalog.ts';
+const ctx = { ownerKind: 'body', source: 'function onStep(obj, local) { obj. }', catalogSources: ['global.fuelRate = 1'], declaredGlobals: [{ name: 'intakeOpen', type: 'boolean', value: 'false' }], runtimeGlobals: ['liveFlag'] };
+const afterDot = completionsAt('function onStep(obj, local) { obj.', 'function onStep(obj, local) { obj.'.length, ctx);
+if (!afterDot || !afterDot.options.some((item) => item.label === 'position') || afterDot.options.some((item) => item.label === 'radius')) {
+  throw new Error('body completions missed aliased handler parameter');
+}
+const globals = collectGlobalNames(ctx);
+if (!globals.includes('intakeOpen') || !globals.includes('fuelRate') || !globals.includes('liveFlag') || !globals.includes('dt')) {
+  throw new Error('global completions missed declarations');
+}
+const alias = completionsAt('const b = scene.getBody(1); b.', 'const b = scene.getBody(1); b.'.length, { ...ctx, source: 'const b = scene.getBody(1); b.' });
+if (!alias || !alias.options.some((item) => item.label === 'applyForce')) throw new Error('alias getBody completions failed');
+const unknown = lintKnownApi('function onStep(body, state) { mystery.foo = 1; body.position = { x: 1, y: 2 }; }', 'body');
+if (unknown.some((item) => item.message.includes('mystery'))) throw new Error('unknown JS was blocked');
+const readonly = lintKnownApi('function onStep(body, state) { body.mass = 1; }', 'body');
+if (!readonly.some((item) => item.message.includes('только для чтения'))) throw new Error('readonly write was not diagnosed');
+const joint = membersForType('joint', 'weld').map((item) => item.name);
+if (joint.includes('motorSpeed') || !joint.includes('kind')) throw new Error('weld completions leaked motor fields');
+if (!NATIVE_API_NAMES.body.includes('createBody') && !NATIVE_API_NAMES.scene.includes('createBody')) throw new Error('catalog missing createBody');
+if (!NATIVE_API_NAMES.emitter.includes('liveCount') || !NATIVE_API_NAMES.figure.includes('collisionLayers')) throw new Error('catalog missing emitter/figure API');
+`,
+]);
 
 const liveData = mkdtempSync(path.join(os.tmpdir(), 'physim-editor-live-'));
 const electronBin =

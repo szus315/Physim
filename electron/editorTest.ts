@@ -2591,6 +2591,26 @@ export async function runEditorTest(
         await sleep(50);
         const figureTitle = [...document.querySelectorAll('.menu-item')].some((button) => (button.textContent || '').trim() === 'Фигура');
         if (!figureTitle) return { error: 'selected figure title missing' };
+        const figureWorld = uiMerged.figures[1];
+        const c = Math.cos(uiMerged.angle || 0);
+        const s = Math.sin(uiMerged.angle || 0);
+        const worldOf = (figure) => {
+          const localX = figure.localX || 0;
+          const localY = figure.localY || 0;
+          return toClient(uiMerged.x + c * localX - s * localY, uiMerged.y + s * localX + c * localY, fitted.camera, fitted.rect);
+        };
+        const figurePoint = worldOf(figureWorld);
+        const bodyPoint = worldOf(uiMerged.figures[0]);
+        canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: bodyPoint.x, clientY: bodyPoint.y, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse' }));
+        canvas.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: bodyPoint.x, clientY: bodyPoint.y, button: 0, buttons: 0, pointerId: 1, pointerType: 'mouse' }));
+        await sleep(40);
+        if (window.physimDebug?.selection?.()?.figureId) return { error: 'plain click selected a compound figure' };
+        canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: figurePoint.x, clientY: figurePoint.y, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', altKey: true }));
+        canvas.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: figurePoint.x, clientY: figurePoint.y, button: 0, buttons: 0, pointerId: 1, pointerType: 'mouse', altKey: true }));
+        await sleep(50);
+        if (window.physimDebug?.selection?.()?.figureId !== figureWorld.id) return { error: 'alt click did not select the compound figure' };
+        canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: figurePoint.x, clientY: figurePoint.y, button: 2 }));
+        await sleep(50);
         const splitItem = [...document.querySelectorAll('.menu-item')].find((button) => (button.textContent || '').includes('Разъединить на фигуры'));
         if (!(splitItem instanceof HTMLElement)) return { error: 'split menu item missing' };
         splitItem.click();
@@ -2704,6 +2724,13 @@ export async function runEditorTest(
         await sleep(50);
         const generatorDialog = [...document.querySelectorAll('.float-dialog')].find((dialog) => (dialog.querySelector('strong')?.textContent || '').trim() === 'Генератор');
         if (!(generatorDialog instanceof HTMLElement)) return { error: 'generator dialog missing' };
+        if (![...generatorDialog.querySelectorAll('strong')].some((item) => (item.textContent || '').trim() === 'Шаблон')) return { error: 'generator template block missing' };
+        if (![...generatorDialog.querySelectorAll('button')].some((item) => (item.textContent || '').includes('Редактировать шаблон'))) return { error: 'edit template button missing' };
+        if (![...generatorDialog.querySelectorAll('button')].some((item) => (item.textContent || '').includes('Взять шаблон из объекта сцены'))) return { error: 'pick template button missing' };
+        const editTemplate = [...generatorDialog.querySelectorAll('button')].find((item) => (item.textContent || '').includes('Редактировать шаблон'));
+        if (editTemplate instanceof HTMLElement) editTemplate.click();
+        await sleep(40);
+        if (![...generatorDialog.querySelectorAll('*')].some((item) => (item.textContent || '').includes('Радиус'))) return { error: 'template radius editor missing' };
         const cameraAfter = window.physimDebug?.camera?.();
         if (!cameraAfter || Math.abs(cameraAfter.x - fitted.x) > 1e-4 || Math.abs(cameraAfter.y - fitted.y) > 1e-4) {
           return { error: 'generator placement moved the camera' };
@@ -2794,6 +2821,7 @@ export async function runEditorTest(
           nextScriptId: sceneId + 1,
           scripts: [...current.catalog.scripts, sceneScript],
           bindings: [...current.catalog.bindings.filter((binding) => !(binding.ownerKind === 'scene' && binding.ownerId === 0)), { ownerKind: 'scene', ownerId: 0, scriptId: sceneId, enabled: true }],
+          globals: current.catalog.globals ?? [],
         }, current.sceneEpoch);
         if (!applied.ok) return { error: applied.error || 'scene script assign failed' };
         dialog.querySelector('button[title="Закрыть"]')?.click();
@@ -2814,6 +2842,61 @@ export async function runEditorTest(
         if (cameraBefore && cameraFromProps && (Math.abs(cameraFromProps.x - cameraBefore.x) > 1e-4 || Math.abs(cameraFromProps.y - cameraBefore.y) > 1e-4 || Math.abs(cameraFromProps.pixelsPerMeter - cameraBefore.pixelsPerMeter) > 1e-4)) {
           return { error: 'opening script from properties moved the camera' };
         }
+        const help = reopened.querySelector('button[title="Справка по API"]');
+        if (!(help instanceof HTMLElement)) return { error: 'api help button missing' };
+        help.click();
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        if (!reopened.querySelector('.scripts-help')) return { error: 'api help panel missing' };
+        const globalTab = [...reopened.querySelectorAll('button')].find((item) => item.textContent === 'Global');
+        if (!(globalTab instanceof HTMLElement)) return { error: 'global tab missing' };
+        globalTab.click();
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const addGlobal = [...reopened.querySelectorAll('button')].find((item) => item.textContent === 'Добавить');
+        if (!(addGlobal instanceof HTMLElement)) return { error: 'add global missing' };
+        addGlobal.click();
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const nameInput = reopened.querySelector('.scripts-globalform input');
+        if (!(nameInput instanceof HTMLInputElement)) return { error: 'global name input missing' };
+        const setInput = (input, value) => {
+          const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+          proto?.set?.call(input, value);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        setInput(nameInput, 'intakeOpen');
+        const typeSelect = reopened.querySelector('.scripts-globalform select');
+        if (!(typeSelect instanceof HTMLSelectElement)) return { error: 'global type missing' };
+        typeSelect.value = 'boolean';
+        typeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const valueInput = [...reopened.querySelectorAll('.scripts-globalform input')].at(1);
+        if (valueInput instanceof HTMLInputElement) setInput(valueInput, 'false');
+        const okGlobal = [...reopened.querySelectorAll('.scripts-globalform button')].find((item) => item.textContent === 'OK');
+        if (!(okGlobal instanceof HTMLElement)) return { error: 'global ok missing' };
+        okGlobal.click();
+        await new Promise((resolve) => setTimeout(resolve, 160));
+        const afterGlobal = await window.physim.getScriptState();
+        if (!(afterGlobal.catalog.globals || []).some((item) => item.name === 'intakeOpen' && item.value === 'false')) {
+          return { error: 'declared global was not stored' };
+        }
+        reopened.querySelector('button[title="Справка по API"]')?.click();
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const cmContent = reopened.querySelector('.cm-content');
+        if (!(cmContent instanceof HTMLElement)) return { error: 'script editor content missing' };
+        cmContent.focus();
+        const viewDoc = reopened.querySelector('.cm-editor');
+        if (!viewDoc) return { error: 'codemirror view missing' };
+        document.execCommand('selectAll');
+        document.execCommand('insertText', false, 'function onStart(scene, state) {\\n  scene.');
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        let tooltip = document.querySelector('.cm-tooltip-autocomplete');
+        if (!tooltip) {
+          cmContent.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', ctrlKey: true, bubbles: true }));
+          await new Promise((resolve) => setTimeout(resolve, 120));
+          tooltip = document.querySelector('.cm-tooltip-autocomplete');
+        }
+        if (!tooltip) return { error: 'autocomplete tooltip missing after dot' };
+        const tooltipBg = getComputedStyle(tooltip).backgroundColor;
+        if (tooltipBg === 'rgb(255, 255, 255)') return { error: 'autocomplete tooltip is not dark' };
         reopened.querySelector('button[title="Закрыть"]')?.click();
         document.querySelector('.float-dialog[data-window-id="settings"] button[title="Закрыть"]')?.click();
         return { error: '', ok: true };

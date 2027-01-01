@@ -593,13 +593,34 @@ export function EmitterDialogBody({
   atLimit,
   onPatch,
   onFire,
+  onTemplate,
+  onPickTemplate,
+  pickingTemplate = false,
+  scriptOverride = false,
 }: {
   emitter: StaticEmitter;
   liveCount: number;
   atLimit: boolean;
   onPatch: (patch: Record<string, unknown>) => void;
   onFire: () => void;
+  onTemplate: (template: StaticEmitter['template']) => void;
+  onPickTemplate: () => void;
+  pickingTemplate?: boolean;
+  scriptOverride?: boolean;
 }) {
+  const [editing, setEditing] = useState(false);
+  const [overrideHint, setOverrideHint] = useState(scriptOverride);
+  useEffect(() => {
+    void window.physim.getScriptState().then((scriptState) => {
+      const binding = scriptState.catalog.bindings.find((item) => item.ownerKind === 'emitter' && item.ownerId === emitter.id);
+      const script = binding ? scriptState.catalog.scripts.find((item) => item.id === binding.scriptId) : null;
+      setOverrideHint(Boolean(binding?.enabled && script?.source.includes('onEmit')));
+    });
+  }, [emitter.id, scriptOverride]);
+  const templ = emitter.template;
+  const patchTemplate = (patch: Partial<StaticEmitter['template']>): void => {
+    onTemplate({ ...templ, ...patch, contactEvents: (patch.sensor ?? templ.sensor) ? false : (patch.contactEvents ?? templ.contactEvents) });
+  };
   return (
     <>
       <Checkbox checked={emitter.enabled} onChange={(enabled) => onPatch({ enabled })}>
@@ -626,9 +647,64 @@ export function EmitterDialogBody({
       />
       <PropertyField label="Максимум живых" value={emitter.maxAlive} min={1} max={10000} sliderMin={1} sliderMax={1000} step={1} integer onChange={(maxAlive) => onPatch({ maxAlive })} />
       <p className="hint">Лимит живых экземпляров этого генератора. После удаления или истечения TTL выпуск возобновляется. За шаг все генераторы вместе создают не больше 128 тел.</p>
-      <p className="muted">
-        Шаблон: {emitter.template.shape === 0 ? 'круг' : emitter.template.shape === 1 ? 'прямоугольник' : 'полигон'}
-      </p>
+      <div className="emitter-template">
+        <div className="emitter-template-preview" style={{ background: templ.color }} />
+        <div>
+          <strong>Шаблон</strong>
+          <p className="muted">
+            {templ.shape === 0
+              ? `круг · r ${templ.radius}`
+              : templ.shape === 1
+                ? `прямоугольник · ${templ.halfWidth * 2} × ${templ.halfHeight * 2}`
+                : 'полигон'}
+            {templ.bodyScriptId ? ` · body script ${templ.bodyScriptId}` : ''}
+            {templ.figureScriptId ? ` · figure script ${templ.figureScriptId}` : ''}
+          </p>
+        </div>
+      </div>
+      {overrideHint ? <p className="muted">Шаблон может быть переопределён скриптом</p> : null}
+      <button type="button" onClick={() => setEditing((value) => !value)}>
+        {editing ? 'Скрыть шаблон' : 'Редактировать шаблон'}
+      </button>
+      <button type="button" onClick={onPickTemplate}>
+        {pickingTemplate ? 'Кликните одиночный объект · Esc — отмена' : 'Взять шаблон из объекта сцены'}
+      </button>
+      {editing ? (
+        <>
+          {templ.shape === 0 ? (
+            <PropertyField label="Радиус" unit="м" value={templ.radius} min={MIN_CIRCLE_RADIUS_M} sliderMin={MIN_CIRCLE_RADIUS_M} sliderMax={2} step={0.01} onChange={(radius) => patchTemplate({ radius })} />
+          ) : null}
+          {templ.shape === 1 ? (
+            <>
+              <PropertyField label="Ширина" unit="м" value={templ.halfWidth * 2} min={MIN_CIRCLE_RADIUS_M * 2} sliderMin={0.05} sliderMax={4} step={0.01} onChange={(width) => patchTemplate({ halfWidth: width / 2 })} />
+              <PropertyField label="Высота" unit="м" value={templ.halfHeight * 2} min={MIN_CIRCLE_RADIUS_M * 2} sliderMin={0.05} sliderMax={4} step={0.01} onChange={(height) => patchTemplate({ halfHeight: height / 2 })} />
+            </>
+          ) : null}
+          {templ.shape === 2 ? <p className="muted">Вершины полигона в этом окне не редактируются.</p> : null}
+          <PropertyField label="Плотность" value={templ.density} min={0.001} sliderMin={0.1} sliderMax={8} step={0.1} onChange={(density) => patchTemplate({ density })} />
+          <PropertyField label="Трение" value={templ.friction} min={0} sliderMin={0} sliderMax={1} step={0.05} onChange={(friction) => patchTemplate({ friction })} />
+          <PropertyField label="Восстановление" value={templ.restitution} min={0} sliderMin={0} sliderMax={1} step={0.05} onChange={(restitution) => patchTemplate({ restitution })} />
+          <PropertyField label="Слои" value={templ.collisionLayers} min={0} max={65535} sliderMin={0} sliderMax={16} step={1} integer onChange={(collisionLayers) => patchTemplate({ collisionLayers })} />
+          <Checkbox checked={templ.limitRotation} onChange={(limitRotation) => patchTemplate({ limitRotation })}>
+            Ограничивать вращение круга
+          </Checkbox>
+          <Checkbox checked={templ.showBorder ?? true} onChange={(showBorder) => patchTemplate({ showBorder })}>
+            Обводка
+          </Checkbox>
+          <Checkbox checked={templ.sensor} onChange={(sensor) => patchTemplate({ sensor, contactEvents: sensor ? false : templ.contactEvents })}>
+            Сенсор
+          </Checkbox>
+          <Checkbox checked={templ.contactEvents} onChange={(contactEvents) => patchTemplate({ contactEvents })}>
+            События столкновений
+          </Checkbox>
+          <label className="field">
+            Текст
+            <input value={templ.text ?? ''} onChange={(event) => patchTemplate({ text: event.target.value })} />
+          </label>
+          <PropertyField label="Скрипт тела" value={templ.bodyScriptId ?? 0} min={0} sliderMin={0} sliderMax={20} step={1} integer onChange={(bodyScriptId) => patchTemplate({ bodyScriptId })} />
+          <PropertyField label="Скрипт фигуры" value={templ.figureScriptId ?? 0} min={0} sliderMin={0} sliderMax={20} step={1} integer onChange={(figureScriptId) => patchTemplate({ figureScriptId })} />
+        </>
+      ) : null}
       <p className="muted">Живых экземпляров: {liveCount}{atLimit ? ' · лимит достигнут' : ''}</p>
       <button type="button" onClick={onFire}>
         Создать один раз

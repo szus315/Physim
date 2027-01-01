@@ -12,6 +12,8 @@
 
 namespace physim {
 
+class ScriptRuntime;
+
 // Thin Box2D 3.2 wrapper. The world is owned by a single simulation thread.
 class PhysicsWorld {
  public:
@@ -89,6 +91,8 @@ class PhysicsWorld {
   bool applyTorque(std::uint32_t bodyId, float torque);
   bool applyAngularImpulse(std::uint32_t bodyId, float impulse);
   bool readBodyDynamic(std::uint32_t bodyId, BodyDynamicState& out, float& mass, float& inertia) const;
+  bool readBodyDamping(std::uint32_t bodyId, float& linear, float& angular) const;
+  bool setBodyDamping(std::uint32_t bodyId, bool hasLinear, float linear, bool hasAngular, float angular, bool& changed);
   void setLinearVelocity(std::uint32_t bodyId, float vx, float vy);
 
   void captureDynamicState(std::vector<BodyDynamicState>& out) const;
@@ -135,6 +139,9 @@ class PhysicsWorld {
   const EmitterRecord* findEmitter(std::uint32_t id) const;
   std::vector<EmitterRecord> emitters() const;
   void copyEmitterRuntime(std::vector<EmitterRuntime>& out) const;
+  int emitterLiveCount(std::uint32_t id) const;
+  void resetEmitterSpawnBudget();
+  int remainingEmitterSpawnBudget() const;
   bool destroyBodies(const std::vector<std::uint32_t>& bodyIds);
   bool scaleBodyMass(std::uint32_t bodyId, float mass, bool& changed);
   void refreshStaticMaterials();
@@ -155,6 +162,9 @@ class PhysicsWorld {
 
   const ScriptCatalog& scriptCatalog() const { return scripts_; }
   ScriptCatalog& scriptCatalog() { return scripts_; }
+  void setScriptRuntime(ScriptRuntime* runtime) { scriptRuntime_ = runtime; }
+  ScriptRuntime* scriptRuntime() const { return scriptRuntime_; }
+  bool setEmitterTemplate(std::uint32_t emitterId, const EmitterTemplate& templ, std::string& error);
   bool setScriptCatalog(const ScriptCatalog& catalog, std::string& error);
   bool bindScript(ScriptOwnerKind ownerKind, std::uint32_t ownerId, std::uint32_t scriptId, bool enabled, std::string& error);
   bool unbindScript(ScriptOwnerKind ownerKind, std::uint32_t ownerId);
@@ -281,6 +291,7 @@ class PhysicsWorld {
   float pendingCursorX_ = 0.0f;
   float pendingCursorY_ = 0.0f;
   ScriptCatalog scripts_{};
+  ScriptRuntime* scriptRuntime_ = nullptr;
 };
 
 }  // namespace physim

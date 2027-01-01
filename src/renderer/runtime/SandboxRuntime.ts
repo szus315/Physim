@@ -109,7 +109,11 @@ export class SandboxRuntime {
         void this.editor.deleteSelected();
       },
       onEscape: () => {
-        if (this.editor.preview || this.editor.tool !== 'drag') {
+        if (this.editor.pendingEmitterTemplateTarget !== null) {
+          this.editor.pendingEmitterTemplateTarget = null;
+        } else if (this.editor.selectedFigureId !== null) {
+          this.editor.selectFigure(null);
+        } else if (this.editor.preview || this.editor.tool !== 'drag') {
           this.editor.cancelAction();
         } else {
           this.editor.clearSelection();

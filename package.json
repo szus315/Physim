@@ -35,6 +35,7 @@
     "benchmark:research-quick": "node scripts/run-benchmark.mjs --research-quick"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
     "@codemirror/lang-javascript": "6.2.5",
     "@codemirror/lint": "6.9.7",
     "@codemirror/search": "6.7.1",

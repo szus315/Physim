@@ -26,9 +26,22 @@ const electronBin =
   process.platform === 'win32'
     ? path.join(root, 'node_modules', 'electron', 'dist', 'electron.exe')
     : path.join(root, 'node_modules', '.bin', 'electron');
+const autotestEnv = { ...env, PHYSIM_AUTOTEST: '1' };
+for (const key of [
+  'PHYSIM_EDITOR_TEST',
+  'PHYSIM_SCENE_TEST',
+  'PHYSIM_SESSION_TEST',
+  'PHYSIM_EDITOR_PERF',
+  'PHYSIM_IDLE_PERF',
+  'PHYSIM_RENDER_BENCH',
+  'PHYSIM_RENDER_COORDS_TEST',
+  'PHYSIM_VISUAL',
+]) {
+  delete autotestEnv[key];
+}
 const live = spawnSync(electronBin, ['.'], {
   cwd: root,
-  env: { ...env, PHYSIM_AUTOTEST: '1' },
+  env: autotestEnv,
   encoding: 'utf8',
   timeout: 30000,
 });

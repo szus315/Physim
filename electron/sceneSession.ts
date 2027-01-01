@@ -397,6 +397,7 @@ export class SceneSession {
       scripts: document.scripts,
       scriptBindings: document.scriptBindings,
       nextScriptId: document.nextScriptId,
+      scriptGlobals: document.scriptGlobals,
     });
   }
 

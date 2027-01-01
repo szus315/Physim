@@ -1,5 +1,6 @@
 #pragma once
 
+#include "physim/scene_capture.hpp"
 #include "physim/script_types.hpp"
 #include "physim/types.hpp"
 
@@ -42,6 +43,11 @@ class ScriptRuntime {
   void beforeStep(const ScriptStepClock& clock);
   void afterEvents(const ScriptStepClock& clock);
   void pruneInstances();
+  void beginPausedHostCall();
+  enum class EmitPrepare { UseDraft, Skip, Failed };
+  EmitPrepare prepareEmit(const EmitterRecord& emitter, SceneBodyRecord& record, std::uint32_t& bodyScriptId, bool& bodyScriptEnabled,
+                          std::uint32_t& figureScriptId, bool& figureScriptEnabled, std::string& error);
+  bool inOnEmit() const { return inOnEmit_; }
 
   bool hasActiveHandlers() const;
   ScriptRuntimeStats stats() const;
@@ -66,10 +72,13 @@ class ScriptRuntime {
   bool invoke(std::uint32_t scriptId, ScriptOwnerKind kind, std::uint32_t ownerId, const char* handler, JSValue owner,
               JSValue event);
   void dispatchPhase(const char* startName, const char* stepName);
+  void seedDeclaredGlobals(bool onlyMissing);
+  void beginHostCall();
 
   Impl* impl_ = nullptr;
   PhysicsWorld* world_ = nullptr;
   bool permitted_ = false;
+  bool inOnEmit_ = false;
   std::uint32_t sceneEpoch_ = 0;
   std::vector<ScriptLogEntry> logs_;
   std::vector<ScriptProblem> problems_;

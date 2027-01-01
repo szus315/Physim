@@ -737,6 +737,16 @@ Napi::Object captureToJs(Napi::Env env, const physim::SceneCapture& capture) {
     bindings.Set(i, item);
   }
   scripts.Set("bindings", bindings);
+  Napi::Array globals = Napi::Array::New(env, capture.scripts.globals.size());
+  for (std::size_t i = 0; i < capture.scripts.globals.size(); ++i) {
+    const physim::ScriptGlobalDecl& decl = capture.scripts.globals[i];
+    Napi::Object item = Napi::Object::New(env);
+    item.Set("name", decl.name);
+    item.Set("type", decl.type);
+    item.Set("value", decl.value);
+    globals.Set(i, item);
+  }
+  scripts.Set("globals", globals);
   root.Set("scripts", scripts);
   return root;
 }
@@ -1236,6 +1246,28 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
         capture.scripts.bindings.push_back(binding);
       }
     }
+    if (scripts.Has("globals")) {
+      if (!scripts.Get("globals").IsArray()) {
+        return false;
+      }
+      const Napi::Array globals = scripts.Get("globals").As<Napi::Array>();
+      for (std::uint32_t i = 0; i < globals.Length(); ++i) {
+        if (!globals.Get(i).IsObject()) {
+          return false;
+        }
+        const Napi::Object item = globals.Get(i).As<Napi::Object>();
+        if (!item.Has("name") || !item.Get("name").IsString() || !item.Has("type") || !item.Get("type").IsString()) {
+          return false;
+        }
+        physim::ScriptGlobalDecl decl;
+        decl.name = item.Get("name").As<Napi::String>().Utf8Value();
+        decl.type = item.Get("type").As<Napi::String>().Utf8Value();
+        if (item.Has("value") && item.Get("value").IsString()) {
+          decl.value = item.Get("value").As<Napi::String>().Utf8Value();
+        }
+        capture.scripts.globals.push_back(std::move(decl));
+      }
+    }
   }
   return true;
 }
@@ -1663,6 +1695,32 @@ Napi::Value EditorOp(const Napi::CallbackInfo& info) {
       op.emitter.templ.limitRotation = boolField(templ, "limitRotation", true);
       op.emitter.templ.sensor = boolField(templ, "sensor", false);
       op.emitter.templ.contactEvents = op.emitter.templ.sensor ? false : boolField(templ, "contactEvents", false);
+      op.emitter.templ.showBorder = boolField(templ, "showBorder", true);
+      if (templ.Has("text") && templ.Get("text").IsString()) {
+        op.emitter.templ.text = templ.Get("text").As<Napi::String>().Utf8Value();
+      }
+      if (templ.Has("color") && templ.Get("color").IsObject()) {
+        const Napi::Object color = templ.Get("color").As<Napi::Object>();
+        int r = 200, g = 200, b = 200;
+        intField(color, "r", 200, r);
+        intField(color, "g", 200, g);
+        intField(color, "b", 200, b);
+        op.emitter.templ.color.r = static_cast<std::uint8_t>(std::max(0, std::min(255, r)));
+        op.emitter.templ.color.g = static_cast<std::uint8_t>(std::max(0, std::min(255, g)));
+        op.emitter.templ.color.b = static_cast<std::uint8_t>(std::max(0, std::min(255, b)));
+      }
+      int layers = 1;
+      if (intField(templ, "collisionLayers", 1, layers) && layers >= 0 && layers <= 65535) {
+        op.emitter.templ.collisionLayers = static_cast<std::uint16_t>(layers);
+      }
+      if (templ.Has("bodyScriptId") && !readUint32(templ.Get("bodyScriptId"), op.emitter.templ.bodyScriptId)) {
+        return out;
+      }
+      op.emitter.templ.bodyScriptEnabled = boolField(templ, "bodyScriptEnabled", true);
+      if (templ.Has("figureScriptId") && !readUint32(templ.Get("figureScriptId"), op.emitter.templ.figureScriptId)) {
+        return out;
+      }
+      op.emitter.templ.figureScriptEnabled = boolField(templ, "figureScriptEnabled", true);
       if (templ.Has("vertices") && templ.Get("vertices").IsArray()) {
         const Napi::Array vertices = templ.Get("vertices").As<Napi::Array>();
         for (std::uint32_t v = 0; v < vertices.Length(); ++v) {
@@ -1895,6 +1953,28 @@ bool catalogFromJs(const Napi::Object& root, physim::ScriptCatalog& catalog) {
     binding.enabled = boolField(item, "enabled", true);
     catalog.bindings.push_back(binding);
   }
+  if (root.Has("globals")) {
+    if (!root.Get("globals").IsArray()) {
+      return false;
+    }
+    const Napi::Array globals = root.Get("globals").As<Napi::Array>();
+    for (std::uint32_t i = 0; i < globals.Length(); ++i) {
+      if (!globals.Get(i).IsObject()) {
+        return false;
+      }
+      const Napi::Object item = globals.Get(i).As<Napi::Object>();
+      if (!item.Has("name") || !item.Get("name").IsString() || !item.Has("type") || !item.Get("type").IsString()) {
+        return false;
+      }
+      physim::ScriptGlobalDecl decl;
+      decl.name = item.Get("name").As<Napi::String>().Utf8Value();
+      decl.type = item.Get("type").As<Napi::String>().Utf8Value();
+      if (item.Has("value") && item.Get("value").IsString()) {
+        decl.value = item.Get("value").As<Napi::String>().Utf8Value();
+      }
+      catalog.globals.push_back(std::move(decl));
+    }
+  }
   return true;
 }
 
@@ -1923,6 +2003,15 @@ Napi::Object catalogToJs(Napi::Env env, const physim::ScriptCatalog& catalog) {
     bindings.Set(i, item);
   }
   scripts.Set("bindings", bindings);
+  Napi::Array globals = Napi::Array::New(env, catalog.globals.size());
+  for (std::size_t i = 0; i < catalog.globals.size(); ++i) {
+    Napi::Object item = Napi::Object::New(env);
+    item.Set("name", catalog.globals[i].name);
+    item.Set("type", catalog.globals[i].type);
+    item.Set("value", catalog.globals[i].value);
+    globals.Set(i, item);
+  }
+  scripts.Set("globals", globals);
   return scripts;
 }
 
@@ -1969,6 +2058,8 @@ Napi::Value GetScriptState(const Napi::CallbackInfo& info) {
     item.Set("type", state.globals[i].type);
     item.Set("value", state.globals[i].value);
     item.Set("builtin", state.globals[i].builtin);
+    item.Set("declared", state.globals[i].declared);
+    item.Set("initial", state.globals[i].initial);
     globals.Set(i, item);
   }
   out.Set("globals", globals);

@@ -1,5 +1,5 @@
 export const SCENE_FORMAT = 'physcene';
-export const SCENE_FORMAT_VERSION = 5;
+export const SCENE_FORMAT_VERSION = 6;
 export const MIN_CIRCLE_RADIUS = 0.0078125;
 export const MIN_BOX_HALF = 0.0078125;
 
@@ -146,6 +146,13 @@ export interface SceneDocument {
   scripts: SceneScriptDocument[];
   scriptBindings: SceneScriptBindingDocument[];
   nextScriptId: number;
+  scriptGlobals: SceneScriptGlobalDocument[];
+}
+
+export interface SceneScriptGlobalDocument {
+  name: string;
+  type: 'number' | 'boolean' | 'string' | 'null';
+  value: string;
 }
 
 export const SCRIPT_OWNER_KINDS = [
@@ -320,9 +327,11 @@ export interface NativeSceneCapture {
         nextScriptId?: number;
         scripts?: Array<{ id: number; name: string; ownerKind: string; source: string }>;
         bindings?: Array<{ ownerKind: string; ownerId: number; scriptId: number; enabled?: boolean }>;
+        globals?: Array<{ name: string; type: string; value: string }>;
       };
   scriptBindings?: Array<{ ownerKind: string; ownerId: number; scriptId: number; enabled?: boolean }>;
   nextScriptId?: number;
+  scriptGlobals?: Array<{ name: string; type: string; value: string }>;
   joints?: Array<{
     id: number;
     kind: number;
@@ -611,6 +620,7 @@ export function documentFromCapture(
     scripts: nativeScripts(capture).scripts,
     scriptBindings: nativeScripts(capture).bindings,
     nextScriptId: nativeScripts(capture).nextScriptId,
+    scriptGlobals: nativeScripts(capture).globals,
   };
 }
 
@@ -622,10 +632,12 @@ function nativeScripts(capture: NativeSceneCapture): {
   scripts: SceneScriptDocument[];
   bindings: SceneScriptBindingDocument[];
   nextScriptId: number;
+  globals: SceneScriptGlobalDocument[];
 } {
   const raw = capture.scripts;
   const resources = Array.isArray(raw) ? raw : raw?.scripts ?? [];
   const bindings = Array.isArray(raw) ? capture.scriptBindings ?? [] : raw?.bindings ?? capture.scriptBindings ?? [];
+  const rawGlobals = !Array.isArray(raw) && raw?.globals ? raw.globals : capture.scriptGlobals ?? [];
   const scripts: SceneScriptDocument[] = [];
   for (const item of resources) {
     if (!isScriptOwnerKind(item.ownerKind)) {
@@ -646,7 +658,13 @@ function nativeScripts(capture: NativeSceneCapture): {
     });
   }
   const nextScriptId = (!Array.isArray(raw) && raw?.nextScriptId) || capture.nextScriptId || scripts.reduce((max, script) => Math.max(max, script.id + 1), 1);
-  return { scripts, bindings: parsedBindings, nextScriptId };
+  const globals: SceneScriptGlobalDocument[] = [];
+  for (const item of rawGlobals) {
+    if (item.type === 'number' || item.type === 'boolean' || item.type === 'string' || item.type === 'null') {
+      globals.push({ name: item.name, type: item.type, value: item.value ?? '' });
+    }
+  }
+  return { scripts, bindings: parsedBindings, nextScriptId, globals };
 }
 
 export function captureFromDocument(document: SceneDocument): NativeSceneCapture {
@@ -794,6 +812,7 @@ export function captureFromDocument(document: SceneDocument): NativeSceneCapture
       nextScriptId: document.nextScriptId ?? 1,
       scripts: (document.scripts ?? []).map((script) => ({ ...script })),
       bindings: (document.scriptBindings ?? []).map((binding) => ({ ...binding })),
+      globals: (document.scriptGlobals ?? []).map((item) => ({ ...item })),
     },
   };
 }
@@ -1607,6 +1626,39 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
   if (!Number.isInteger(nextScriptId) || nextScriptId <= 0) {
     errors.push('Некорректный nextScriptId.');
   }
+  const scriptGlobals: SceneScriptGlobalDocument[] = [];
+  const globalNames = new Set<string>();
+  const reservedGlobals = new Set(['tick', 'dt', 'time', 'hz', 'timeScale', 'constructor', 'prototype', '__proto__', 'eval', 'arguments', 'undefined', 'NaN', 'Infinity']);
+  if (raw.scriptGlobals !== undefined && !Array.isArray(raw.scriptGlobals)) {
+    errors.push('Поле scriptGlobals должно быть массивом.');
+  } else {
+    for (const item of (raw.scriptGlobals ?? []) as unknown[]) {
+      if (!item || typeof item !== 'object') {
+        errors.push('Повреждённая глобальная переменная.');
+        continue;
+      }
+      const decl = item as Record<string, unknown>;
+      if (typeof decl.name !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(decl.name) || reservedGlobals.has(decl.name) || globalNames.has(decl.name)) {
+        errors.push('Имя глобальной переменной недопустимо или повторяется.');
+        continue;
+      }
+      if (decl.type !== 'number' && decl.type !== 'boolean' && decl.type !== 'string' && decl.type !== 'null') {
+        errors.push(`Глобальная переменная ${decl.name}: неизвестный тип.`);
+        continue;
+      }
+      const value = typeof decl.value === 'string' ? decl.value : '';
+      if (decl.type === 'number' && (!Number.isFinite(Number(value)) || value.trim() === '')) {
+        errors.push(`Глобальная переменная ${decl.name}: ожидается конечное число.`);
+        continue;
+      }
+      if (decl.type === 'boolean' && value !== 'true' && value !== 'false') {
+        errors.push(`Глобальная переменная ${decl.name}: ожидается true или false.`);
+        continue;
+      }
+      globalNames.add(decl.name);
+      scriptGlobals.push({ name: decl.name, type: decl.type, value: decl.type === 'null' ? 'null' : value });
+    }
+  }
   if (errors.length > 0) {
     return { ok: false, error: errors[0] };
   }
@@ -1647,6 +1699,7 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
       scripts,
       scriptBindings,
       nextScriptId,
+      scriptGlobals,
     },
   };
 }

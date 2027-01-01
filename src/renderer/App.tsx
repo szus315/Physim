@@ -6,8 +6,7 @@ import { findBody } from './editor/hitTest';
 import { buildBodyPoseIndex } from './editor/jointPose';
 import { radToRpm } from './editor/jointUnits';
 import { bodyArea, materialMass } from './ui/bodyArea';
-import type { DynamicBody, SnapshotHeader, StaticBody, StaticJoint } from './protocol';
-
+import type { DynamicBody, SnapshotHeader, StaticBody, StaticEmitter, StaticJoint } from './protocol';
 import { SandboxRuntime, type SandboxHudState } from './runtime/SandboxRuntime';
 import { SessionController, type SessionView } from './session/SessionController';
 import { Checkbox } from './ui/Checkbox';
@@ -37,6 +36,14 @@ import { JointDialogBody, jointDialogTitle } from './ui/JointDialog';
 import { ScriptAssign } from './ui/ScriptAssign';
 import { ScriptsPanel, type ScriptsPanelHandle } from './ui/ScriptsPanel';
 import { jointKindName } from './scripts/types';
+
+function nativeEmitterTemplate(template: StaticEmitter['template']): Record<string, unknown> {
+  const match = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(template.color);
+  return {
+    ...template,
+    color: match ? { r: Number(match[1]), g: Number(match[2]), b: Number(match[3]) } : { r: 200, g: 200, b: 200 },
+  };
+}
 
 const defaultParams: SimulationUiParams = {
   physicsHz: 320,
@@ -1925,6 +1932,23 @@ export function App() {
             onFire={() => {
               void runtimeRef.current?.commands.editorOp({ kind: 'fireEmitter', emitterIds: [emitterWindow.id] });
             }}
+            onTemplate={(template) => {
+              const emitter = runtimeRef.current?.scene.staticEmitters.find((item) => item.id === emitterWindow.id);
+              if (!emitter) {
+                return;
+              }
+              void runtimeRef.current?.commands.editorOp({
+                kind: 'emitterTemplate',
+                emitterIds: [emitter.id],
+                emitter: { ...emitter, template: nativeEmitterTemplate(template) },
+              });
+            }}
+            onPickTemplate={() => {
+              if (runtimeRef.current) {
+                runtimeRef.current.editor.pendingEmitterTemplateTarget = emitterWindow.id;
+              }
+            }}
+            pickingTemplate={runtimeRef.current?.editor.pendingEmitterTemplateTarget === emitterWindow.id}
           />
           <ScriptAssign
             ownerKind="emitter"

@@ -1,6 +1,7 @@
 #include "physim/physics_world.hpp"
 
 #include "physim/polygon_geometry.hpp"
+#include "physim/script_runtime.hpp"
 #include "physics_world_impl.hpp"
 
 #include <algorithm>
@@ -436,6 +437,9 @@ bool PhysicsWorld::setEmitterTransform(std::uint32_t id, float x, float y, float
   if (it == impl_->emitters.end() || !finite(x) || !finite(y) || !finite(angle)) {
     return false;
   }
+  if (std::fabs(it->second.x - x) <= 1.0e-8f && std::fabs(it->second.y - y) <= 1.0e-8f && std::fabs(it->second.angle - angle) <= 1.0e-8f) {
+    return true;
+  }
   it->second.x = x;
   it->second.y = y;
   it->second.angle = angle;
@@ -468,8 +472,61 @@ bool PhysicsWorld::setEmitterProperties(std::uint32_t id, const EmitterRecord& p
   } else {
     next.emitIntervalRemaining = it->second.emitIntervalRemaining;
   }
+  if (next.enabled == it->second.enabled && std::fabs(next.rate - it->second.rate) <= 1.0e-9f && next.burst == it->second.burst &&
+      std::fabs(next.speed - it->second.speed) <= 1.0e-9f && std::fabs(next.omega - it->second.omega) <= 1.0e-9f &&
+      next.ttlEnabled == it->second.ttlEnabled && std::fabs(next.ttlSeconds - it->second.ttlSeconds) <= 1.0e-9f &&
+      next.maxAlive == it->second.maxAlive) {
+    changed = false;
+    return true;
+  }
   it->second = next;
   changed = true;
+  impl_->topologyChanged = true;
+  return true;
+}
+
+bool PhysicsWorld::setEmitterTemplate(std::uint32_t emitterId, const EmitterTemplate& templ, std::string& error) {
+  error.clear();
+  auto emitterIt = impl_->emitters.find(emitterId);
+  if (emitterIt == impl_->emitters.end()) {
+    error = "Генератор не найден.";
+    return false;
+  }
+  EmitterRecord probe = emitterIt->second;
+  probe.templ = templ;
+  if (!emitterRecordValid(probe)) {
+    error = "Шаблон генератора недопустим.";
+    return false;
+  }
+  if (templ.bodyScriptId != 0) {
+    const ScriptResource* script = findScript(templ.bodyScriptId);
+    if (!script || script->ownerKind != ScriptOwnerKind::Body) {
+      error = "Шаблон ссылается на несовместимый скрипт тела.";
+      return false;
+    }
+  }
+  if (templ.figureScriptId != 0) {
+    const ScriptResource* script = findScript(templ.figureScriptId);
+    if (!script || script->ownerKind != ScriptOwnerKind::Figure) {
+      error = "Шаблон ссылается на несовместимый скрипт фигуры.";
+      return false;
+    }
+  }
+  const EmitterTemplate& current = emitterIt->second.templ;
+  const bool sameVertices = current.vertices.size() == templ.vertices.size() &&
+                            std::equal(current.vertices.begin(), current.vertices.end(), templ.vertices.begin(),
+                                       [](const Vec2& a, const Vec2& b) { return a.x == b.x && a.y == b.y; });
+  if (current.shape == templ.shape && current.kind == templ.kind && current.color.r == templ.color.r && current.color.g == templ.color.g &&
+      current.color.b == templ.color.b && current.radius == templ.radius && current.halfWidth == templ.halfWidth &&
+      current.halfHeight == templ.halfHeight && sameVertices && current.showBorder == templ.showBorder && current.text == templ.text &&
+      current.density == templ.density && current.friction == templ.friction && current.restitution == templ.restitution &&
+      current.limitRotation == templ.limitRotation && current.collisionLayers == templ.collisionLayers && current.sensor == templ.sensor &&
+      current.contactEvents == templ.contactEvents && current.bodyScriptId == templ.bodyScriptId &&
+      current.bodyScriptEnabled == templ.bodyScriptEnabled && current.figureScriptId == templ.figureScriptId &&
+      current.figureScriptEnabled == templ.figureScriptEnabled) {
+    return true;
+  }
+  emitterIt->second.templ = templ;
   impl_->topologyChanged = true;
   return true;
 }
@@ -533,12 +590,39 @@ bool PhysicsWorld::spawnEmitterInstance(EmitterRecord& emitter, std::uint32_t& c
   if (live >= emitter.maxAlive) {
     return false;
   }
+  if (impl_->emitterSpawnBudget <= 0) {
+    return false;
+  }
   SceneBodyRecord record = recordFromTemplate(emitter);
+  std::uint32_t bodyScriptId = emitter.templ.bodyScriptId;
+  bool bodyScriptEnabled = emitter.templ.bodyScriptEnabled;
+  std::uint32_t figureScriptId = emitter.templ.figureScriptId;
+  bool figureScriptEnabled = emitter.templ.figureScriptEnabled;
+  if (scriptRuntime_ && scriptRuntime_->permitted()) {
+    std::string error;
+    const ScriptRuntime::EmitPrepare prepared =
+        scriptRuntime_->prepareEmit(emitter, record, bodyScriptId, bodyScriptEnabled, figureScriptId, figureScriptEnabled, error);
+    if (prepared == ScriptRuntime::EmitPrepare::Skip) {
+      createdId = 0;
+      return true;
+    }
+    if (prepared == ScriptRuntime::EmitPrepare::Failed) {
+      return false;
+    }
+  }
   createdId = spawnBody(record);
   if (createdId == 0) {
     return false;
   }
-  applyEmitterTemplateScripts(createdId);
+  impl_->emitterSpawnBudget -= 1;
+  std::string error;
+  if (bodyScriptId != 0) {
+    bindScript(ScriptOwnerKind::Body, createdId, bodyScriptId, bodyScriptEnabled, error);
+  }
+  const std::vector<std::uint32_t>& figures = bodyFigureIds(createdId);
+  if (!figures.empty() && figureScriptId != 0) {
+    bindScript(ScriptOwnerKind::Figure, figures.front(), figureScriptId, figureScriptEnabled, error);
+  }
   impl_->topologyChanged = true;
   return true;
 }
@@ -552,19 +636,26 @@ bool PhysicsWorld::fireEmitterOnce(std::uint32_t id, std::vector<std::uint32_t>&
     return false;
   }
   EmitterRecord& emitter = it->second;
+  if (!impl_->emitterBudgetFresh && impl_->emitterSpawnBudget <= 0) {
+    impl_->emitterSpawnBudget = kEmitterSpawnBudgetPerStep;
+  }
+  bool attempted = false;
   for (int i = 0; i < emitter.burst; ++i) {
     std::uint32_t created = 0;
     if (!spawnEmitterInstance(emitter, created)) {
-      if (createdIds.empty()) {
+      if (!attempted) {
         error = impl_->emitterLiveCount[emitter.id] >= emitter.maxAlive ? "Достигнут лимит живых экземпляров."
                                                                        : "Не удалось создать экземпляр.";
         return false;
       }
       break;
     }
-    createdIds.push_back(created);
+    attempted = true;
+    if (created != 0) {
+      createdIds.push_back(created);
+    }
   }
-  return !createdIds.empty();
+  return attempted;
 }
 
 const EmitterRecord* PhysicsWorld::findEmitter(std::uint32_t id) const {
@@ -580,6 +671,20 @@ std::vector<EmitterRecord> PhysicsWorld::emitters() const {
   }
   std::sort(out.begin(), out.end(), [](const EmitterRecord& a, const EmitterRecord& b) { return a.id < b.id; });
   return out;
+}
+
+int PhysicsWorld::emitterLiveCount(std::uint32_t id) const {
+  const auto it = impl_->emitterLiveCount.find(id);
+  return it == impl_->emitterLiveCount.end() ? 0 : it->second;
+}
+
+void PhysicsWorld::resetEmitterSpawnBudget() {
+  impl_->emitterSpawnBudget = kEmitterSpawnBudgetPerStep;
+  impl_->emitterBudgetFresh = true;
+}
+
+int PhysicsWorld::remainingEmitterSpawnBudget() const {
+  return impl_->emitterSpawnBudget;
 }
 
 void PhysicsWorld::copyEmitterRuntime(std::vector<EmitterRuntime>& out) const {
@@ -649,11 +754,10 @@ void PhysicsWorld::tickEmitters() {
   if (impl_->emitterCursor >= due.size()) {
     impl_->emitterCursor = 0;
   }
-  int budget = kEmitterSpawnBudgetPerStep;
   bool progressed = true;
-  while (budget > 0 && progressed) {
+  while (impl_->emitterSpawnBudget > 0 && progressed) {
     progressed = false;
-    for (std::size_t n = 0; n < due.size() && budget > 0; ++n) {
+    for (std::size_t n = 0; n < due.size() && impl_->emitterSpawnBudget > 0; ++n) {
       DueEmitter& item = due[(impl_->emitterCursor + n) % due.size()];
       if (item.shots <= 0) {
         continue;
@@ -671,7 +775,6 @@ void PhysicsWorld::tickEmitters() {
         continue;
       }
       item.shots -= 1;
-      budget -= 1;
       progressed = true;
     }
   }

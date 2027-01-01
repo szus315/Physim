@@ -28,10 +28,17 @@ export interface ScriptBindingUi {
   enabled: boolean;
 }
 
+export interface ScriptGlobalDeclUi {
+  name: string;
+  type: 'number' | 'boolean' | 'string' | 'null';
+  value: string;
+}
+
 export interface ScriptCatalogUi {
   nextScriptId: number;
   scripts: ScriptResourceUi[];
   bindings: ScriptBindingUi[];
+  globals: ScriptGlobalDeclUi[];
 }
 
 export interface ScriptLogUi {
@@ -61,6 +68,8 @@ export interface ScriptGlobalUi {
   type: string;
   value: string;
   builtin: boolean;
+  declared?: boolean;
+  initial?: string;
 }
 
 export interface ScriptStateUi {
@@ -87,7 +96,7 @@ export const SCRIPT_KIND_LABELS: Record<ScriptOwnerKindName, string> = {
 };
 
 export function emptyCatalog(): ScriptCatalogUi {
-  return { nextScriptId: 1, scripts: [], bindings: [] };
+  return { nextScriptId: 1, scripts: [], bindings: [], globals: [] };
 }
 
 export function jointKindName(kind: number): ScriptOwnerKindName {

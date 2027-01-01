@@ -51,7 +51,7 @@ void fillBodies(physim::PhysicsWorld& world, int count) {
   }
 }
 
-void runCase(const char* name, int bodies, int bindings, bool catalogOnly, bool events, bool emission) {
+void runCase(const char* name, int bodies, int bindings, bool catalogOnly, bool events, bool emission, bool onEmit = false, float emitRate = 40.0f) {
   physim::SimulationParams params;
   params.workerAuto = false;
   params.workerCount = 1;
@@ -100,17 +100,28 @@ void runCase(const char* name, int bodies, int bindings, bool catalogOnly, bool 
   if (emission) {
     physim::EmitterRecord emitter;
     emitter.y = 10.0f;
-    emitter.rate = 40.0f;
+    emitter.rate = emitRate;
     emitter.ttlEnabled = true;
     emitter.ttlSeconds = 0.4f;
-    emitter.templ.bodyScriptId = catalog.scripts.empty() ? 0 : 1;
-    world.spawnEmitter(emitter);
+    emitter.templ.bodyScriptId = (!onEmit && !catalog.scripts.empty()) ? 1 : 0;
+    const std::uint32_t emitterId = world.spawnEmitter(emitter);
+    if (onEmit) {
+      physim::ScriptResource emitScript;
+      emitScript.id = catalog.nextScriptId++;
+      emitScript.name = "emit";
+      emitScript.ownerKind = physim::ScriptOwnerKind::Emitter;
+      emitScript.source =
+          "function onEmit(emitter, draft, state) { state.n = (state.n || 0) + 1; return { ...draft, velocity: { x: 0, y: -1 } }; }\n";
+      catalog.scripts.push_back(emitScript);
+      catalog.bindings.push_back({physim::ScriptOwnerKind::Emitter, emitterId, emitScript.id, true});
+    }
   }
 
   std::string error;
   world.setScriptCatalog(catalog, error);
   physim::ScriptRuntime runtime;
   runtime.setWorld(&world);
+  world.setScriptRuntime(&runtime);
   runtime.applyCatalog(catalog, error);
   runtime.setPermitted(!catalog.scripts.empty());
 
@@ -128,6 +139,10 @@ void runCase(const char* name, int bodies, int bindings, bool catalogOnly, bool 
 
   Sample sample;
   const int steps = 160;
+  const int bodiesBegin = static_cast<int>(world.staticBodies().size());
+  int topologyPublishes = 0;
+  int spawned = 0;
+  int removed = 0;
   const auto wallBegin = Clock::now();
   for (int i = 0; i < steps; ++i) {
     clock.tick = static_cast<std::uint64_t>(21 + i);
@@ -135,7 +150,17 @@ void runCase(const char* name, int bodies, int bindings, bool catalogOnly, bool 
     const auto begin = Clock::now();
     runtime.beforeStep(clock);
     const auto afterScripts = Clock::now();
+    const int beforeBodies = static_cast<int>(world.staticBodies().size());
     world.step(dt, 4);
+    const int afterBodies = static_cast<int>(world.staticBodies().size());
+    if (afterBodies > beforeBodies) {
+      spawned += afterBodies - beforeBodies;
+    } else if (afterBodies < beforeBodies) {
+      removed += beforeBodies - afterBodies;
+    }
+    if (world.consumeTopologyChanged()) {
+      topologyPublishes += 1;
+    }
     const auto afterPhysics = Clock::now();
     runtime.afterEvents(clock);
     sample.stepMs.push_back(std::chrono::duration<double, std::milli>(Clock::now() - begin).count());
@@ -163,7 +188,9 @@ void runCase(const char* name, int bodies, int bindings, bool catalogOnly, bool 
             << " box2d_mean_ms=" << (physicsSum / static_cast<double>(sample.physicsMs.size()))
             << " achievedHz=" << (wall > 0.0 ? steps / wall : 0.0)
             << " compileCount=" << stats.compileCount << " compileMs=" << stats.compileMs << " dispatchCount=" << stats.dispatchCount
-            << " dispatchMs=" << stats.dispatchMs << " memoryBytes=" << stats.memoryBytes << " droppedSteps=0 backlogSteps=0\n";
+            << " dispatchMs=" << stats.dispatchMs << " memoryBytes=" << stats.memoryBytes << " droppedSteps=0 backlogSteps=0"
+            << " bodiesBegin=" << bodiesBegin << " bodiesEnd=" << world.staticBodies().size() << " spawned=" << spawned
+            << " removed=" << removed << " topologyPublishes=" << topologyPublishes << "\n";
 }
 
 }  // namespace
@@ -177,6 +204,10 @@ int main() {
   runCase("event-only-1000", 1000, 1000, false, true, false);
   runCase("sensor-events", 200, 40, false, true, false);
   runCase("emission-ttl", 80, 1, false, false, true);
+  runCase("emission-no-onemit", 80, 0, false, false, true);
+  runCase("emission-onemit-100", 80, 0, false, false, true, true, 100.0f);
+  runCase("emission-onemit-1000", 80, 0, false, false, true, true, 1000.0f);
+  runCase("emission-onemit-5000", 5000, 0, false, false, true, true, 100.0f);
   runCase("few-scripts-5000", 5000, 4, false, false, false);
   return 0;
 }
