@@ -162,6 +162,69 @@ struct SensorRuntime {
   std::uint32_t visitorCount = 0;
 };
 
+inline constexpr float kMaxEmitterRate = 1000.0f;
+inline constexpr int kMaxEmitterBurst = 32;
+inline constexpr int kDefaultEmitterMaxAlive = 1000;
+inline constexpr int kMaxEmitterAlive = 10000;
+inline constexpr int kEmitterSpawnBudgetPerStep = 128;
+inline constexpr float kMinLifetimeSeconds = 1.0e-6f;
+inline constexpr float kMaxLifetimeSeconds = 1.0e6f;
+
+struct BodyLifetime {
+  bool enabled = false;
+  float duration = 0.0f;
+  float remaining = 0.0f;
+};
+
+struct LifetimeRuntime {
+  std::uint32_t bodyId = 0;
+  float remaining = 0.0f;
+  float duration = 0.0f;
+};
+
+struct EmitterTemplate {
+  ShapeKind shape = ShapeKind::Circle;
+  BodyKind kind = BodyKind::Dynamic;
+  ColorRgb color{};
+  float radius = 0.2f;
+  float halfWidth = 0.25f;
+  float halfHeight = 0.25f;
+  std::vector<Vec2> vertices;
+  bool showBorder = true;
+  std::string text;
+  float density = 1.0f;
+  float friction = 0.4f;
+  float restitution = 0.1f;
+  bool limitRotation = true;
+  std::uint16_t collisionLayers = kDefaultCollisionLayers;
+  bool sensor = false;
+  bool contactEvents = false;
+};
+
+struct EmitterRecord {
+  std::uint32_t id = 0;
+  float x = 0.0f;
+  float y = 0.0f;
+  float angle = 0.0f;
+  bool enabled = true;
+  float rate = 1.0f;
+  int burst = 1;
+  float speed = 0.0f;
+  float omega = 0.0f;
+  bool ttlEnabled = false;
+  float ttlSeconds = 0.0f;
+  int maxAlive = kDefaultEmitterMaxAlive;
+  float emitIntervalRemaining = 0.0f;
+  EmitterTemplate templ{};
+};
+
+struct EmitterRuntime {
+  std::uint32_t emitterId = 0;
+  int liveCount = 0;
+  bool atLimit = false;
+  bool enabled = true;
+};
+
 struct BodyStaticDesc {
   std::uint32_t id = 0;
   ShapeKind shape = ShapeKind::Circle;

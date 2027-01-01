@@ -1,10 +1,11 @@
 import { worldToBodyLocal } from '../coords';
-import type { DynamicBody, Snapshot, StaticBody, StaticJoint } from '../protocol';
+import type { DynamicBody, Snapshot, StaticBody, StaticEmitter, StaticJoint } from '../protocol';
 import { buildBodyPoseIndex, jointWorldPose, sampleBeltContour, springCoilCount, type BodyPoseIndex } from './jointPose';
 
 export interface SceneLookup {
   staticBodies: StaticBody[];
   staticJoints?: StaticJoint[];
+  staticEmitters?: StaticEmitter[];
   snapshot: Snapshot | null;
 }
 
@@ -55,6 +56,18 @@ export function pickBodies(scene: SceneLookup, worldX: number, worldY: number): 
 
 export function pickBody(scene: SceneLookup, worldX: number, worldY: number): number | null {
   return pickBodies(scene, worldX, worldY)[0] ?? null;
+}
+
+export function pickEmitter(scene: SceneLookup, worldX: number, worldY: number, pixelsPerMeter: number): number | null {
+  const emitters = scene.staticEmitters ?? [];
+  const radius = 12 / Math.max(pixelsPerMeter, 1);
+  for (let i = emitters.length - 1; i >= 0; i -= 1) {
+    const emitter = emitters[i];
+    if (Math.hypot(emitter.x - worldX, emitter.y - worldY) <= radius) {
+      return emitter.id;
+    }
+  }
+  return null;
 }
 
 export function pickFigure(scene: SceneLookup, worldX: number, worldY: number): { bodyId: number; figureId: number } | null {

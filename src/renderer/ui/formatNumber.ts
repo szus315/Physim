@@ -61,6 +61,23 @@ export function formatLengthValue(meters: number, unit: LengthUnit = lengthDispl
   return formatLengthMagnitude(metersToLengthValue(meters, unit));
 }
 
+export function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) {
+    return '—';
+  }
+  if (seconds === 0) {
+    return '0 с';
+  }
+  if (seconds < 1) {
+    const ms = seconds * 1000;
+    if (ms < 1) {
+      return `${formatUiNumber(ms * 1000)} мкс`;
+    }
+    return `${formatUiNumber(ms)} мс`;
+  }
+  return `${formatUiNumber(seconds)} с`;
+}
+
 export function formatLength(meters: number): string {
   if (!Number.isFinite(meters)) {
     return '—';

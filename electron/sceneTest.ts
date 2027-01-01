@@ -843,7 +843,7 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
       name: 'Sensor small',
       camera: { x: 0, y: 6, pixelsPerMeter: 42 },
     });
-    if (sensorDoc.formatVersion !== 3 || sensorDoc.bodies[0]?.figures[0]?.sensor !== true || Math.abs((sensorDoc.bodies[0]?.halfWidth ?? 0) - 0.03125) > 1e-6) {
+    if (sensorDoc.formatVersion !== 4 || sensorDoc.bodies[0]?.figures[0]?.sensor !== true || Math.abs((sensorDoc.bodies[0]?.halfWidth ?? 0) - 0.03125) > 1e-6) {
       throw new Error('sensor flag or small size was not saved');
     }
     const sensorPath = path.join(userData, 'sensor-small.physcene');
@@ -867,6 +867,56 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     const stillSensor = (native.captureScene() as unknown as NativeSceneCapture).bodies.find((body) => body.id === sensorId);
     if (!stillSensor?.figures?.[0]?.sensor) {
       throw new Error('rejected sensor scene mutated the current scene');
+    }
+
+    native.newEmptyScene();
+    native.setPaused(true);
+    await sleep(40);
+    const ttlId = native.spawnBody({ shape: 0, kind: 0, x: 0, y: 3, radius: 0.2 });
+    const ttlOp = native.editorOp({
+      kind: 'lifetime',
+      bodyIds: [ttlId],
+      lifetimeEnabled: true,
+      lifetimeDuration: 2,
+      lifetimeRestart: true,
+    });
+    const emitterOp = native.editorOp({
+      kind: 'createEmitter',
+      emitter: { x: 1, y: 4, angle: 0, enabled: true, rate: 2, burst: 1, speed: 0, omega: 0, ttlEnabled: false, ttlSeconds: 0, maxAlive: 8, emitIntervalRemaining: 0.4 },
+    });
+    if (ttlId <= 0 || !ttlOp.ok || !emitterOp.ok || emitterOp.createdIds.length !== 1) {
+      throw new Error('ttl or emitter setup failed');
+    }
+    native.setPaused(false);
+    await sleep(80);
+    native.setPaused(true);
+    await sleep(40);
+    const liveCapture = native.captureScene() as unknown as NativeSceneCapture;
+    const ttlBody = liveCapture.bodies.find((body) => body.id === ttlId);
+    if (!ttlBody) {
+      throw new Error('ttl body disappeared before capture');
+    }
+    if (!ttlBody.lifetimeEnabled || !(ttlBody.lifetimeRemaining !== undefined && ttlBody.lifetimeRemaining < 2)) {
+      throw new Error('ttl remaining was not captured after stepping');
+    }
+    const ttlScenePath = path.join(userData, 'ttl-emitter.physcene');
+    const ttlScene = documentFromCapture(liveCapture, {
+      id: 'ttl-emitter',
+      name: 'TTL emitter',
+      camera: { x: 0, y: 6, pixelsPerMeter: 42 },
+    });
+    fs.writeFileSync(ttlScenePath, serializeScene(ttlScene));
+    const openedTtl = await session.openFile(ttlScenePath);
+    if (!openedTtl.ok) {
+      throw new Error(openedTtl.error || 'ttl scene failed to open');
+    }
+    const restoredCapture = native.captureScene() as unknown as NativeSceneCapture;
+    const restoredTtl = restoredCapture.bodies.find((body) => body.id === ttlId);
+    if (!restoredTtl?.lifetimeEnabled || Math.abs((restoredTtl.lifetimeRemaining ?? 0) - (ttlBody.lifetimeRemaining ?? 0)) > 0.01) {
+      throw new Error('ttl remaining was not restored from scene');
+    }
+    if ((restoredCapture.emitters ?? []).length !== 1 || restoredCapture.emitters?.[0]?.id !== emitterOp.createdIds[0]) {
+      throw new Error('emitter was not restored from scene');
     }
 
     result.ok = true;

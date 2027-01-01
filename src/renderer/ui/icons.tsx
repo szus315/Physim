@@ -137,6 +137,12 @@ export const Icons = {
       <path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6" />
     </Icon>
   ),
+  generator: (
+    <Icon>
+      <circle cx="8" cy="12" r="3.5" />
+      <path d="M12 12h8M17 8l4 4-4 4" />
+    </Icon>
+  ),
   info: (
     <Icon>
       <circle cx="12" cy="12" r="9" />

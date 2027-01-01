@@ -149,13 +149,16 @@ FigureStaticDesc PhysicsWorld::makeFigureFromBody(const SceneBodyRecord& record,
 }
 
 void PhysicsWorld::removeFiguresOfBody(std::uint32_t bodyId) {
+  const BodyStaticDesc* body = findStaticBody(bodyId);
+  const BodyKind kind = body ? body->kind : BodyKind::Dynamic;
+  const bool kindKnown = body != nullptr;
   std::vector<FigureStaticDesc> kept;
   std::vector<std::vector<b2ShapeId>> keptShapes;
   kept.reserve(staticFigures_.size());
   keptShapes.reserve(impl_->figureShapes.size());
   for (std::size_t i = 0; i < staticFigures_.size(); ++i) {
     if (staticFigures_[i].bodyId == bodyId) {
-      noteFigureReporting(staticFigures_[i], -1);
+      noteFigureReporting(staticFigures_[i], -1, kind, kindKnown);
       continue;
     }
     kept.push_back(staticFigures_[i]);
@@ -434,6 +437,7 @@ bool PhysicsWorld::setFigureCollisionLayers(std::uint32_t figureId, const Collis
   }
   figure.collisionLayers = next;
   changed = true;
+  markReconcileDirty(figure.id);
   const auto bodyIt = impl_->idToIndex.find(figure.bodyId);
   if (bodyIt != impl_->idToIndex.end()) {
     syncPrimaryBodyDesc(bodyIt->second);
@@ -523,6 +527,14 @@ bool PhysicsWorld::mergeBodies(const std::vector<std::uint32_t>& bodyIds, std::u
     }
     if (it->second->desc.kind != primary->desc.kind) {
       error = "Нельзя объединять динамические и статические тела.";
+      return false;
+    }
+    const BodyLifetime& a = it->second->lifetime;
+    const BodyLifetime& b = primary->lifetime;
+    const bool sameLifetime = a.enabled == b.enabled &&
+                              (!a.enabled || (std::fabs(a.duration - b.duration) <= 1.0e-6f && std::fabs(a.remaining - b.remaining) <= 1.0e-4f));
+    if (!sameLifetime) {
+      error = "Нельзя объединять тела с разным временем жизни.";
       return false;
     }
     figureTotal += static_cast<int>(it->second->figures.size());
@@ -929,6 +941,10 @@ bool PhysicsWorld::splitBody(std::uint32_t bodyId, std::vector<std::uint32_t>& c
     record.linearDamping = source->linearDamping;
     record.angularDamping = source->angularDamping;
     record.awake = source->awake;
+    record.lifetime = source->lifetime;
+    if (i == 0) {
+      record.emitterId = source->emitterId;
+    }
     const Vec2 world = worldFromBody(static_cast<float>(pos.x), static_cast<float>(pos.y), angle, figure.localX, figure.localY);
     record.x = world.x;
     record.y = world.y;

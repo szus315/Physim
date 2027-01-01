@@ -10,7 +10,7 @@ namespace physim {
 
 inline constexpr std::uint32_t kSnapshotMagic = 0x4D595350u;  // 'PSYM'
 inline constexpr std::uint32_t kSnapshotVersion = 3;
-inline constexpr std::uint32_t kStaticSceneVersion = 8;
+inline constexpr std::uint32_t kStaticSceneVersion = 9;
 inline constexpr std::uint32_t kStaticMagic = 0x54415453u;  // 'STAT'
 
 #pragma pack(push, 1)
@@ -79,6 +79,7 @@ std::vector<std::uint8_t> encodeStaticScene(
     std::uint32_t generation,
     const std::vector<FigureStaticDesc>& figures,
     const std::vector<BodyStaticDesc>& bodies,
-    const std::vector<JointRecord>& joints = {});
+    const std::vector<JointRecord>& joints = {},
+    const std::vector<EmitterRecord>& emitters = {});
 
 }  // namespace physim

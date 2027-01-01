@@ -25,6 +25,8 @@ struct SceneBodyRecord {
   float angularDamping = 0.0f;
   bool awake = true;
   bool polygonWorldVertices = false;
+  BodyLifetime lifetime{};
+  std::uint32_t emitterId = 0;
   std::vector<FigureStaticDesc> figures;
 };
 
@@ -34,6 +36,7 @@ struct SceneCapture {
   SimulationParams params{};
   std::vector<SceneBodyRecord> bodies;
   std::vector<JointRecord> joints;
+  std::vector<EmitterRecord> emitters;
 };
 
 }  // namespace physim

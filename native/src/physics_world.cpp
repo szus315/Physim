@@ -102,6 +102,20 @@ void PhysicsWorld::destroy() {
   impl_->sensorFigureCount = 0;
   impl_->contactFigureCount = 0;
   impl_->staticContactFigureCount = 0;
+  impl_->notedReportingFigures.clear();
+  impl_->sensorObservers.clear();
+  impl_->contactObservers.clear();
+  impl_->dirtyReconcileFigures.clear();
+  impl_->reconcileAllObservers = false;
+  impl_->lifetimes.clear();
+  impl_->lifetimeHeap.clear();
+  impl_->emitters.clear();
+  impl_->bodyEmitter.clear();
+  impl_->emitterLiveCount.clear();
+  impl_->nextEmitterId = 1;
+  impl_->nextLifetimeToken = 1;
+  impl_->emitterCursor = 0;
+  impl_->topologyChanged = false;
   impl_->stepIndex = 0;
   nextBodyId_ = 1;
   nextFigureId_ = 1;
@@ -134,6 +148,20 @@ void PhysicsWorld::clearBodies() {
   impl_->sensorFigureCount = 0;
   impl_->contactFigureCount = 0;
   impl_->staticContactFigureCount = 0;
+  impl_->notedReportingFigures.clear();
+  impl_->sensorObservers.clear();
+  impl_->contactObservers.clear();
+  impl_->dirtyReconcileFigures.clear();
+  impl_->reconcileAllObservers = false;
+  impl_->lifetimes.clear();
+  impl_->lifetimeHeap.clear();
+  impl_->emitters.clear();
+  impl_->bodyEmitter.clear();
+  impl_->emitterLiveCount.clear();
+  impl_->nextEmitterId = 1;
+  impl_->nextLifetimeToken = 1;
+  impl_->emitterCursor = 0;
+  impl_->topologyChanged = false;
 }
 
 void PhysicsWorld::adoptScene(const DemoSceneResult& scene) {
@@ -242,7 +270,7 @@ void PhysicsWorld::rebuildWalls() {
 
 const BodyStaticDesc* PhysicsWorld::findStaticBody(std::uint32_t id) const {
   const auto it = impl_->idToIndex.find(id);
-  if (it == impl_->idToIndex.end() || it->second >= staticBodies_.size()) {
+  if (it == impl_->idToIndex.end() || it->second >= staticBodies_.size() || staticBodies_[it->second].id != id) {
     return nullptr;
   }
   return &staticBodies_[it->second];
@@ -268,6 +296,11 @@ void PhysicsWorld::captureScene(SceneCapture& out) const {
   out.walls = walls_;
   out.bodies.clear();
   out.joints = joints_;
+  out.emitters.clear();
+  out.emitters.reserve(impl_->emitters.size());
+  for (const auto& entry : impl_->emitters) {
+    out.emitters.push_back(entry.second);
+  }
   out.bodies.reserve(staticBodies_.size());
   for (std::size_t i = 0; i < staticBodies_.size(); ++i) {
     SceneBodyRecord record;
@@ -299,6 +332,20 @@ void PhysicsWorld::captureScene(SceneCapture& out) const {
       if (figure) {
         record.figures.push_back(*figure);
       }
+    }
+    const auto lifetimeIt = impl_->lifetimes.find(record.desc.id);
+    if (lifetimeIt != impl_->lifetimes.end()) {
+      record.lifetime = lifetimeIt->second.settings;
+      if (record.lifetime.enabled) {
+        const float remainSteps = lifetimeIt->second.deadlineStep > impl_->stepIndex
+                                      ? static_cast<float>(lifetimeIt->second.deadlineStep - impl_->stepIndex)
+                                      : 0.0f;
+        record.lifetime.remaining = remainSteps * impl_->physicsDt;
+      }
+    }
+    const auto emitterIt = impl_->bodyEmitter.find(record.desc.id);
+    if (emitterIt != impl_->bodyEmitter.end() && impl_->emitters.find(emitterIt->second) != impl_->emitters.end()) {
+      record.emitterId = emitterIt->second;
     }
     if (!record.figures.empty()) {
       record.density = record.figures.front().density;
@@ -371,6 +418,8 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
         destroyBody(record.desc.id);
         return false;
       }
+      noteFigureReporting(staticFigures_.back(), 1);
+      applyFigureEventFlags(staticFigures_.size() - 1);
       shapes += static_cast<int>(impl_->figureShapes.back().size());
     }
     if (shapes > kMaxCollisionShapesPerBody) {
@@ -384,14 +433,12 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
     b2Body_SetUserData(bodyId, reinterpret_cast<void*>(static_cast<uintptr_t>(record.desc.id)));
     b2Body_UpdateMassFromShapes(bodyId);
     syncPrimaryBodyDesc(staticBodies_.size() - 1);
-    for (const FigureStaticDesc& figure : record.figures) {
-      const FigureStaticDesc* stored = findFigure(figure.id);
-      if (stored) {
-        noteFigureReporting(*stored, 1);
-        applyFigureEventFlags(impl_->figureToIndex[stored->id]);
-      }
-    }
     syncEventReportingMode();
+    scheduleLifetime(record.desc.id, record.lifetime, record.lifetime.remaining <= 0.0f);
+    if (record.emitterId != 0 && impl_->emitters.find(record.emitterId) != impl_->emitters.end()) {
+      impl_->bodyEmitter[record.desc.id] = record.emitterId;
+      impl_->emitterLiveCount[record.emitterId] += 1;
+    }
     return true;
   }
 
@@ -502,6 +549,11 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
   noteFigureReporting(staticFigures_.back(), 1);
   applyFigureEventFlags(staticFigures_.size() - 1);
   syncEventReportingMode();
+  scheduleLifetime(record.desc.id, record.lifetime, record.lifetime.remaining <= 0.0f);
+  if (record.emitterId != 0 && impl_->emitters.find(record.emitterId) != impl_->emitters.end()) {
+    impl_->bodyEmitter[record.desc.id] = record.emitterId;
+    impl_->emitterLiveCount[record.emitterId] += 1;
+  }
   return true;
 }
 
@@ -527,6 +579,9 @@ bool PhysicsWorld::loadScene(const SceneCapture& scene) {
     clearBodies();
     bounds_ = live.bounds;
     walls_ = live.walls;
+    for (const EmitterRecord& emitter : live.emitters) {
+      spawnEmitter(emitter);
+    }
     for (const SceneBodyRecord& record : live.bodies) {
       addBody(record);
     }
@@ -538,6 +593,7 @@ bool PhysicsWorld::loadScene(const SceneCapture& scene) {
     syncNextFigureId();
     nextJointId_ = liveNextJoint;
     rebuildWalls();
+    refreshEventReporting();
   };
 
   pointerUp();
@@ -547,10 +603,19 @@ bool PhysicsWorld::loadScene(const SceneCapture& scene) {
   staticBodies_.reserve(scene.bodies.size());
   impl_->bodies.reserve(scene.bodies.size());
 
+  for (const EmitterRecord& emitter : scene.emitters) {
+    if (spawnEmitter(emitter) == 0) {
+      restoreLive();
+      return false;
+    }
+  }
   for (const SceneBodyRecord& record : scene.bodies) {
     if (!addBody(record)) {
       restoreLive();
       return false;
+    }
+    if (record.lifetime.enabled && !(record.lifetime.remaining > 0.0f)) {
+      scheduleLifetime(record.desc.id, record.lifetime, false);
     }
   }
   syncNextBodyId();
@@ -566,6 +631,7 @@ bool PhysicsWorld::loadScene(const SceneCapture& scene) {
   clearEventRuntime();
   refreshEventReporting();
   dropUnusedAngleTracks();
+  impl_->topologyChanged = true;
   return true;
 }
 
@@ -614,28 +680,7 @@ void PhysicsWorld::rebuildIdIndex() {
 }
 
 bool PhysicsWorld::destroyBody(std::uint32_t id) {
-  const auto it = impl_->idToIndex.find(id);
-  if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size()) {
-    return false;
-  }
-  if (drag_.active && drag_.bodyId == id) {
-    pointerUp();
-  }
-  const std::size_t index = it->second;
-  dropJointsForBody(id);
-  for (std::uint32_t figureId : bodyFigureIds(id)) {
-    emitFigureGone(figureId);
-  }
-  impl_->angleTracks.erase(id);
-  if (b2Body_IsValid(impl_->bodies[index])) {
-    b2DestroyBody(impl_->bodies[index]);
-  }
-  impl_->bodies.erase(impl_->bodies.begin() + static_cast<std::ptrdiff_t>(index));
-  staticBodies_.erase(staticBodies_.begin() + static_cast<std::ptrdiff_t>(index));
-  removeFiguresOfBody(id);
-  rebuildIdIndex();
-  syncEventReportingMode();
-  return true;
+  return destroyBodies({id});
 }
 
 bool PhysicsWorld::setBodyTransform(std::uint32_t id, float x, float y, float angle) {
@@ -872,7 +917,10 @@ void PhysicsWorld::step(float dt, int substeps) {
   wakeTransmissionGraph();
   b2World_Step(impl_->worldId, dt, substeps);
   impl_->stepIndex += 1;
+  impl_->physicsDt = dt > 0.0f ? dt : impl_->physicsDt;
   collectFigureEvents();
+  expireLifetimes();
+  tickEmitters();
   reconcileAngleTracks();
   wakeTransmissionGraph();
 
@@ -1177,6 +1225,13 @@ bool PhysicsWorld::validateLoadedScene(const SceneCapture& scene) const {
         !std::isfinite(body.vy) || !std::isfinite(body.omega)) {
       return false;
     }
+    if (body.lifetime.enabled) {
+      if (!std::isfinite(body.lifetime.duration) || !std::isfinite(body.lifetime.remaining) ||
+          body.lifetime.duration < kMinLifetimeSeconds || body.lifetime.duration > kMaxLifetimeSeconds ||
+          body.lifetime.remaining < 0.0f || body.lifetime.remaining > body.lifetime.duration + 0.02f) {
+        return false;
+      }
+    }
     for (const FigureStaticDesc& figure : body.figures) {
       if (figure.id == 0 || !figureIds.insert(figure.id).second) {
         return false;
@@ -1218,6 +1273,27 @@ bool PhysicsWorld::validateLoadedScene(const SceneCapture& scene) const {
       if (joint.figureB == 0 || owner == figureOwner.end() || owner->second != joint.bodyB || bodyIds.count(joint.bodyB) == 0) {
         return false;
       }
+    }
+  }
+  std::unordered_set<std::uint32_t> emitterIds;
+  for (const EmitterRecord& emitter : scene.emitters) {
+    if (emitter.id == 0 || !emitterIds.insert(emitter.id).second) {
+      return false;
+    }
+    if (!std::isfinite(emitter.x) || !std::isfinite(emitter.y) || !std::isfinite(emitter.angle) || !std::isfinite(emitter.rate) ||
+        emitter.rate <= 0.0f || emitter.rate > kMaxEmitterRate || emitter.burst < 1 || emitter.burst > kMaxEmitterBurst ||
+        !std::isfinite(emitter.speed) || !std::isfinite(emitter.omega) || emitter.maxAlive < 1 || emitter.maxAlive > kMaxEmitterAlive ||
+        !std::isfinite(emitter.emitIntervalRemaining) || emitter.emitIntervalRemaining < 0.0f) {
+      return false;
+    }
+    if (emitter.ttlEnabled &&
+        (!std::isfinite(emitter.ttlSeconds) || emitter.ttlSeconds < kMinLifetimeSeconds || emitter.ttlSeconds > kMaxLifetimeSeconds)) {
+      return false;
+    }
+  }
+  for (const SceneBodyRecord& body : scene.bodies) {
+    if (body.emitterId != 0 && emitterIds.find(body.emitterId) == emitterIds.end()) {
+      return false;
     }
   }
   return true;

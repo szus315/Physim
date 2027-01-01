@@ -1,4 +1,4 @@
-import { parseSnapshot, parseStaticScene, type Snapshot, type StaticBody, type StaticJoint } from '../protocol';
+import { parseSnapshot, parseStaticScene, type Snapshot, type StaticBody, type StaticEmitter, type StaticJoint } from '../protocol';
 
 export interface BodyPropertyUpdate {
   id: number;
@@ -28,9 +28,22 @@ export interface SensorRuntimeView {
   visitorCount: number;
 }
 
+export interface LifetimeRuntimeView {
+  bodyId: number;
+  remaining: number;
+  duration: number;
+}
+
+export interface EmitterRuntimeView {
+  emitterId: number;
+  liveCount: number;
+  atLimit: boolean;
+  enabled: boolean;
+}
+
 export interface PhysicsFrame {
   snapshot: Snapshot | null;
-  staticScene: { generation: number; bodies: StaticBody[]; joints: StaticJoint[] } | null;
+  staticScene: { generation: number; bodies: StaticBody[]; joints: StaticJoint[]; emitters: StaticEmitter[] } | null;
   sceneEpoch: number;
   propertyRevision: number;
   snapshotSequence: number;
@@ -40,10 +53,12 @@ export interface PhysicsFrame {
   eventOverflow: boolean;
   events: FigureEventView[];
   sensors: SensorRuntimeView[];
+  lifetimes: LifetimeRuntimeView[];
+  emitters: EmitterRuntimeView[];
 }
 
 export class NativePhysicsGateway {
-  async loadStaticScene(): Promise<{ generation: number; bodies: StaticBody[]; joints: StaticJoint[] }> {
+  async loadStaticScene(): Promise<{ generation: number; bodies: StaticBody[]; joints: StaticJoint[]; emitters: StaticEmitter[] }> {
     const buffer = await window.physim.getStaticScene();
     return parseStaticScene(buffer);
   }
@@ -102,6 +117,8 @@ export class NativePhysicsGateway {
       eventOverflow: Boolean(frame.eventOverflow),
       events: frame.events ?? [],
       sensors: frame.sensors ?? [],
+      lifetimes: frame.lifetimes ?? [],
+      emitters: frame.emitters ?? [],
     };
   }
 }

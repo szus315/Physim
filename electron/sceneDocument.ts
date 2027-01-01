@@ -1,5 +1,5 @@
 export const SCENE_FORMAT = 'physcene';
-export const SCENE_FORMAT_VERSION = 3;
+export const SCENE_FORMAT_VERSION = 4;
 export const MIN_CIRCLE_RADIUS = 0.0078125;
 export const MIN_BOX_HALF = 0.0078125;
 
@@ -51,6 +51,10 @@ export interface SceneBodyDocument {
   collisionLayers?: number;
   contour?: boolean;
   figures: SceneFigureDocument[];
+  lifetimeEnabled: boolean;
+  lifetimeDuration: number;
+  lifetimeRemaining: number;
+  emitterId: number;
 }
 
 export interface SceneFigureDocument {
@@ -137,8 +141,45 @@ export interface SceneDocument {
   camera: SceneCamera;
   bodies: SceneBodyDocument[];
   joints: SceneJointDocument[];
+  emitters: SceneEmitterDocument[];
   materials: unknown[];
   scripts: unknown[];
+}
+
+export interface SceneEmitterTemplateDocument {
+  shape: 'circle' | 'box' | 'polygon';
+  kind: 'static' | 'dynamic';
+  color: { r: number; g: number; b: number };
+  radius: number;
+  halfWidth: number;
+  halfHeight: number;
+  vertices: Array<{ x: number; y: number }>;
+  showBorder: boolean;
+  text: string;
+  density: number;
+  friction: number;
+  restitution: number;
+  limitRotation: boolean;
+  collisionLayers: number;
+  sensor: boolean;
+  contactEvents: boolean;
+}
+
+export interface SceneEmitterDocument {
+  id: number;
+  x: number;
+  y: number;
+  angle: number;
+  enabled: boolean;
+  rate: number;
+  burst: number;
+  speed: number;
+  omega: number;
+  ttlEnabled: boolean;
+  ttlSeconds: number;
+  maxAlive: number;
+  emitIntervalRemaining: number;
+  template: SceneEmitterTemplateDocument;
 }
 
 export interface NativeSceneCapture {
@@ -195,6 +236,43 @@ export interface NativeSceneCapture {
       localY?: number;
       localAngle?: number;
     }>;
+    lifetimeEnabled?: boolean;
+    lifetimeDuration?: number;
+    lifetimeRemaining?: number;
+    emitterId?: number;
+  }>;
+  emitters?: Array<{
+    id: number;
+    x: number;
+    y: number;
+    angle: number;
+    enabled: boolean;
+    rate: number;
+    burst: number;
+    speed: number;
+    omega: number;
+    ttlEnabled: boolean;
+    ttlSeconds: number;
+    maxAlive: number;
+    emitIntervalRemaining: number;
+    template?: {
+      shape: number;
+      kind: number;
+      color: { r: number; g: number; b: number };
+      radius: number;
+      halfWidth: number;
+      halfHeight: number;
+      vertices?: Array<{ x: number; y: number }>;
+      showBorder?: boolean;
+      text?: string;
+      density: number;
+      friction: number;
+      restitution: number;
+      limitRotation?: boolean;
+      collisionLayers?: number;
+      sensor?: boolean;
+      contactEvents?: boolean;
+    };
   }>;
   joints?: Array<{
     id: number;
@@ -399,6 +477,43 @@ export function documentFromCapture(
         localAngle: figure.localAngle ?? 0,
         ...(figure.shape === 2 ? { contour: true } : {}),
       })),
+      lifetimeEnabled: body.lifetimeEnabled === true,
+      lifetimeDuration: body.lifetimeDuration ?? 0,
+      lifetimeRemaining: body.lifetimeRemaining ?? 0,
+      emitterId: body.emitterId ?? 0,
+    })),
+    emitters: (capture.emitters ?? []).map((emitter) => ({
+      id: emitter.id,
+      x: emitter.x,
+      y: emitter.y,
+      angle: emitter.angle,
+      enabled: emitter.enabled !== false,
+      rate: emitter.rate,
+      burst: emitter.burst,
+      speed: emitter.speed,
+      omega: emitter.omega,
+      ttlEnabled: emitter.ttlEnabled === true,
+      ttlSeconds: emitter.ttlSeconds,
+      maxAlive: emitter.maxAlive,
+      emitIntervalRemaining: emitter.emitIntervalRemaining,
+      template: {
+        shape: shapeName(emitter.template?.shape ?? 0),
+        kind: (emitter.template?.kind ?? 0) === 1 ? 'static' : 'dynamic',
+        color: { ...(emitter.template?.color ?? { r: 200, g: 200, b: 200 }) },
+        radius: emitter.template?.radius ?? 0.2,
+        halfWidth: emitter.template?.halfWidth ?? 0.25,
+        halfHeight: emitter.template?.halfHeight ?? 0.25,
+        vertices: (emitter.template?.vertices ?? []).map((vertex) => ({ ...vertex })),
+        showBorder: emitter.template?.showBorder !== false,
+        text: emitter.template?.text ?? '',
+        density: emitter.template?.density ?? 1,
+        friction: emitter.template?.friction ?? 0.4,
+        restitution: emitter.template?.restitution ?? 0.1,
+        limitRotation: emitter.template?.limitRotation !== false,
+        collisionLayers: emitter.template?.collisionLayers ?? 1,
+        sensor: emitter.template?.sensor === true,
+        contactEvents: emitter.template?.sensor === true ? false : emitter.template?.contactEvents === true,
+      },
     })),
     joints: (capture.joints ?? []).map((joint) => ({
       id: joint.id,
@@ -502,6 +617,43 @@ export function captureFromDocument(document: SceneDocument): NativeSceneCapture
         localY: figure.localY,
         localAngle: figure.localAngle,
       })),
+      lifetimeEnabled: body.lifetimeEnabled === true,
+      lifetimeDuration: body.lifetimeDuration ?? 0,
+      lifetimeRemaining: body.lifetimeRemaining ?? 0,
+      emitterId: body.emitterId ?? 0,
+    })),
+    emitters: (document.emitters ?? []).map((emitter) => ({
+      id: emitter.id,
+      x: emitter.x,
+      y: emitter.y,
+      angle: emitter.angle,
+      enabled: emitter.enabled,
+      rate: emitter.rate,
+      burst: emitter.burst,
+      speed: emitter.speed,
+      omega: emitter.omega,
+      ttlEnabled: emitter.ttlEnabled,
+      ttlSeconds: emitter.ttlSeconds,
+      maxAlive: emitter.maxAlive,
+      emitIntervalRemaining: emitter.emitIntervalRemaining,
+      template: {
+        shape: shapeCode(emitter.template.shape),
+        kind: emitter.template.kind === 'static' ? 1 : 0,
+        color: { ...emitter.template.color },
+        radius: emitter.template.radius,
+        halfWidth: emitter.template.halfWidth,
+        halfHeight: emitter.template.halfHeight,
+        vertices: emitter.template.vertices.map((vertex) => ({ ...vertex })),
+        showBorder: emitter.template.showBorder,
+        text: emitter.template.text,
+        density: emitter.template.density,
+        friction: emitter.template.friction,
+        restitution: emitter.template.restitution,
+        limitRotation: emitter.template.limitRotation,
+        collisionLayers: emitter.template.collisionLayers,
+        sensor: emitter.template.sensor,
+        contactEvents: emitter.template.sensor ? false : emitter.template.contactEvents,
+      },
     })),
     joints: document.joints.map((joint) => ({
       id: joint.id,
@@ -863,7 +1015,26 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
           collisionLayers: primary.collisionLayers ?? 1,
           contour: primary.shape === 'polygon' ? true : undefined,
           figures,
+          lifetimeEnabled: body.lifetimeEnabled === true,
+          lifetimeDuration: isFiniteNumber(body.lifetimeDuration) ? Number(body.lifetimeDuration) : 0,
+          lifetimeRemaining: isFiniteNumber(body.lifetimeRemaining) ? Number(body.lifetimeRemaining) : 0,
+          emitterId: isFiniteNumber(body.emitterId) ? Number(body.emitterId) : 0,
         });
+        if (body.lifetimeEnabled !== undefined && typeof body.lifetimeEnabled !== 'boolean') {
+          errors.push(`Тело ${body.id}: некорректный флаг времени жизни.`);
+        }
+        if (body.lifetimeEnabled === true) {
+          if (!isFiniteNumber(body.lifetimeDuration) || Number(body.lifetimeDuration) <= 0 || Number(body.lifetimeDuration) > 1e6) {
+            errors.push(`Тело ${body.id}: некорректное время жизни.`);
+          }
+          if (
+            !isFiniteNumber(body.lifetimeRemaining) ||
+            Number(body.lifetimeRemaining) < 0 ||
+            Number(body.lifetimeRemaining) > Number(body.lifetimeDuration) + 0.02
+          ) {
+            errors.push(`Тело ${body.id}: некорректный остаток времени жизни.`);
+          }
+        }
       }
     });
   }
@@ -1030,6 +1201,105 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
       });
     });
   }
+  const emitters: SceneEmitterDocument[] = [];
+  const emitterIds = new Set<number>();
+  const rawEmitters = raw.emitters === undefined ? [] : raw.emitters;
+  if (!Array.isArray(rawEmitters)) {
+    errors.push('Список генераторов повреждён.');
+  } else {
+    rawEmitters.forEach((entry, index) => {
+      if (!entry || typeof entry !== 'object') {
+        errors.push(`Генератор ${index} повреждён.`);
+        return;
+      }
+      const emitter = entry as Record<string, unknown>;
+      if (!isFiniteNumber(emitter.id) || emitter.id < 1 || !Number.isInteger(emitter.id) || emitterIds.has(emitter.id)) {
+        errors.push(`Генератор ${index}: некорректный id.`);
+        return;
+      }
+      emitterIds.add(emitter.id);
+      if (
+        !isFiniteNumber(emitter.x) ||
+        !isFiniteNumber(emitter.y) ||
+        !isFiniteNumber(emitter.angle) ||
+        !isFiniteNumber(emitter.rate) ||
+        Number(emitter.rate) <= 0 ||
+        Number(emitter.rate) > 1000 ||
+        !isFiniteNumber(emitter.burst) ||
+        !Number.isInteger(emitter.burst) ||
+        Number(emitter.burst) < 1 ||
+        Number(emitter.burst) > 32 ||
+        !isFiniteNumber(emitter.speed) ||
+        !isFiniteNumber(emitter.omega) ||
+        !isFiniteNumber(emitter.maxAlive) ||
+        !Number.isInteger(emitter.maxAlive) ||
+        Number(emitter.maxAlive) < 1 ||
+        Number(emitter.maxAlive) > 10000 ||
+        !isFiniteNumber(emitter.emitIntervalRemaining) ||
+        Number(emitter.emitIntervalRemaining) < 0
+      ) {
+        errors.push(`Генератор ${emitter.id}: некорректные параметры выпуска.`);
+        return;
+      }
+      if (typeof emitter.enabled !== 'boolean' || typeof emitter.ttlEnabled !== 'boolean') {
+        errors.push(`Генератор ${emitter.id}: некорректные флаги.`);
+        return;
+      }
+      if (emitter.ttlEnabled && (!isFiniteNumber(emitter.ttlSeconds) || Number(emitter.ttlSeconds) <= 0)) {
+        errors.push(`Генератор ${emitter.id}: некорректное время жизни экземпляров.`);
+        return;
+      }
+      const templ = (emitter.template ?? {}) as Record<string, unknown>;
+      const shape = templ.shape === 'box' || templ.shape === 'polygon' || templ.shape === 'circle' ? templ.shape : 'circle';
+      const vertices: Array<{ x: number; y: number }> = [];
+      if (Array.isArray(templ.vertices)) {
+        templ.vertices.forEach((vertex, vertexIndex) => {
+          const parsed = readVec(vertex, `Генератор ${emitter.id} вершина ${vertexIndex}`, errors);
+          if (parsed) {
+            vertices.push(parsed);
+          }
+        });
+      }
+      emitters.push({
+        id: Number(emitter.id),
+        x: Number(emitter.x),
+        y: Number(emitter.y),
+        angle: Number(emitter.angle),
+        enabled: Boolean(emitter.enabled),
+        rate: Number(emitter.rate),
+        burst: Number(emitter.burst),
+        speed: Number(emitter.speed),
+        omega: Number(emitter.omega),
+        ttlEnabled: Boolean(emitter.ttlEnabled),
+        ttlSeconds: isFiniteNumber(emitter.ttlSeconds) ? Number(emitter.ttlSeconds) : 0,
+        maxAlive: Number(emitter.maxAlive),
+        emitIntervalRemaining: Number(emitter.emitIntervalRemaining),
+        template: {
+          shape,
+          kind: templ.kind === 'static' ? 'static' : 'dynamic',
+          color: (templ.color as { r: number; g: number; b: number }) ?? { r: 200, g: 200, b: 200 },
+          radius: isFiniteNumber(templ.radius) ? Number(templ.radius) : 0.2,
+          halfWidth: isFiniteNumber(templ.halfWidth) ? Number(templ.halfWidth) : 0.25,
+          halfHeight: isFiniteNumber(templ.halfHeight) ? Number(templ.halfHeight) : 0.25,
+          vertices,
+          showBorder: templ.showBorder !== false,
+          text: typeof templ.text === 'string' ? templ.text : '',
+          density: isFiniteNumber(templ.density) ? Number(templ.density) : 1,
+          friction: isFiniteNumber(templ.friction) ? Number(templ.friction) : 0.4,
+          restitution: isFiniteNumber(templ.restitution) ? Number(templ.restitution) : 0.1,
+          limitRotation: templ.limitRotation !== false,
+          collisionLayers: isFiniteNumber(templ.collisionLayers) ? Number(templ.collisionLayers) : 1,
+          sensor: templ.sensor === true,
+          contactEvents: templ.sensor === true ? false : templ.contactEvents === true,
+        },
+      });
+    });
+  }
+  for (const body of bodies) {
+    if (body.emitterId !== 0 && !emitterIds.has(body.emitterId)) {
+      errors.push(`Тело ${body.id}: ссылка на отсутствующий генератор.`);
+    }
+  }
   if (errors.length > 0) {
     return { ok: false, error: errors[0] };
   }
@@ -1065,6 +1335,7 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
       },
       bodies,
       joints,
+      emitters,
       materials: Array.isArray(raw.materials) ? raw.materials : [],
       scripts: Array.isArray(raw.scripts) ? raw.scripts : [],
     },

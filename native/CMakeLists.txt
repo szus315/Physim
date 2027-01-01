@@ -76,6 +76,7 @@ add_library(physim_core STATIC
   src/polygon_geometry.cpp
   src/physics_figures.cpp
   src/physics_events.cpp
+  src/physics_runtime.cpp
   src/demo_scene.cpp
   src/simulation.cpp
   src/snapshot.cpp

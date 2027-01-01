@@ -1,6 +1,6 @@
 export const SNAPSHOT_MAGIC = 0x4d595350;
 export const STATIC_MAGIC = 0x54415453;
-export const STATIC_SCENE_VERSION = 8;
+export const STATIC_SCENE_VERSION = 9;
 export const SNAPSHOT_VERSION = 3;
 export const SNAPSHOT_HEADER_SIZE = 132;
 export const SNAPSHOT_BODY_SIZE = 32;
@@ -137,7 +137,44 @@ function asBytes(data: ArrayBuffer | Uint8Array): Uint8Array {
   return data instanceof Uint8Array ? data : new Uint8Array(data);
 }
 
-export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: number; bodies: StaticBody[]; joints: StaticJoint[] } {
+export interface StaticEmitter {
+  id: number;
+  x: number;
+  y: number;
+  angle: number;
+  enabled: boolean;
+  rate: number;
+  burst: number;
+  speed: number;
+  omega: number;
+  ttlEnabled: boolean;
+  ttlSeconds: number;
+  maxAlive: number;
+  emitIntervalRemaining: number;
+  template: {
+    shape: ShapeKind;
+    kind: number;
+    color: string;
+    radius: number;
+    halfWidth: number;
+    halfHeight: number;
+    vertices: Array<{ x: number; y: number }>;
+    density: number;
+    friction: number;
+    restitution: number;
+    limitRotation: boolean;
+    collisionLayers: number;
+    sensor: boolean;
+    contactEvents: boolean;
+  };
+}
+
+export function parseStaticScene(data: ArrayBuffer | Uint8Array): {
+  generation: number;
+  bodies: StaticBody[];
+  joints: StaticJoint[];
+  emitters: StaticEmitter[];
+} {
   const bytes = asBytes(data);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (view.byteLength < 16) {
@@ -286,7 +323,88 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
     });
     offset += 112;
   }
-  return { generation, bodies, joints };
+  const emitters: StaticEmitter[] = [];
+  if (offset + 4 > view.byteLength) {
+    throw new Error('static scene emitters header is missing');
+  }
+  const emitterCount = view.getUint32(offset, true);
+  offset += 4;
+  for (let i = 0; i < emitterCount; i += 1) {
+    if (offset + 64 > view.byteLength) {
+      throw new Error('static scene emitter is truncated');
+    }
+    const id = view.getUint32(offset, true);
+    const x = view.getFloat32(offset + 4, true);
+    const y = view.getFloat32(offset + 8, true);
+    const angle = view.getFloat32(offset + 12, true);
+    const enabled = view.getUint8(offset + 16) !== 0;
+    const rate = view.getFloat32(offset + 17, true);
+    const burst = view.getInt32(offset + 21, true);
+    const speed = view.getFloat32(offset + 25, true);
+    const omega = view.getFloat32(offset + 29, true);
+    const ttlEnabled = view.getUint8(offset + 33) !== 0;
+    const ttlSeconds = view.getFloat32(offset + 34, true);
+    const maxAlive = view.getInt32(offset + 38, true);
+    const emitIntervalRemaining = view.getFloat32(offset + 42, true);
+    const shape = view.getUint8(offset + 46) as ShapeKind;
+    const kind = view.getUint8(offset + 47);
+    const r = view.getUint8(offset + 48);
+    const g = view.getUint8(offset + 49);
+    const b = view.getUint8(offset + 50);
+    const radius = view.getFloat32(offset + 51, true);
+    const halfWidth = view.getFloat32(offset + 55, true);
+    const halfHeight = view.getFloat32(offset + 59, true);
+    const vertexCount = view.getUint8(offset + 63);
+    offset += 64;
+    const vertices: Array<{ x: number; y: number }> = [];
+    for (let v = 0; v < vertexCount; v += 1) {
+      vertices.push({ x: view.getFloat32(offset, true), y: view.getFloat32(offset + 4, true) });
+      offset += 8;
+    }
+    if (offset + 17 > view.byteLength) {
+      throw new Error('static scene emitter template is truncated');
+    }
+    const density = view.getFloat32(offset, true);
+    const friction = view.getFloat32(offset + 4, true);
+    const restitution = view.getFloat32(offset + 8, true);
+    const limitRotation = view.getUint8(offset + 12) !== 0;
+    const collisionLayers = view.getUint16(offset + 13, true);
+    const sensor = view.getUint8(offset + 15) !== 0;
+    const contactEvents = view.getUint8(offset + 16) !== 0;
+    offset += 17;
+    emitters.push({
+      id,
+      x,
+      y,
+      angle,
+      enabled,
+      rate,
+      burst,
+      speed,
+      omega,
+      ttlEnabled,
+      ttlSeconds,
+      maxAlive,
+      emitIntervalRemaining,
+      template: {
+        shape,
+        kind,
+        color: `rgb(${r}, ${g}, ${b})`,
+        radius,
+        halfWidth,
+        halfHeight,
+        vertices,
+        density,
+        friction,
+        restitution,
+        limitRotation,
+        collisionLayers,
+        sensor,
+        contactEvents,
+      },
+    });
+  }
+  return { generation, bodies, joints, emitters };
 }
 
 export function parseSnapshot(data: ArrayBuffer | Uint8Array): Snapshot {

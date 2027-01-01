@@ -74,6 +74,8 @@ interface PhysimApi {
       sequence: number;
     }>;
     sensors?: Array<{ figureId: number; visitorCount: number }>;
+    lifetimes?: Array<{ bodyId: number; remaining: number; duration: number }>;
+    emitters?: Array<{ emitterId: number; liveCount: number; atLimit: boolean; enabled: boolean }>;
   }>;
   getSceneEpoch: () => Promise<number>;
   getCommandStats: () => Promise<{

@@ -99,6 +99,13 @@ export const CONTEXT_ACTIONS: ContextAction[] = [
   { key: 'material', label: 'Материал', group: 'main', attachId: 'material', available: bodiesOnly },
   { key: 'layers', label: 'Слои столкновений', group: 'main', attachId: 'layers', available: bodiesOnly },
   { key: 'sensor', label: 'Сенсор', group: 'main', attachId: 'sensor', available: bodiesOnly },
+  { key: 'lifetime', label: 'Время жизни', group: 'main', attachId: 'lifetime', available: bodiesOnly },
+  {
+    key: 'make-emitter',
+    label: 'Создать генератор из объекта',
+    group: 'main',
+    available: (selection) => bodiesOnly(selection) && selection.bodyIds.length === 1 && !selection.compound,
+  },
   { key: 'circle', label: 'Круг', group: 'main', attachId: 'circle', available: allCircles },
   { key: 'velocity', label: 'Скорости', group: 'main', available: bodiesOnly },
   { key: 'info', label: 'Информация', group: 'main', available: (selection) => selection.bodyIds.length + selection.jointIds.length > 0 },

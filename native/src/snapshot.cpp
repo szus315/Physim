@@ -29,7 +29,8 @@ std::vector<std::uint8_t> encodeStaticScene(
     std::uint32_t generation,
     const std::vector<FigureStaticDesc>& figures,
     const std::vector<BodyStaticDesc>& bodies,
-    const std::vector<JointRecord>& joints) {
+    const std::vector<JointRecord>& joints,
+    const std::vector<EmitterRecord>& emitters) {
   std::vector<std::uint8_t> out;
   StaticHeader header{};
   header.generation = generation;
@@ -158,6 +159,54 @@ std::vector<std::uint8_t> encodeStaticScene(
     const std::uint8_t colorPad = 0;
     appendBytes(out, &colorPad, 1);
     appendBytes(out, &joint.displayWidth, sizeof(float));
+  }
+
+  const std::uint32_t emitterCount = static_cast<std::uint32_t>(emitters.size());
+  appendBytes(out, &emitterCount, sizeof(emitterCount));
+  for (const EmitterRecord& emitter : emitters) {
+    appendBytes(out, &emitter.id, sizeof(emitter.id));
+    appendBytes(out, &emitter.x, sizeof(float));
+    appendBytes(out, &emitter.y, sizeof(float));
+    appendBytes(out, &emitter.angle, sizeof(float));
+    const std::uint8_t enabled = emitter.enabled ? 1 : 0;
+    appendBytes(out, &enabled, 1);
+    appendBytes(out, &emitter.rate, sizeof(float));
+    const std::int32_t burst = emitter.burst;
+    appendBytes(out, &burst, sizeof(burst));
+    appendBytes(out, &emitter.speed, sizeof(float));
+    appendBytes(out, &emitter.omega, sizeof(float));
+    const std::uint8_t ttlEnabled = emitter.ttlEnabled ? 1 : 0;
+    appendBytes(out, &ttlEnabled, 1);
+    appendBytes(out, &emitter.ttlSeconds, sizeof(float));
+    const std::int32_t maxAlive = emitter.maxAlive;
+    appendBytes(out, &maxAlive, sizeof(maxAlive));
+    appendBytes(out, &emitter.emitIntervalRemaining, sizeof(float));
+    const std::uint8_t shape = static_cast<std::uint8_t>(emitter.templ.shape);
+    const std::uint8_t kind = static_cast<std::uint8_t>(emitter.templ.kind);
+    appendBytes(out, &shape, 1);
+    appendBytes(out, &kind, 1);
+    appendBytes(out, &emitter.templ.color.r, 1);
+    appendBytes(out, &emitter.templ.color.g, 1);
+    appendBytes(out, &emitter.templ.color.b, 1);
+    appendBytes(out, &emitter.templ.radius, sizeof(float));
+    appendBytes(out, &emitter.templ.halfWidth, sizeof(float));
+    appendBytes(out, &emitter.templ.halfHeight, sizeof(float));
+    const std::uint8_t vertexCount = static_cast<std::uint8_t>(std::min<std::size_t>(emitter.templ.vertices.size(), 128));
+    appendBytes(out, &vertexCount, 1);
+    for (std::uint8_t v = 0; v < vertexCount; ++v) {
+      appendBytes(out, &emitter.templ.vertices[v].x, sizeof(float));
+      appendBytes(out, &emitter.templ.vertices[v].y, sizeof(float));
+    }
+    appendBytes(out, &emitter.templ.density, sizeof(float));
+    appendBytes(out, &emitter.templ.friction, sizeof(float));
+    appendBytes(out, &emitter.templ.restitution, sizeof(float));
+    const std::uint8_t limitRotation = emitter.templ.limitRotation ? 1 : 0;
+    appendBytes(out, &limitRotation, 1);
+    appendBytes(out, &emitter.templ.collisionLayers, sizeof(emitter.templ.collisionLayers));
+    const std::uint8_t sensor = emitter.templ.sensor ? 1 : 0;
+    const std::uint8_t contactEvents = emitter.templ.contactEvents ? 1 : 0;
+    appendBytes(out, &sensor, 1);
+    appendBytes(out, &contactEvents, 1);
   }
   return out;
 }

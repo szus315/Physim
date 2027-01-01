@@ -2667,6 +2667,54 @@ export async function runEditorTest(
       throw new Error(m51.error || 'm51 editor tests failed');
     }
 
+    const m52 = (await execute(`
+      (async () => {
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const clickTitle = (title) => {
+          const button = document.querySelector('button[title="' + title + '"]');
+          if (button instanceof HTMLElement) button.click();
+        };
+        clickTitle('Вписать сцену');
+        await sleep(80);
+        await window.physim.setPaused(true);
+        await sleep(40);
+        const fitted = window.physimDebug?.camera?.();
+        const canvas = document.querySelector('canvas');
+        if (!fitted || !(canvas instanceof HTMLCanvasElement)) return { error: 'm52 camera missing' };
+        const rect = canvas.getBoundingClientRect();
+        const toClient = (wx, wy) => ({
+          x: rect.left + (wx - fitted.x) * fitted.pixelsPerMeter + rect.width * 0.5,
+          y: rect.top + rect.height * 0.5 - (wy - fitted.y) * fitted.pixelsPerMeter,
+        });
+        clickTitle('Генератор');
+        await sleep(30);
+        const point = toClient(-2, 5);
+        canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: point.x, clientY: point.y, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse' }));
+        canvas.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: point.x, clientY: point.y, button: 0, buttons: 0, pointerId: 1, pointerType: 'mouse' }));
+        await sleep(80);
+        const info = window.physimDebug?.sceneInfo?.();
+        const selected = window.physimDebug?.selection?.();
+        if (!info || info.emitters < 1) return { error: 'generator was not placed' };
+        if (!selected || selected.emitters.length !== 1) return { error: 'generator was not selected' };
+        canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: point.x, clientY: point.y, button: 2 }));
+        await sleep(50);
+        const generatorItem = [...document.querySelectorAll('.menu-item')].find((button) => (button.textContent || '').trim() === 'Генератор' && !(button instanceof HTMLButtonElement && button.disabled));
+        if (!(generatorItem instanceof HTMLElement)) return { error: 'generator menu item missing' };
+        generatorItem.click();
+        await sleep(50);
+        const generatorDialog = [...document.querySelectorAll('.float-dialog')].find((dialog) => (dialog.querySelector('strong')?.textContent || '').trim() === 'Генератор');
+        if (!(generatorDialog instanceof HTMLElement)) return { error: 'generator dialog missing' };
+        const cameraAfter = window.physimDebug?.camera?.();
+        if (!cameraAfter || Math.abs(cameraAfter.x - fitted.x) > 1e-4 || Math.abs(cameraAfter.y - fitted.y) > 1e-4) {
+          return { error: 'generator placement moved the camera' };
+        }
+        return { error: '', ok: true };
+      })()
+    `)) as { ok?: boolean; error?: string };
+    if (m52.error || !m52.ok) {
+      throw new Error(m52.error || 'm52 editor tests failed');
+    }
+
     result.ok = true;
     result.circleId = circleId;
     result.boxId = boxId;

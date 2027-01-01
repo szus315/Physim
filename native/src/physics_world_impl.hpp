@@ -100,6 +100,35 @@ struct PhysicsWorld::Impl {
   int staticContactFigureCount = 0;
   int reportingRefreshCount = 0;
   std::uint64_t stepIndex = 0;
+  std::unordered_set<std::uint32_t> notedReportingFigures;
+  std::unordered_set<std::uint32_t> sensorObservers;
+  std::unordered_set<std::uint32_t> contactObservers;
+  std::unordered_set<std::uint32_t> dirtyReconcileFigures;
+  bool reconcileAllObservers = false;
+  struct LifetimeSlot {
+    BodyLifetime settings{};
+    std::uint64_t deadlineStep = 0;
+    std::uint32_t token = 0;
+  };
+  struct LifetimeDeadline {
+    std::uint64_t deadlineStep = 0;
+    std::uint32_t bodyId = 0;
+    std::uint32_t token = 0;
+    bool operator>(const LifetimeDeadline& other) const {
+      return deadlineStep > other.deadlineStep || (deadlineStep == other.deadlineStep && bodyId > other.bodyId);
+    }
+  };
+  std::unordered_map<std::uint32_t, LifetimeSlot> lifetimes;
+  std::vector<LifetimeDeadline> lifetimeHeap;
+  std::uint32_t nextLifetimeToken = 1;
+  std::unordered_map<std::uint32_t, EmitterRecord> emitters;
+  std::unordered_map<std::uint32_t, std::uint32_t> bodyEmitter;
+  std::unordered_map<std::uint32_t, int> emitterLiveCount;
+  std::uint32_t nextEmitterId = 1;
+  std::size_t emitterCursor = 0;
+  float physicsDt = 1.0f / 320.0f;
+  bool topologyChanged = false;
+  int lastSpawnSkipped = 0;
 };
 
 inline PhysicsWorld::Impl::NativePairKey makeNativePairKey(b2ShapeId first, b2ShapeId second, bool sensor) {

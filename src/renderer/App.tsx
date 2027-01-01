@@ -26,6 +26,8 @@ import {
   MaterialDialogBody,
   CollisionLayersDialogBody,
   SensorDialogBody,
+  LifetimeDialogBody,
+  EmitterDialogBody,
   objectDialogTitle,
   TextDialogBody,
   VelocityDialogBody,
@@ -142,6 +144,7 @@ export function App() {
   const [showJoints, setShowJoints] = useState(true);
   const [systemDialogs, setSystemDialogs] = useState(defaultSystemDialogs);
   const [windows, setWindows] = useState<ObjectWindow[]>([]);
+  const [emitterWindow, setEmitterWindow] = useState<{ id: number; x: number; y: number; z: number; collapsed: boolean } | null>(null);
   const [newSceneOpen, setNewSceneOpen] = useState(false);
   const [newSceneZ, setNewSceneZ] = useState(30);
   const [newSceneDraft, setNewSceneDraft] = useState(defaultNewScene);
@@ -273,7 +276,8 @@ export function App() {
           runtime.editor.ensureContextTarget(worldX, worldY);
           const bodies = runtime.editor.selectedBodies;
           const joints = runtime.editor.selectedJoints;
-          if (bodies.length === 0 && joints.length === 0) {
+          const emitters = runtime.editor.selectedEmitters;
+          if (bodies.length === 0 && joints.length === 0 && emitters.length === 0) {
             closeContext();
             return;
           }
@@ -281,6 +285,10 @@ export function App() {
           setContextJointId(joints[0] ?? null);
           setContextEpoch(runtime.scene.sceneEpoch);
           setWindows((current) => current.filter((item) => !item.attached));
+          if (emitters.length > 0 && bodies.length === 0 && joints.length === 0) {
+            openMenu('emitter-context', clientX, clientY);
+            return;
+          }
           openMenu(bodies.length > 0 && joints.length > 0 ? 'mixed-context' : joints.length > 0 ? 'joint-context' : 'context', clientX, clientY);
         },
       })
@@ -336,6 +344,9 @@ export function App() {
     }
     if (jointWindow && (jointWindow.epoch !== epoch || jointWindow.ids.some((id) => !runtimeRef.current?.scene.staticJoints.some((joint) => joint.id === id)))) {
       setJointWindow(null);
+    }
+    if (emitterWindow && !runtimeRef.current?.scene.staticEmitters.some((emitter) => emitter.id === emitterWindow.id)) {
+      setEmitterWindow(null);
     }
   }, [closeContext, contextId, contextJointId, hud, jointWindow]);
 
@@ -643,6 +654,15 @@ export function App() {
       void runtimeRef.current?.editor.deleteSelected();
       return;
     }
+    if (key === 'make-emitter') {
+      const bodyId = selectedBodies[0];
+      if (bodyId) {
+        runtimeRef.current!.editor.pendingEmitterTemplateBody = bodyId;
+        runtimeRef.current?.editor.setTool('generator');
+        setTool('generator');
+      }
+      return;
+    }
     if (key === 'clone') {
       void runEditor({ kind: 'clone', bodyIds: selectedBodies, dx: 0.35, dy: 0.35 }).then((created) => {
         runtimeRef.current?.editor.setSelection(created, []);
@@ -884,6 +904,9 @@ export function App() {
         <IconButton title="Полигон" active={tool === 'polygon'} onClick={() => chooseTool('polygon')}>
           {Icons.polygon}
         </IconButton>
+        <IconButton title="Генератор" active={tool === 'generator'} onClick={() => chooseTool('generator')}>
+          {Icons.generator}
+        </IconButton>
         <div className="rule" />
         <IconButton title="Шарнир" active={tool === 'hinge'} onClick={() => chooseTool('hinge')}>
           {Icons.hinge}
@@ -1034,6 +1057,29 @@ export function App() {
         </Menu>
       ) : null}
 
+      {menu && menu.id === 'emitter-context' && (runtimeRef.current?.editor.selectedEmitters.length ?? 0) > 0 ? (
+        <Menu x={menu.x} y={menu.y} zIndex={menu.z} onClose={closeContext}>
+          <MenuItem disabled>Генератор</MenuItem>
+          <MenuItem
+            onSelect={() => {
+              const id = runtimeRef.current?.editor.selectedEmitters[0];
+              if (id) {
+                setEmitterWindow({ id, x: Math.max(12, menu.x + 12), y: Math.max(12, menu.y + 12), z: raiseLayer(), collapsed: false });
+              }
+            }}
+          >
+            Генератор
+          </MenuItem>
+          <MenuItem
+            onSelect={() => {
+              void runtimeRef.current?.editor.deleteSelected();
+            }}
+          >
+            Удалить
+          </MenuItem>
+        </Menu>
+      ) : null}
+
       {menu && (menu.id === 'context' || menu.id === 'joint-context' || menu.id === 'mixed-context') && (selectedBodies.length > 0 || selectedJoints.length > 0) ? (
         <Menu
           x={menu.x}
@@ -1044,7 +1090,7 @@ export function App() {
           onHoverIdle={closeAttachedDialogs}
           onHoverPlain={closeAttachedDialogs}
           onHoverAttach={(attachId, item) => {
-            if (attachId === 'appearance' || attachId === 'text' || attachId === 'material' || attachId === 'circle' || attachId === 'layers' || attachId === 'sensor') {
+            if (attachId === 'appearance' || attachId === 'text' || attachId === 'material' || attachId === 'circle' || attachId === 'layers' || attachId === 'sensor' || attachId === 'lifetime') {
               attachCategory(attachId, item);
             }
           }}
@@ -1421,7 +1467,7 @@ export function App() {
           ? [selectedFigure]
           : item.bodyIds.flatMap((id) => (runtimeRef.current?.scene.staticBodies ?? []).filter((figure) => (figure.bodyId ?? figure.id) === id));
         const body = selectedFigure ?? bodies[0] ?? bodyOf(item.bodyId);
-        if (item.kind !== 'info' && !body) {
+        if (item.kind !== 'info' && item.kind !== 'lifetime' && !body) {
           return null;
         }
         if (item.kind === 'text' && (!body || bodies.some((entry) => entry.shape !== 1))) {
@@ -1542,6 +1588,45 @@ export function App() {
                     figureIds: bodies.map((entry) => entry.id),
                     sensor: { contactEvents },
                   });
+                }}
+              />
+            ) : null}
+            {item.kind === 'lifetime' ? (
+              <LifetimeDialogBody
+                enabled={Boolean(runtimeRef.current?.scene.lifetimeOf(item.bodyIds[0]))}
+                duration={runtimeRef.current?.scene.lifetimeOf(item.bodyIds[0])?.duration ?? 1}
+                remaining={
+                  item.bodyIds.length === 1
+                    ? (runtimeRef.current?.scene.lifetimeOf(item.bodyIds[0])?.remaining ?? null)
+                    : item.bodyIds.every((id) => {
+                          const a = runtimeRef.current?.scene.lifetimeOf(id);
+                          const b = runtimeRef.current?.scene.lifetimeOf(item.bodyIds[0]);
+                          return (a?.remaining ?? null) === (b?.remaining ?? null);
+                        })
+                      ? (runtimeRef.current?.scene.lifetimeOf(item.bodyIds[0])?.remaining ?? null)
+                      : null
+                }
+                mixed={item.bodyIds.some((id) => Boolean(runtimeRef.current?.scene.lifetimeOf(id)) !== Boolean(runtimeRef.current?.scene.lifetimeOf(item.bodyIds[0])))}
+                onEnabled={(enabled) => {
+                  void runtimeRef.current?.commands.editorOp({
+                    kind: 'lifetime',
+                    bodyIds: item.bodyIds,
+                    lifetimeEnabled: enabled,
+                    lifetimeDuration: runtimeRef.current?.scene.lifetimeOf(item.bodyIds[0])?.duration || 1,
+                    lifetimeRestart: true,
+                  });
+                }}
+                onDuration={(lifetimeDuration) => {
+                  void runtimeRef.current?.commands.editorOp({
+                    kind: 'lifetime',
+                    bodyIds: item.bodyIds,
+                    lifetimeEnabled: true,
+                    lifetimeDuration,
+                    lifetimeRestart: true,
+                  });
+                }}
+                onRestart={() => {
+                  void runtimeRef.current?.commands.editorOp({ kind: 'restartLifetime', bodyIds: item.bodyIds });
                 }}
               />
             ) : null}
@@ -1682,6 +1767,42 @@ export function App() {
           </FloatingDialog>
         );
       })}
+
+      {emitterWindow && runtimeRef.current?.scene.staticEmitters.find((emitter) => emitter.id === emitterWindow.id) ? (
+        <FloatingDialog
+          windowId="emitter-props"
+          title="Генератор"
+          open
+          collapsed={emitterWindow.collapsed}
+          x={emitterWindow.x}
+          y={emitterWindow.y}
+          zIndex={emitterWindow.z}
+          onClose={() => setEmitterWindow(null)}
+          onToggleCollapse={() => setEmitterWindow((current) => (current ? { ...current, collapsed: !current.collapsed } : current))}
+          onFocus={() => setEmitterWindow((current) => (current ? { ...current, z: raiseLayer() } : current))}
+          onMove={(x, y) => setEmitterWindow((current) => (current ? { ...current, x, y } : current))}
+        >
+          <EmitterDialogBody
+            emitter={runtimeRef.current.scene.staticEmitters.find((emitter) => emitter.id === emitterWindow.id)!}
+            liveCount={runtimeRef.current.scene.emitterRuntime(emitterWindow.id)?.liveCount ?? 0}
+            atLimit={runtimeRef.current.scene.emitterRuntime(emitterWindow.id)?.atLimit ?? false}
+            onPatch={(patch) => {
+              const emitter = runtimeRef.current?.scene.staticEmitters.find((item) => item.id === emitterWindow.id);
+              if (!emitter) {
+                return;
+              }
+              void runtimeRef.current?.commands.editorOp({
+                kind: 'emitterProps',
+                emitterIds: [emitter.id],
+                emitter: { ...emitter, ...patch, template: emitter.template },
+              });
+            }}
+            onFire={() => {
+              void runtimeRef.current?.commands.editorOp({ kind: 'fireEmitter', emitterIds: [emitterWindow.id] });
+            }}
+          />
+        </FloatingDialog>
+      ) : null}
     </div>
   );
 }

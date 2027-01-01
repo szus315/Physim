@@ -4,10 +4,11 @@ import { Checkbox } from './Checkbox';
 import { ColorPicker } from './ColorPicker';
 import { PropertyField } from './PropertyField';
 import { bodyArea, hexToRgb, rgbToHex } from './bodyArea';
-import { MIN_CIRCLE_RADIUS_M } from './formatNumber';
+import { formatTime, MIN_CIRCLE_RADIUS_M } from './formatNumber';
+import type { StaticEmitter } from '../protocol';
 import { MATERIAL_PRESETS } from './materials';
 
-export type ObjectDialogKind = 'appearance' | 'text' | 'material' | 'circle' | 'velocity' | 'info' | 'layers' | 'sensor';
+export type ObjectDialogKind = 'appearance' | 'text' | 'material' | 'circle' | 'velocity' | 'info' | 'layers' | 'sensor' | 'lifetime';
 
 export function objectDialogTitle(kind: ObjectDialogKind): string {
   if (kind === 'material') {
@@ -30,6 +31,9 @@ export function objectDialogTitle(kind: ObjectDialogKind): string {
   }
   if (kind === 'sensor') {
     return 'Сенсор';
+  }
+  if (kind === 'lifetime') {
+    return 'Время жизни';
   }
   return 'Внешний вид';
 }
@@ -514,6 +518,118 @@ export function SensorDialogBody({
         </p>
       ) : null}
       {lastEvent ? <p className="hint">{lastEvent}</p> : null}
+    </>
+  );
+}
+
+export function LifetimeDialogBody({
+  enabled,
+  duration,
+  remaining,
+  mixed = false,
+  onEnabled,
+  onDuration,
+  onRestart,
+}: {
+  enabled: boolean;
+  duration: number;
+  remaining: number | null;
+  mixed?: boolean;
+  onEnabled: (enabled: boolean) => void;
+  onDuration: (duration: number) => void;
+  onRestart: () => void;
+}) {
+  const [localEnabled, setLocalEnabled] = useState(enabled);
+  const [localDuration, setLocalDuration] = useState(duration > 0 ? duration : 1);
+  useEffect(() => {
+    setLocalEnabled(enabled);
+  }, [enabled]);
+  useEffect(() => {
+    if (duration > 0) {
+      setLocalDuration(duration);
+    }
+  }, [duration]);
+  return (
+    <>
+      {mixed ? <p className="hint">Время жизни · разные значения</p> : null}
+      <Checkbox
+        checked={localEnabled}
+        onChange={(next) => {
+          setLocalEnabled(next);
+          onEnabled(next);
+        }}
+      >
+        Ограничивать время жизни
+      </Checkbox>
+      <PropertyField
+        label="Время жизни"
+        unit="с"
+        value={localDuration}
+        min={0.000001}
+        max={1000000}
+        sliderMin={0.005}
+        sliderMax={30}
+        step={0.001}
+        disabled={!localEnabled}
+        onChange={(next) => {
+          setLocalDuration(next);
+          onDuration(next);
+        }}
+      />
+      <p className="muted">Осталось: {remaining === null ? '—' : formatTime(remaining)}</p>
+      <button type="button" disabled={!localEnabled} onClick={onRestart}>
+        Перезапустить таймер
+      </button>
+    </>
+  );
+}
+
+export function EmitterDialogBody({
+  emitter,
+  liveCount,
+  atLimit,
+  onPatch,
+  onFire,
+}: {
+  emitter: StaticEmitter;
+  liveCount: number;
+  atLimit: boolean;
+  onPatch: (patch: Record<string, unknown>) => void;
+  onFire: () => void;
+}) {
+  return (
+    <>
+      <Checkbox checked={emitter.enabled} onChange={(enabled) => onPatch({ enabled })}>
+        Включён
+      </Checkbox>
+      <PropertyField label="Частота" unit="об/с" value={emitter.rate} min={0.001} max={1000} sliderMin={0.1} sliderMax={20} step={0.1} onChange={(rate) => onPatch({ rate })} />
+      <PropertyField label="За срабатывание" value={emitter.burst} min={1} max={32} sliderMin={1} sliderMax={8} step={1} integer onChange={(burst) => onPatch({ burst })} />
+      <PropertyField label="Начальная скорость" unit="м/с" value={emitter.speed} min={-100} max={100} sliderMin={0} sliderMax={10} step={0.1} onChange={(speed) => onPatch({ speed })} />
+      <PropertyField label="Угловая скорость" unit="рад/с" value={emitter.omega} min={-100} max={100} sliderMin={-10} sliderMax={10} step={0.1} onChange={(omega) => onPatch({ omega })} />
+      <Checkbox checked={emitter.ttlEnabled} onChange={(ttlEnabled) => onPatch({ ttlEnabled, ttlSeconds: emitter.ttlSeconds > 0 ? emitter.ttlSeconds : 1 })}>
+        Время жизни экземпляров
+      </Checkbox>
+      <PropertyField
+        label="TTL"
+        unit="с"
+        value={emitter.ttlSeconds > 0 ? emitter.ttlSeconds : 1}
+        min={0.000001}
+        max={1000000}
+        sliderMin={0.005}
+        sliderMax={30}
+        step={0.001}
+        disabled={!emitter.ttlEnabled}
+        onChange={(ttlSeconds) => onPatch({ ttlSeconds, ttlEnabled: true })}
+      />
+      <PropertyField label="Максимум живых" value={emitter.maxAlive} min={1} max={10000} sliderMin={1} sliderMax={1000} step={1} integer onChange={(maxAlive) => onPatch({ maxAlive })} />
+      <p className="hint">Лимит живых экземпляров этого генератора. После удаления или истечения TTL выпуск возобновляется. За шаг все генераторы вместе создают не больше 128 тел.</p>
+      <p className="muted">
+        Шаблон: {emitter.template.shape === 0 ? 'круг' : emitter.template.shape === 1 ? 'прямоугольник' : 'полигон'}
+      </p>
+      <p className="muted">Живых экземпляров: {liveCount}{atLimit ? ' · лимит достигнут' : ''}</p>
+      <button type="button" onClick={onFire}>
+        Создать один раз
+      </button>
     </>
   );
 }

@@ -5647,6 +5647,401 @@ int main() {
     }
   }
 
+  {
+    auto makeWorld = [](PhysicsWorld& target) {
+      SimulationParams local;
+      local.workerAuto = false;
+      local.workerCount = 1;
+      local.sleeping = false;
+      target.createEmpty(local);
+      target.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+      target.setGravity(0.0f);
+    };
+    auto spawnCircleAt = [](PhysicsWorld& target, float x, float y, float radius, BodyKind kind) {
+      SceneBodyRecord body;
+      body.desc.shape = ShapeKind::Circle;
+      body.desc.kind = kind;
+      body.desc.radius = radius;
+      body.x = x;
+      body.y = y;
+      body.density = 1.0f;
+      return target.spawnBody(body);
+    };
+    auto spawnBoxAt = [](PhysicsWorld& target, float x, float y, float half, BodyKind kind) {
+      SceneBodyRecord body;
+      body.desc.shape = ShapeKind::Box;
+      body.desc.kind = kind;
+      body.desc.halfWidth = half;
+      body.desc.halfHeight = half;
+      body.x = x;
+      body.y = y;
+      body.density = 1.0f;
+      return target.spawnBody(body);
+    };
+    auto enableContact = [](PhysicsWorld& target, std::uint32_t bodyId) {
+      SensorPatch patch;
+      patch.hasContactEvents = true;
+      patch.contactEvents = true;
+      bool changed = false;
+      return target.setFigureSensor(target.bodyFigureIds(bodyId).front(), patch, changed);
+    };
+    auto enableSensor = [](PhysicsWorld& target, std::uint32_t bodyId) {
+      SensorPatch patch;
+      patch.hasSensor = true;
+      patch.sensor = true;
+      bool changed = false;
+      return target.setFigureSensor(target.bodyFigureIds(bodyId).front(), patch, changed);
+    };
+
+    PhysicsWorld order;
+    makeWorld(order);
+    const std::uint32_t staticWatch = spawnBoxAt(order, -2.0f, 2.0f, 0.3f, BodyKind::Static);
+    const std::uint32_t dynamicWatch = spawnBoxAt(order, 2.0f, 2.0f, 0.3f, BodyKind::Dynamic);
+    if (staticWatch == 0 || dynamicWatch == 0 || !enableContact(order, staticWatch) || !enableContact(order, dynamicWatch)) {
+      return fail("observer order setup");
+    }
+    if (order.reportingContactCount() != 2 || order.reportingStaticContactCount() != 1) {
+      return fail("observer counts before destroy");
+    }
+    if (!order.destroyBody(staticWatch) || order.reportingContactCount() != 1 || order.reportingStaticContactCount() != 0) {
+      return fail("static-first destroy left static contact observer");
+    }
+    if (!order.destroyBody(dynamicWatch) || order.reportingContactCount() != 0 || order.reportingStaticContactCount() != 0) {
+      return fail("last contact observer was not removed");
+    }
+
+    PhysicsWorld reverse;
+    makeWorld(reverse);
+    const std::uint32_t dynFirst = spawnBoxAt(reverse, 2.0f, 2.0f, 0.3f, BodyKind::Dynamic);
+    const std::uint32_t statSecond = spawnBoxAt(reverse, -2.0f, 2.0f, 0.3f, BodyKind::Static);
+    if (dynFirst == 0 || statSecond == 0 || !enableContact(reverse, dynFirst) || !enableContact(reverse, statSecond)) {
+      return fail("reverse observer setup");
+    }
+    if (!reverse.destroyBody(dynFirst) || reverse.reportingContactCount() != 1 || reverse.reportingStaticContactCount() != 1) {
+      return fail("dynamic-first destroy changed static observer");
+    }
+    if (!reverse.destroyBody(statSecond) || reverse.reportingContactCount() != 0 || reverse.reportingStaticContactCount() != 0) {
+      return fail("static observer remained after last destroy");
+    }
+
+    PhysicsWorld gone;
+    makeWorld(gone);
+    const std::uint32_t sensorId = spawnBoxAt(gone, 0.0f, 2.0f, 0.4f, BodyKind::Static);
+    const std::uint32_t visitorId = spawnCircleAt(gone, 0.0f, 2.0f, 0.15f, BodyKind::Dynamic);
+    if (sensorId == 0 || visitorId == 0 || !enableSensor(gone, sensorId)) {
+      return fail("gone sensor setup");
+    }
+    gone.step(1.0f / 320.0f, 4);
+    if (gone.sensorVisitorCount(gone.bodyFigureIds(sensorId).front()) != 1) {
+      return fail("visitor missing before radius edit");
+    }
+    CirclePatch radius;
+    radius.hasRadius = true;
+    radius.radius = 0.18f;
+    bool radiusChanged = false;
+    if (!gone.setFigureCircle(gone.bodyFigureIds(visitorId).front(), radius, radiusChanged) ||
+        gone.sensorVisitorCount(gone.bodyFigureIds(sensorId).front()) != 1) {
+      return fail("paused radius edit lost last confirmed overlap");
+    }
+    if (!gone.destroyBody(visitorId) || gone.sensorVisitorCount(gone.bodyFigureIds(sensorId).front()) != 0) {
+      return fail("destroyed visitor remained after radius invalidation");
+    }
+
+    PhysicsWorld ttl;
+    makeWorld(ttl);
+    const std::uint32_t timed = spawnCircleAt(ttl, 0.0f, 2.0f, 0.2f, BodyKind::Dynamic);
+    const std::uint32_t immortal = spawnCircleAt(ttl, 2.0f, 2.0f, 0.2f, BodyKind::Dynamic);
+    if (timed == 0 || immortal == 0 || !ttl.setBodyLifetime(timed, true, 0.005f, true)) {
+      return fail("ttl setup");
+    }
+    ttl.step(1.0f / 320.0f, 4);
+    if (ttl.findStaticBody(timed) == nullptr) {
+      return fail("ttl 0.005 expired after first step");
+    }
+    ttl.step(1.0f / 320.0f, 4);
+    if (ttl.findStaticBody(timed) != nullptr || ttl.findStaticBody(immortal) == nullptr) {
+      return fail("ttl 0.005 did not expire after two steps");
+    }
+    if (!ttl.setBodyLifetime(immortal, true, 0.02f, true)) {
+      return fail("ttl enable");
+    }
+    BodyLifetime beforeSame;
+    ttl.bodyLifetime(immortal, beforeSame);
+    ttl.step(1.0f / 320.0f, 4);
+    if (!ttl.setBodyLifetime(immortal, true, 0.02f, false)) {
+      return fail("same ttl apply");
+    }
+    BodyLifetime afterSame;
+    ttl.bodyLifetime(immortal, afterSame);
+    if (!(afterSame.remaining < beforeSame.remaining)) {
+      return fail("same ttl value reset the timer");
+    }
+    SceneCapture saved;
+    ttl.captureScene(saved);
+    PhysicsWorld restored;
+    makeWorld(restored);
+    if (!restored.loadScene(saved) || restored.findStaticBody(immortal) == nullptr) {
+      return fail("ttl load");
+    }
+    BodyLifetime loadedLife;
+    restored.bodyLifetime(immortal, loadedLife);
+    if (!loadedLife.enabled || !(loadedLife.remaining > 0.0f) || loadedLife.remaining > afterSame.remaining + 1.0e-4f) {
+      return fail("ttl remaining was not restored");
+    }
+
+    PhysicsWorld emit;
+    makeWorld(emit);
+    EmitterRecord generator;
+    generator.x = 0.0f;
+    generator.y = 3.0f;
+    generator.rate = 1.0f;
+    generator.burst = 1;
+    generator.speed = 1.5f;
+    generator.ttlEnabled = true;
+    generator.ttlSeconds = 0.005f;
+    const std::uint32_t emitterId = emit.spawnEmitter(generator);
+    if (emitterId == 0) {
+      return fail("emitter spawn");
+    }
+    emit.step(1.0f / 320.0f, 4);
+    if (!emit.staticBodies().empty()) {
+      return fail("emitter fired before first interval");
+    }
+    for (int i = 0; i < 319; ++i) {
+      emit.step(1.0f / 320.0f, 4);
+    }
+    if (emit.staticBodies().size() != 1) {
+      return fail("emitter did not fire after interval");
+    }
+    const std::uint32_t spawned = emit.staticBodies().front().id;
+    BodyLifetime spawnedLife;
+    emit.bodyLifetime(spawned, spawnedLife);
+    if (!spawnedLife.enabled) {
+      return fail("spawned body missed ttl");
+    }
+    emit.step(1.0f / 320.0f, 4);
+    if (emit.findStaticBody(spawned) == nullptr) {
+      return fail("spawned ttl expired too early");
+    }
+    emit.step(1.0f / 320.0f, 4);
+    if (emit.findStaticBody(spawned) != nullptr) {
+      return fail("spawned ttl did not expire");
+    }
+
+    PhysicsWorld batch;
+    makeWorld(batch);
+    std::vector<std::uint32_t> ids;
+    for (int i = 0; i < 200; ++i) {
+      const std::uint32_t id = spawnCircleAt(batch, static_cast<float>(i) * 0.05f - 5.0f, 2.0f, 0.02f, BodyKind::Dynamic);
+      if (id == 0) {
+        return fail("batch spawn");
+      }
+      ids.push_back(id);
+    }
+    if (!batch.destroyBodies(ids) || !batch.staticBodies().empty() || !batch.staticFigures().empty()) {
+      return fail("batch destroy left bodies");
+    }
+
+    PhysicsWorld mergeTtl;
+    makeWorld(mergeTtl);
+    const std::uint32_t left = spawnCircleAt(mergeTtl, -0.4f, 2.0f, 0.2f, BodyKind::Dynamic);
+    const std::uint32_t right = spawnCircleAt(mergeTtl, 0.4f, 2.0f, 0.2f, BodyKind::Dynamic);
+    if (left == 0 || right == 0 || !mergeTtl.setBodyLifetime(left, true, 1.0f, true)) {
+      return fail("merge ttl setup");
+    }
+    std::uint32_t merged = 0;
+    std::string mergeError;
+    if (mergeTtl.mergeBodies({left, right}, left, merged, mergeError) || mergeTtl.staticBodies().size() != 2) {
+      return fail("merge accepted different ttl");
+    }
+    if (!mergeTtl.setBodyLifetime(right, true, 1.0f, true) || !mergeTtl.mergeBodies({left, right}, left, merged, mergeError) || merged != left) {
+      return fail("merge identical ttl failed");
+    }
+    BodyLifetime mergedLife;
+    mergeTtl.bodyLifetime(left, mergedLife);
+    if (!mergedLife.enabled) {
+      return fail("merged body lost ttl");
+    }
+    std::vector<std::uint32_t> splitIds;
+    std::string splitError;
+    if (!mergeTtl.splitBody(left, splitIds, splitError) || splitIds.size() != 2) {
+      return fail("split ttl");
+    }
+    for (std::uint32_t id : splitIds) {
+      BodyLifetime part;
+      mergeTtl.bodyLifetime(id, part);
+      if (!part.enabled) {
+        return fail("split part lost ttl");
+      }
+    }
+
+    PhysicsWorld pauseTtl;
+    makeWorld(pauseTtl);
+    const std::uint32_t pausedBody = spawnCircleAt(pauseTtl, 0.0f, 2.0f, 0.2f, BodyKind::Dynamic);
+    if (pausedBody == 0 || !pauseTtl.setBodyLifetime(pausedBody, true, 0.05f, true)) {
+      return fail("pause ttl setup");
+    }
+    BodyLifetime pauseBefore;
+    pauseTtl.bodyLifetime(pausedBody, pauseBefore);
+    pauseTtl.step(1.0f / 320.0f, 4);
+    BodyLifetime pauseAfterStep;
+    pauseTtl.bodyLifetime(pausedBody, pauseAfterStep);
+    if (!(pauseAfterStep.remaining < pauseBefore.remaining)) {
+      return fail("ttl did not decrease after a step");
+    }
+    BodyLifetime pauseIdle;
+    pauseTtl.bodyLifetime(pausedBody, pauseIdle);
+    if (std::fabs(pauseIdle.remaining - pauseAfterStep.remaining) > 1.0e-6f || pauseTtl.findStaticBody(pausedBody) == nullptr) {
+      return fail("ttl changed without a physics step");
+    }
+    if (!pauseTtl.setBodyLifetime(pausedBody, false, 0.05f, false)) {
+      return fail("ttl disable");
+    }
+    for (int i = 0; i < 20; ++i) {
+      pauseTtl.step(1.0f / 320.0f, 4);
+    }
+    if (pauseTtl.findStaticBody(pausedBody) == nullptr) {
+      return fail("disabled ttl still destroyed the body");
+    }
+
+    PhysicsWorld cloneTtl;
+    makeWorld(cloneTtl);
+    const std::uint32_t cloneSrc = spawnCircleAt(cloneTtl, 0.0f, 2.0f, 0.2f, BodyKind::Dynamic);
+    if (cloneSrc == 0 || !cloneTtl.setBodyLifetime(cloneSrc, true, 0.05f, true)) {
+      return fail("clone ttl setup");
+    }
+    cloneTtl.step(1.0f / 320.0f, 4);
+    BodyLifetime cloneSrcLife;
+    cloneTtl.bodyLifetime(cloneSrc, cloneSrcLife);
+    std::vector<std::uint32_t> clonedIds;
+    if (!cloneTtl.cloneBodies({cloneSrc}, 0.5f, 0.0f, clonedIds) || clonedIds.size() != 1) {
+      return fail("clone ttl");
+    }
+    BodyLifetime clonedLife;
+    cloneTtl.bodyLifetime(clonedIds.front(), clonedLife);
+    if (!clonedLife.enabled || !(clonedLife.remaining > cloneSrcLife.remaining + 1.0e-4f)) {
+      return fail("clone did not start a new ttl term");
+    }
+
+    PhysicsWorld radiusTtl;
+    makeWorld(radiusTtl);
+    const std::uint32_t radiusBody = spawnCircleAt(radiusTtl, 0.0f, 2.0f, 0.2f, BodyKind::Dynamic);
+    if (radiusBody == 0 || !radiusTtl.setBodyLifetime(radiusBody, true, 0.05f, true)) {
+      return fail("radius ttl setup");
+    }
+    radiusTtl.step(1.0f / 320.0f, 4);
+    BodyLifetime radiusBefore;
+    radiusTtl.bodyLifetime(radiusBody, radiusBefore);
+    CirclePatch radiusPatch;
+    radiusPatch.hasRadius = true;
+    radiusPatch.radius = 0.25f;
+    bool radiusChangedTtl = false;
+    if (!radiusTtl.setBodyCircle(radiusBody, radiusPatch, radiusChangedTtl)) {
+      return fail("radius change");
+    }
+    BodyLifetime radiusAfter;
+    radiusTtl.bodyLifetime(radiusBody, radiusAfter);
+    if (!radiusAfter.enabled || std::fabs(radiusAfter.remaining - radiusBefore.remaining) > 1.0e-5f) {
+      return fail("radius change reset ttl");
+    }
+
+    PhysicsWorld limits;
+    makeWorld(limits);
+    EmitterRecord limited;
+    limited.x = 0.0f;
+    limited.y = 4.0f;
+    limited.rate = 320.0f;
+    limited.burst = 1;
+    limited.maxAlive = 2;
+    const std::uint32_t limitedId = limits.spawnEmitter(limited);
+    if (limitedId == 0) {
+      return fail("max alive emitter spawn");
+    }
+    for (int i = 0; i < 8; ++i) {
+      limits.step(1.0f / 320.0f, 4);
+    }
+    if (limits.staticBodies().size() != 2) {
+      return fail("max alive did not cap emission");
+    }
+    const std::uint32_t liveOne = limits.staticBodies().front().id;
+    if (!limits.destroyBody(liveOne)) {
+      return fail("max alive destroy");
+    }
+    limits.step(1.0f / 320.0f, 4);
+    if (limits.staticBodies().size() != 2) {
+      return fail("max alive budget did not restore");
+    }
+    std::vector<std::uint32_t> fired;
+    std::string fireError;
+    if (limits.fireEmitterOnce(limitedId, fired, fireError) || limits.staticBodies().size() != 2) {
+      return fail("manual fire ignored max alive");
+    }
+    if (!limits.destroyEmitter(limitedId) || limits.staticBodies().size() != 2) {
+      return fail("destroy emitter removed spawned bodies");
+    }
+    const std::size_t afterDestroy = limits.staticBodies().size();
+    limits.step(1.0f / 320.0f, 4);
+    if (limits.staticBodies().size() != afterDestroy) {
+      return fail("destroyed emitter kept spawning");
+    }
+
+    PhysicsWorld fractional;
+    makeWorld(fractional);
+    EmitterRecord frac;
+    frac.x = 0.0f;
+    frac.y = 4.0f;
+    frac.rate = 2.5f;
+    frac.burst = 1;
+    if (fractional.spawnEmitter(frac) == 0) {
+      return fail("fractional emitter spawn");
+    }
+    for (int i = 0; i < 320; ++i) {
+      fractional.step(1.0f / 320.0f, 4);
+    }
+    if (fractional.staticBodies().size() != 2) {
+      return fail("fractional emitter count");
+    }
+
+    PhysicsWorld loadedEmit;
+    makeWorld(loadedEmit);
+    EmitterRecord savedGen;
+    savedGen.x = 1.0f;
+    savedGen.y = 3.0f;
+    savedGen.rate = 10.0f;
+    savedGen.maxAlive = 8;
+    const std::uint32_t savedEmitter = loadedEmit.spawnEmitter(savedGen);
+    if (savedEmitter == 0) {
+      return fail("load emitter spawn");
+    }
+    loadedEmit.step(1.0f / 320.0f, 4);
+    const EmitterRecord* beforeLoadGen = loadedEmit.findEmitter(savedEmitter);
+    if (!beforeLoadGen) {
+      return fail("emitter missing before load");
+    }
+    const float savedInterval = beforeLoadGen->emitIntervalRemaining;
+    SceneCapture emitSaved;
+    loadedEmit.captureScene(emitSaved);
+    PhysicsWorld emitRestored;
+    makeWorld(emitRestored);
+    if (!emitRestored.loadScene(emitSaved) || emitRestored.emitters().size() != 1) {
+      return fail("emitter load");
+    }
+    const EmitterRecord* afterLoadGen = emitRestored.findEmitter(savedEmitter);
+    if (!afterLoadGen || std::fabs(afterLoadGen->emitIntervalRemaining - savedInterval) > 1.0e-5f) {
+      return fail("emitter interval was not restored");
+    }
+    std::vector<std::uint32_t> manual;
+    std::string manualError;
+    if (!emitRestored.fireEmitterOnce(savedEmitter, manual, manualError) || manual.size() != 1) {
+      return fail("manual emitter fire");
+    }
+    SceneCapture owned;
+    emitRestored.captureScene(owned);
+    if (owned.bodies.empty() || owned.bodies.front().emitterId != savedEmitter) {
+      return fail("spawned body lost emitter origin");
+    }
+  }
+
   std::cout << "physim_core_test ok: " << dynamicCount << " dynamic bodies, contacts=" << header->contactCount
             << ", workers_auto=" << hardwareWorkerHint() << "\n";
   return 0;

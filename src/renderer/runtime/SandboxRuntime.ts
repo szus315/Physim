@@ -133,8 +133,8 @@ export class SandboxRuntime {
       physimDebug?: {
         rendererStats: () => ReturnType<PixiWebglRenderer['frameStats']>;
         camera: () => CameraState;
-        sceneInfo: () => { bodies: number; joints: number; snapshotBodies: number; error: string };
-        selection: () => { bodies: number[]; joints: number[]; figureId: number | null };
+        sceneInfo: () => { bodies: number; joints: number; emitters: number; snapshotBodies: number; error: string };
+        selection: () => { bodies: number[]; joints: number[]; emitters: number[]; figureId: number | null };
         polygonDraft: () => { points: Array<{ x: number; y: number }>; notice: string; active: boolean };
       };
     }).physimDebug = {
@@ -143,12 +143,14 @@ export class SandboxRuntime {
       sceneInfo: () => ({
         bodies: this.scene.staticBodies.length,
         joints: this.scene.staticJoints.length,
+        emitters: this.scene.staticEmitters.length,
         snapshotBodies: this.scene.snapshot?.bodies.length ?? 0,
         error: this.visualNote,
       }),
       selection: () => ({
         bodies: [...this.editor.selectedBodies],
         joints: [...this.editor.selectedJoints],
+        emitters: [...this.editor.selectedEmitters],
         figureId: this.editor.selectedFigureId,
       }),
       polygonDraft: () => ({
@@ -324,7 +326,7 @@ export class SandboxRuntime {
       paused: this.paused,
       selected: this.selectedView(),
       pixelsPerMeter: this.camera.pixelsPerMeter,
-      selectionKey: `${this.editor.selectedBodies.join(',')}|${this.editor.selectedJoints.join(',')}`,
+      selectionKey: `${this.editor.selectedBodies.join(',')}|${this.editor.selectedJoints.join(',')}|${this.editor.selectedEmitters.join(',')}`,
     });
   }
 
@@ -353,6 +355,8 @@ export class SandboxRuntime {
         frame.eventOverflow,
         frame.events,
         frame.sensors,
+        frame.lifetimes,
+        frame.emitters,
       );
       const visualNow = performance.now();
       if (this.visualMode && visualNow - this.visualStamp > 120) {
@@ -415,7 +419,7 @@ export class SandboxRuntime {
           this.scene.propertyRevision,
         );
         const now = performance.now();
-        const selectionKey = `${this.editor.selectedBodies.join(',')}|${this.editor.selectedJoints.join(',')}`;
+        const selectionKey = `${this.editor.selectedBodies.join(',')}|${this.editor.selectedJoints.join(',')}|${this.editor.selectedEmitters.join(',')}`;
         if (staticChanged || selectionKey !== this.lastSelectionKey || now - this.hudStamp > 120) {
           this.hudStamp = now;
           this.lastSelectionKey = selectionKey;

@@ -1,5 +1,5 @@
-import type { Snapshot, StaticBody, StaticJoint } from '../protocol';
-import type { BodyPropertyUpdate, FigureEventView, SensorRuntimeView } from '../gateway/PhysicsGateway';
+import type { Snapshot, StaticBody, StaticEmitter, StaticJoint } from '../protocol';
+import type { BodyPropertyUpdate, EmitterRuntimeView, FigureEventView, LifetimeRuntimeView, SensorRuntimeView } from '../gateway/PhysicsGateway';
 
 function rgbCss(color: { r: number; g: number; b: number }): string {
   return `rgb(${color.r}, ${color.g}, ${color.b})`;
@@ -10,6 +10,7 @@ function rgbCss(color: { r: number; g: number; b: number }): string {
 export class SceneModel {
   staticBodies: StaticBody[] = [];
   staticJoints: StaticJoint[] = [];
+  staticEmitters: StaticEmitter[] = [];
   staticGeneration = -1;
   propertyRevision = 0;
   snapshot: Snapshot | null = null;
@@ -18,11 +19,14 @@ export class SceneModel {
   eventOverflow = false;
   events: FigureEventView[] = [];
   sensors: SensorRuntimeView[] = [];
+  lifetimes: LifetimeRuntimeView[] = [];
+  emitters: EmitterRuntimeView[] = [];
 
-  replaceStaticScene(generation: number, bodies: StaticBody[], joints: StaticJoint[] = []): void {
+  replaceStaticScene(generation: number, bodies: StaticBody[], joints: StaticJoint[] = [], emitters: StaticEmitter[] = []): void {
     this.staticGeneration = generation;
     this.staticBodies = bodies;
     this.staticJoints = joints;
+    this.staticEmitters = emitters;
   }
 
   applyPropertyUpdates(updates: BodyPropertyUpdate[]): boolean {
@@ -85,7 +89,7 @@ export class SceneModel {
 
   applyFrame(
     snapshot: Snapshot | null,
-    staticScene: { generation: number; bodies: StaticBody[]; joints?: StaticJoint[] } | null,
+    staticScene: { generation: number; bodies: StaticBody[]; joints?: StaticJoint[]; emitters?: StaticEmitter[] } | null,
     sceneEpoch: number,
     propertyRevision = 0,
     propertyUpdates: BodyPropertyUpdate[] = [],
@@ -94,6 +98,8 @@ export class SceneModel {
     eventOverflow = false,
     events: FigureEventView[] = [],
     sensors: SensorRuntimeView[] = [],
+    lifetimes: LifetimeRuntimeView[] = [],
+    emitters: EmitterRuntimeView[] = [],
   ): boolean {
     const current = snapshot ?? this.snapshot;
     if (!current) {
@@ -104,7 +110,7 @@ export class SceneModel {
       return false;
     }
     if (staticScene) {
-      this.replaceStaticScene(staticScene.generation, staticScene.bodies, staticScene.joints ?? []);
+      this.replaceStaticScene(staticScene.generation, staticScene.bodies, staticScene.joints ?? [], staticScene.emitters ?? []);
     }
     this.applyPropertyUpdates(propertyUpdates);
     this.applyJointUpdates(jointUpdates);
@@ -115,7 +121,17 @@ export class SceneModel {
     this.eventOverflow = eventOverflow;
     this.events = events;
     this.sensors = sensors;
+    this.lifetimes = lifetimes;
+    this.emitters = emitters;
     return true;
+  }
+
+  lifetimeOf(bodyId: number): LifetimeRuntimeView | undefined {
+    return this.lifetimes.find((item) => item.bodyId === bodyId);
+  }
+
+  emitterRuntime(emitterId: number): EmitterRuntimeView | undefined {
+    return this.emitters.find((item) => item.emitterId === emitterId);
   }
 
   sensorVisitorCount(figureId: number): number {

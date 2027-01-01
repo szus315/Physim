@@ -168,7 +168,8 @@ export class PixiWebglRenderer {
       : '';
     const handle = editor?.springHandlePreview;
     const handleKey = handle ? `${handle.jointId}:${handle.ax}:${handle.ay}:${handle.bx}:${handle.by}` : '';
-    return `${(editor?.selectedBodies ?? []).join(',')}:${(editor?.selectedJoints ?? []).join(',')}:${editor?.showJoints === false ? 0 : 1}:${editor?.joints.length ?? 0}:${previewKey}:${editor?.gridStep ?? 0}:${editor?.selectedSpringEnd ?? ''}:${handleKey}:${snapshot?.header.dragActive ? 1 : 0}:${snapshot?.header.grabX ?? 0}:${snapshot?.header.grabY ?? 0}:${snapshot?.header.cursorX ?? 0}:${snapshot?.header.cursorY ?? 0}`;
+    const emitterKey = (editor?.emitters ?? []).map((emitter) => `${emitter.id}:${emitter.x}:${emitter.y}:${emitter.angle}`).join('|');
+    return `${(editor?.selectedBodies ?? []).join(',')}:${(editor?.selectedJoints ?? []).join(',')}:${(editor?.selectedEmitters ?? []).join(',')}:${editor?.showJoints === false ? 0 : 1}:${editor?.joints.length ?? 0}:${previewKey}:${editor?.gridStep ?? 0}:${editor?.selectedSpringEnd ?? ''}:${handleKey}:${emitterKey}:${snapshot?.header.dragActive ? 1 : 0}:${snapshot?.header.grabX ?? 0}:${snapshot?.header.grabY ?? 0}:${snapshot?.header.cursorX ?? 0}:${snapshot?.header.cursorY ?? 0}`;
   }
 
   destroy(): void {
@@ -384,6 +385,24 @@ export class PixiWebglRenderer {
     }
     if (!editor) {
       return;
+    }
+    for (const emitter of editor.emitters ?? []) {
+      const origin = camera.worldToScreen(emitter.x, emitter.y, this.cssWidth, this.cssHeight);
+      const tip = camera.worldToScreen(
+        emitter.x + Math.cos(emitter.angle) * 0.7,
+        emitter.y + Math.sin(emitter.angle) * 0.7,
+        this.cssWidth,
+        this.cssHeight,
+      );
+      const selected = (editor.selectedEmitters ?? []).includes(emitter.id);
+      this.overlay.setStrokeStyle({ width: selected ? 3 : 2, color: selected ? 0x7ee0c6 : 0x5ec8ff, alpha: 0.95 });
+      this.overlay.circle(origin.x, origin.y, selected ? 8 : 6);
+      this.overlay.stroke();
+      this.overlay.moveTo(origin.x, origin.y);
+      this.overlay.lineTo(tip.x, tip.y);
+      this.overlay.stroke();
+      this.overlay.circle(tip.x, tip.y, 3);
+      this.overlay.fill({ color: selected ? 0x7ee0c6 : 0x5ec8ff });
     }
     const poses = buildBodyPoseIndex(snapshot);
     if (editor.showJoints !== false) {

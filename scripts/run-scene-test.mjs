@@ -114,8 +114,8 @@ if (roundTrip.document.simulation.gravity !== 9.81) {
 if (roundTrip.document.walls.left || roundTrip.document.walls.bottom) {
   fail('legacy capture gained walls');
 }
-if (roundTrip.document.formatVersion !== 3 || roundTrip.document.bodies[0].figures?.length !== 1) {
-  fail('v3 round trip missing figures');
+if (roundTrip.document.formatVersion !== 4 || roundTrip.document.bodies[0].figures?.length !== 1) {
+  fail('v4 round trip missing figures');
 }
 if (roundTrip.document.bodies[0].figures[0].sensor !== false || roundTrip.document.bodies[0].figures[0].contactEvents !== false) {
   fail('default sensor flags missing');
@@ -131,6 +131,12 @@ v2.formatVersion = 2;
 const rejectedV2 = loadSceneText(JSON.stringify(v2));
 if (rejectedV2.ok || !rejectedV2.error.includes('Неподдерживаемая версия')) {
   fail('v2 scene was not rejected');
+}
+const v3 = structuredClone(document);
+v3.formatVersion = 3;
+const rejectedV3 = loadSceneText(JSON.stringify(v3));
+if (rejectedV3.ok || !rejectedV3.error.includes('Неподдерживаемая версия')) {
+  fail('v3 scene was not rejected');
 }
 const missingFlags = structuredClone(document);
 delete missingFlags.bodies[0].figures[0].sensor;
@@ -149,6 +155,60 @@ smallSquare.bodies[0].figures[0].halfHeight = 0.03125;
 smallSquare.bodies[0].figures[0].sensor = true;
 if (!loadSceneText(JSON.stringify(smallSquare)).ok) {
   fail('0.0625 sensor box rejected');
+}
+const ttlDoc = structuredClone(document);
+ttlDoc.bodies[0].lifetimeEnabled = true;
+ttlDoc.bodies[0].lifetimeDuration = 0.02;
+ttlDoc.bodies[0].lifetimeRemaining = 0.012;
+ttlDoc.emitters = [
+  {
+    id: 3,
+    x: 0,
+    y: 4,
+    angle: 0.5,
+    enabled: true,
+    rate: 2.5,
+    burst: 1,
+    speed: 1,
+    omega: 0,
+    ttlEnabled: true,
+    ttlSeconds: 0.005,
+    maxAlive: 8,
+    emitIntervalRemaining: 0.2,
+    template: {
+      shape: 'circle',
+      kind: 'dynamic',
+      color: { r: 200, g: 200, b: 200 },
+      radius: 0.2,
+      halfWidth: 0.25,
+      halfHeight: 0.25,
+      vertices: [],
+      showBorder: true,
+      text: '',
+      density: 1,
+      friction: 0.4,
+      restitution: 0.1,
+      limitRotation: true,
+      collisionLayers: 1,
+      sensor: false,
+      contactEvents: false,
+    },
+  },
+];
+ttlDoc.bodies[0].emitterId = 3;
+const ttlRound = loadSceneText(JSON.stringify(ttlDoc));
+if (!ttlRound.ok || ttlRound.document.emitters.length !== 1 || ttlRound.document.bodies[0].lifetimeRemaining !== 0.012) {
+  fail('ttl/emitter round trip');
+}
+const dangling = structuredClone(ttlDoc);
+dangling.bodies[0].emitterId = 99;
+if (loadSceneText(JSON.stringify(dangling)).ok) {
+  fail('dangling emitter reference accepted');
+}
+const badRemaining = structuredClone(ttlDoc);
+badRemaining.bodies[0].lifetimeRemaining = 1;
+if (loadSceneText(JSON.stringify(badRemaining)).ok) {
+  fail('ttl remaining larger than duration accepted');
 }
 const tinySquare = structuredClone(smallSquare);
 tinySquare.bodies[0].halfWidth = 0.007;

@@ -26,6 +26,14 @@ enum class EditorOpKind : std::uint8_t {
   Merge = 13,
   Split = 14,
   Sensor = 15,
+  Lifetime = 16,
+  RestartLifetime = 17,
+  CreateEmitter = 18,
+  DestroyEmitter = 19,
+  EmitterTransform = 20,
+  EmitterProps = 21,
+  EmitterTemplate = 22,
+  FireEmitter = 23,
 };
 
 struct BodyTransformEdit {
@@ -65,6 +73,12 @@ struct EditorOp {
   CirclePatch circle{};
   CollisionPatch collision{};
   SensorPatch sensor{};
+  std::vector<std::uint32_t> emitterIds;
+  bool lifetimeEnabled = false;
+  float lifetimeDuration = 0.0f;
+  bool lifetimeRestart = false;
+  EmitterRecord emitter{};
+  std::uint32_t templateBodyId = 0;
   BodyKind bodyKind = BodyKind::Dynamic;
   ShapeKind shape = ShapeKind::Circle;
   float dx = 0.4f;

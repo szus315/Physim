@@ -604,6 +604,86 @@ EditorOpResult Simulation::applyEditorOp(const EditorOp& op) {
         }
       }
       break;
+    case EditorOpKind::Lifetime:
+      result.ok = !op.bodyIds.empty();
+      result.changed = false;
+      if (result.ok) {
+        for (std::uint32_t id : op.bodyIds) {
+          if (!world_->setBodyLifetime(id, op.lifetimeEnabled, op.lifetimeDuration, op.lifetimeRestart)) {
+            result.ok = false;
+            result.error = "Некорректное время жизни.";
+            break;
+          }
+          result.changed = true;
+        }
+      }
+      break;
+    case EditorOpKind::RestartLifetime:
+      result.ok = !op.bodyIds.empty();
+      if (result.ok) {
+        for (std::uint32_t id : op.bodyIds) {
+          if (!world_->restartBodyLifetime(id)) {
+            result.ok = false;
+            result.error = "Не удалось перезапустить таймер.";
+            break;
+          }
+        }
+      }
+      break;
+    case EditorOpKind::CreateEmitter: {
+      const std::uint32_t created = world_->spawnEmitter(op.emitter);
+      result.ok = created != 0;
+      if (result.ok) {
+        result.createdIds = {created};
+      } else {
+        result.error = "Не удалось создать генератор.";
+      }
+      break;
+    }
+    case EditorOpKind::DestroyEmitter:
+      result.ok = !op.emitterIds.empty();
+      if (result.ok) {
+        for (std::uint32_t id : op.emitterIds) {
+          if (!world_->destroyEmitter(id)) {
+            result.ok = false;
+            break;
+          }
+        }
+      }
+      break;
+    case EditorOpKind::EmitterTransform:
+      result.ok = !op.emitterIds.empty();
+      if (result.ok) {
+        for (std::uint32_t id : op.emitterIds) {
+          if (!world_->setEmitterTransform(id, op.emitter.x, op.emitter.y, op.emitter.angle)) {
+            result.ok = false;
+            break;
+          }
+        }
+      }
+      break;
+    case EditorOpKind::EmitterProps:
+      result.ok = !op.emitterIds.empty();
+      result.changed = false;
+      if (result.ok) {
+        for (std::uint32_t id : op.emitterIds) {
+          bool changed = false;
+          if (!world_->setEmitterProperties(id, op.emitter, changed)) {
+            result.ok = false;
+            result.error = "Некорректные параметры генератора.";
+            break;
+          }
+          result.changed = result.changed || changed;
+        }
+      }
+      break;
+    case EditorOpKind::EmitterTemplate:
+      result.ok = !op.emitterIds.empty() && op.templateBodyId != 0 &&
+                  world_->setEmitterTemplateFromBody(op.emitterIds.front(), op.templateBodyId, result.error);
+      break;
+    case EditorOpKind::FireEmitter:
+      result.ok = !op.emitterIds.empty() && world_->fireEmitterOnce(op.emitterIds.front(), result.createdIds, result.error);
+      break;
   }
   return result;
 }
@@ -640,6 +720,8 @@ EditorOpResult Simulation::editorOp(const EditorOp& op, std::uint32_t sceneEpoch
             publishPropertyUpdate(id, nullptr, nullptr, &op.circle, nullptr, asFigure);
           }
         }
+      } else if (op.kind == EditorOpKind::Lifetime || op.kind == EditorOpKind::RestartLifetime) {
+        publishSnapshot(0.0f);
       } else if (op.kind == EditorOpKind::Sensor) {
         publishStaticScene();
       } else if (op.kind == EditorOpKind::CollisionLayers) {
@@ -1166,6 +1248,8 @@ Simulation::FrameCopy Simulation::copyFrame(
   frame.eventOverflow = eventOverflow_;
   frame.events = latestEvents_;
   frame.sensors = latestSensors_;
+  frame.lifetimes = latestLifetimes_;
+  frame.emitters = latestEmitters_;
   frameCopies_ += 1;
   frameCopyMs_ += secondsSince(started, Clock::now()) * 1000.0;
   return frame;
@@ -1209,7 +1293,7 @@ void Simulation::publishStaticScene(bool replaceScene) {
     sceneEpoch_ += 1;
   }
   staticGeneration_ += 1;
-  latestStaticBytes_ = encodeStaticScene(staticGeneration_, figures, bodies, world_->joints());
+  latestStaticBytes_ = encodeStaticScene(staticGeneration_, figures, bodies, world_->joints(), world_->emitters());
   propertyUpdates_.clear();
   jointUpdates_.clear();
   propertyRevision_ += 1;
@@ -1221,6 +1305,8 @@ void Simulation::publishStaticScene(bool replaceScene) {
   eventOverflow_ = world_->eventOverflow();
   latestEvents_ = world_->recentEvents();
   world_->copySensorRuntime(latestSensors_);
+  world_->copyLifetimeRuntime(latestLifetimes_);
+  world_->copyEmitterRuntime(latestEmitters_);
   snapshotDirty_ = false;
 }
 
@@ -1893,6 +1979,8 @@ void Simulation::publishSnapshot(float stepMs) {
   eventOverflow_ = world_->eventOverflow();
   latestEvents_ = world_->recentEvents();
   world_->copySensorRuntime(latestSensors_);
+  world_->copyLifetimeRuntime(latestLifetimes_);
+  world_->copyEmitterRuntime(latestEmitters_);
   snapshotDirty_ = false;
 }
 
@@ -2020,7 +2108,11 @@ void Simulation::threadMain() {
     }
 
     // Running frames still change at physics rate; keep the original publish cadence.
-    publishSnapshot(lastStepMs);
+    if (world_->consumeTopologyChanged()) {
+      publishStaticScene();
+    } else {
+      publishSnapshot(lastStepMs);
+    }
 
     if (steps == 0) {
       std::this_thread::sleep_for(std::chrono::microseconds(200));

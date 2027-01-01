@@ -12,7 +12,8 @@ export type EditorTool =
   | 'weld'
   | 'spring'
   | 'guide'
-  | 'suspension';
+  | 'suspension'
+  | 'generator';
 
 export type BodyKindUi = 0 | 1;
 
@@ -72,6 +73,8 @@ export interface EditorOverlayState {
   gridStep?: number;
   selectedSpringEnd?: 'A' | 'B' | null;
   springHandlePreview?: { jointId: number; ax: number; ay: number; bx: number; by: number } | null;
+  emitters?: import('../protocol').StaticEmitter[];
+  selectedEmitters?: number[];
 }
 
 export const TOOL_HINTS: Record<EditorTool, string> = {
@@ -87,6 +90,7 @@ export const TOOL_HINTS: Record<EditorTool, string> = {
   spring: 'Пружина · две точки или протяните, можно начать с мира',
   guide: 'Направляющая · две точки или протяните, затем ось',
   suspension: 'Подвеска · две точки или протяните, затем ось',
+  generator: 'Генератор · клик ставит точку выпуска',
 };
 
 export function isJointTool(tool: EditorTool): boolean {

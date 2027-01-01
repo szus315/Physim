@@ -82,6 +82,8 @@ class Simulation {
     bool eventOverflow = false;
     std::vector<FigureEvent> events;
     std::vector<SensorRuntime> sensors;
+    std::vector<LifetimeRuntime> lifetimes;
+    std::vector<EmitterRuntime> emitters;
   };
   FrameCopy copyFrame(
       std::uint32_t knownGeneration,
@@ -265,6 +267,8 @@ class Simulation {
   bool eventOverflow_ = false;
   std::vector<FigureEvent> latestEvents_;
   std::vector<SensorRuntime> latestSensors_;
+  std::vector<LifetimeRuntime> latestLifetimes_;
+  std::vector<EmitterRuntime> latestEmitters_;
 
   std::thread thread_;
   std::atomic<bool> running_{false};

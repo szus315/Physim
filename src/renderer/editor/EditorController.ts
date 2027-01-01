@@ -8,6 +8,7 @@ import {
   findBody,
   pickBodies,
   pickBody,
+  pickEmitter,
   pickJoint,
   pickSpringAnchor,
   jointIntersectsRect,
@@ -56,6 +57,8 @@ export class EditorController {
   selectedBodies: number[] = [];
   selectedFigureId: number | null = null;
   selectedJoints: number[] = [];
+  selectedEmitters: number[] = [];
+  pendingEmitterTemplateBody: number | null = null;
   selectedSpringEnd: 'A' | 'B' | null = null;
   preview: EditorPreview = null;
   previewLabel = '';
@@ -126,7 +129,9 @@ export class EditorController {
   private polygonFinishing = false;
   private polygonFinishToken = 0;
   private pressBody: number | null = null;
+  private pressEmitter: number | null = null;
   private pressJoint: number | null = null;
+  private movingEmitter: { id: number; x: number; y: number; angle: number } | null = null;
   private pressPreferJoint = false;
   private marquee = false;
   private physicsDrag = false;
@@ -169,6 +174,8 @@ export class EditorController {
       gridStep: this.snapEnabled && this.snapGestureActive() ? this.snapStep : undefined,
       selectedSpringEnd: this.selectedSpringEnd,
       springHandlePreview: this.springHandlePreview,
+      emitters: this.scene.staticEmitters,
+      selectedEmitters: this.selectedEmitters,
     };
   }
 
@@ -203,6 +210,15 @@ export class EditorController {
     this.selectedBodies = id === null ? [] : [id];
     this.selectedFigureId = null;
     this.selectedJoints = [];
+    this.selectedEmitters = [];
+    this.selectedSpringEnd = null;
+  }
+
+  selectEmitter(id: number | null): void {
+    this.selectedEmitters = id === null ? [] : [id];
+    this.selectedBodies = [];
+    this.selectedFigureId = null;
+    this.selectedJoints = [];
     this.selectedSpringEnd = null;
   }
 
@@ -217,6 +233,7 @@ export class EditorController {
   selectJoint(id: number | null): void {
     this.selectedJoints = id === null ? [] : [id];
     this.selectedBodies = [];
+    this.selectedEmitters = [];
     this.selectedSpringEnd = null;
   }
 
@@ -224,6 +241,7 @@ export class EditorController {
     this.selectedBodies = unique(bodies);
     this.selectedFigureId = null;
     this.selectedJoints = unique(joints);
+    this.selectedEmitters = [];
     this.selectedSpringEnd = null;
   }
 
@@ -231,6 +249,7 @@ export class EditorController {
     this.selectedBodies = [];
     this.selectedFigureId = null;
     this.selectedJoints = [];
+    this.selectedEmitters = [];
     this.selectedSpringEnd = null;
   }
 
@@ -250,6 +269,8 @@ export class EditorController {
       this.selectedFigureId = null;
     }
     this.selectedJoints = this.selectedJoints.filter((id) => joints.has(id) && this.showJoints);
+    const emitters = new Set(this.scene.staticEmitters.map((emitter) => emitter.id));
+    this.selectedEmitters = this.selectedEmitters.filter((id) => emitters.has(id));
     if (this.selectedJoints.length !== 1 || !this.isSelectedSpring()) {
       this.selectedSpringEnd = null;
     }
@@ -338,8 +359,10 @@ export class EditorController {
     this.pointerMods = mods;
     this.additive = mods.shift || mods.ctrl;
     const springAnchor = isJointTool(this.tool) || this.tool === 'polygon' ? null : this.pickSelectedSpringAnchor(worldX, worldY);
+    const emitterHit = pickEmitter(this.scene, worldX, worldY, this.pixelsPerMeter);
     const jointHit = this.showJoints ? pickJoint(this.scene, worldX, worldY, this.pixelsPerMeter) : null;
-    const bodyHit = pickBody(this.scene, worldX, worldY);
+    const bodyHit = emitterHit !== null ? null : pickBody(this.scene, worldX, worldY);
+    this.pressEmitter = emitterHit;
     this.pressSpringAnchor = springAnchor;
     this.pressJoint = springAnchor !== null ? this.selectedJointId : jointHit;
     this.pressBody = springAnchor !== null ? null : bodyHit;
@@ -350,10 +373,15 @@ export class EditorController {
     this.pausedSelectedEdit =
       springAnchor === null &&
       this.pausedEditTool() &&
-      bodyHit !== null &&
-      this.isSelectedBody(bodyHit) &&
+      ((bodyHit !== null && this.isSelectedBody(bodyHit)) || (emitterHit !== null && this.selectedEmitters.includes(emitterHit))) &&
       !this.additive &&
       !this.pressPreferJoint;
+    if (this.tool === 'generator') {
+      const start = this.snap(worldX, worldY);
+      void this.placeEmitter(start.x, start.y);
+      this.pointerActive = false;
+      return;
+    }
     if (this.tool === 'circle' || this.tool === 'box') {
       const start = this.snap(worldX, worldY);
       this.startX = start.x;
@@ -381,6 +409,15 @@ export class EditorController {
       return;
     }
     if (this.tool === 'move' || this.tool === 'rotate') {
+      if (this.pressEmitter !== null) {
+        if (!this.paused) {
+          return;
+        }
+        if (!this.additive) {
+          this.selectEmitter(this.pressEmitter);
+        }
+        return;
+      }
       if (bodyHit === null) {
         return;
       }
@@ -436,6 +473,10 @@ export class EditorController {
           return;
         }
         if (this.pausedSelectedEdit) {
+          if (this.pressEmitter !== null) {
+            this.beginEmitterMove(worldX, worldY);
+            return;
+          }
           this.beginPausedMove(worldX, worldY);
           return;
         }
@@ -445,7 +486,15 @@ export class EditorController {
           return;
         }
         if (this.tool === 'move' || this.tool === 'rotate') {
+          if (this.pressEmitter !== null) {
+            this.beginEmitterMove(worldX, worldY);
+            return;
+          }
           this.beginPausedTransform(worldX, worldY);
+          return;
+        }
+        if (this.pressEmitter !== null) {
+          this.selectEmitter(this.pressEmitter);
           return;
         }
         this.beginDragGesture(worldX, worldY);
@@ -462,6 +511,10 @@ export class EditorController {
     }
     if (this.springAnchorDragging) {
       this.applySpringAnchorDrag(worldX, worldY);
+      return;
+    }
+    if (this.movingEmitter) {
+      this.applyEmitterMove(worldX, worldY);
       return;
     }
     if (this.moving) {
@@ -551,7 +604,9 @@ export class EditorController {
       return;
     }
     if (this.tool === 'delete' && !this.pointerMoved) {
-      if (this.pressPreferJoint && this.pressJoint !== null) {
+      if (this.pressEmitter !== null) {
+        void this.commands.editorOp({ kind: 'destroyEmitter', emitterIds: [this.pressEmitter] });
+      } else if (this.pressPreferJoint && this.pressJoint !== null) {
         void this.commands.editorOp({ kind: 'destroy', jointIds: [this.pressJoint] });
       } else if (this.pressBody !== null) {
         void this.commands.editorOp({ kind: 'destroy', bodyIds: [this.pressBody] });
@@ -568,6 +623,7 @@ export class EditorController {
     }
     this.moving = false;
     this.rotating = false;
+    this.flushEmitterMove();
     this.flushTransform();
     this.pointerActive = false;
     this.marquee = false;
@@ -581,7 +637,14 @@ export class EditorController {
   }
 
   async deleteSelected(): Promise<void> {
+    if (this.selectedBodies.length === 0 && this.selectedJoints.length === 0 && this.selectedEmitters.length === 0) {
+      return;
+    }
+    if (this.selectedEmitters.length > 0) {
+      await this.commands.editorOp({ kind: 'destroyEmitter', emitterIds: this.selectedEmitters });
+    }
     if (this.selectedBodies.length === 0 && this.selectedJoints.length === 0) {
+      this.clearSelection();
       return;
     }
     const result = await this.commands.editorOp({
@@ -597,6 +660,7 @@ export class EditorController {
   selectAll(): void {
     this.selectedBodies = uniqueBodyIds(this.scene.staticBodies);
     this.selectedJoints = this.showJoints ? this.scene.staticJoints.map((joint) => joint.id) : [];
+    this.selectedEmitters = this.scene.staticEmitters.map((emitter) => emitter.id);
     this.selectedSpringEnd = null;
   }
 
@@ -609,6 +673,13 @@ export class EditorController {
   }
 
   ensureContextTarget(worldX: number, worldY: number): void {
+    const emitterHit = pickEmitter(this.scene, worldX, worldY, this.pixelsPerMeter);
+    if (emitterHit !== null) {
+      if (!this.selectedEmitters.includes(emitterHit)) {
+        this.selectEmitter(emitterHit);
+      }
+      return;
+    }
     const jointHit = this.showJoints ? pickJoint(this.scene, worldX, worldY, this.pixelsPerMeter) : null;
     const bodyHit = pickBody(this.scene, worldX, worldY);
     if (bodyHit !== null && this.isSelectedBody(bodyHit)) {
@@ -690,6 +761,79 @@ export class EditorController {
     const suppress = this.suppressContextMenu;
     this.suppressContextMenu = false;
     return suppress;
+  }
+
+  private async placeEmitter(x: number, y: number): Promise<void> {
+    const emitter: Record<string, unknown> = {
+      x,
+      y,
+      angle: 0,
+      enabled: true,
+      rate: 1,
+      burst: 1,
+      speed: 0,
+      omega: 0,
+      ttlEnabled: false,
+      ttlSeconds: 0,
+      maxAlive: 1000,
+      emitIntervalRemaining: 1,
+    };
+    if (this.pendingEmitterTemplateBody !== null) {
+      const created = await this.commands.editorOp({ kind: 'createEmitter', emitter });
+      if (created.ok && created.createdIds[0]) {
+        await this.commands.editorOp({
+          kind: 'emitterTemplate',
+          emitterIds: created.createdIds,
+          templateBodyId: this.pendingEmitterTemplateBody,
+        });
+        this.selectEmitter(created.createdIds[0]);
+      }
+      this.pendingEmitterTemplateBody = null;
+      return;
+    }
+    const created = await this.commands.editorOp({ kind: 'createEmitter', emitter });
+    if (created.ok && created.createdIds[0]) {
+      this.selectEmitter(created.createdIds[0]);
+    }
+  }
+
+  private beginEmitterMove(worldX: number, worldY: number): void {
+    if (!this.paused || this.pressEmitter === null) {
+      return;
+    }
+    const emitter = this.scene.staticEmitters.find((item) => item.id === this.pressEmitter);
+    if (!emitter) {
+      return;
+    }
+    this.selectEmitter(emitter.id);
+    this.movingEmitter = { id: emitter.id, x: emitter.x, y: emitter.y, angle: emitter.angle };
+    this.grabOffsetX = worldX - emitter.x;
+    this.grabOffsetY = worldY - emitter.y;
+    this.applyEmitterMove(worldX, worldY);
+  }
+
+  private applyEmitterMove(worldX: number, worldY: number): void {
+    if (!this.movingEmitter) {
+      return;
+    }
+    const snapped = this.snap(worldX - this.grabOffsetX, worldY - this.grabOffsetY);
+    this.movingEmitter.x = snapped.x;
+    this.movingEmitter.y = snapped.y;
+    if (this.tool === 'rotate') {
+      const emitter = this.scene.staticEmitters.find((item) => item.id === this.movingEmitter?.id);
+      if (emitter) {
+        this.movingEmitter.angle = Math.atan2(worldY - emitter.y, worldX - emitter.x);
+      }
+    }
+    void this.commands.editorOp({
+      kind: 'emitterTransform',
+      emitterIds: [this.movingEmitter.id],
+      emitter: { x: this.movingEmitter.x, y: this.movingEmitter.y, angle: this.movingEmitter.angle },
+    });
+  }
+
+  private flushEmitterMove(): void {
+    this.movingEmitter = null;
   }
 
   private beginPausedMove(worldX: number, worldY: number): void {
@@ -794,6 +938,10 @@ export class EditorController {
   }
 
   private applyClickSelection(): void {
+    if (this.pressEmitter !== null) {
+      this.selectEmitter(this.pressEmitter);
+      return;
+    }
     if (this.pressPreferJoint && this.pressJoint !== null) {
       if (this.additive) {
         this.toggleJoint(this.pressJoint);

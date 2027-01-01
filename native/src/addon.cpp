@@ -447,6 +447,25 @@ Napi::Value GetFrame(const Napi::CallbackInfo& info) {
     sensors.Set(i, item);
   }
   out.Set("sensors", sensors);
+  Napi::Array lifetimes = Napi::Array::New(info.Env(), frame.lifetimes.size());
+  for (std::size_t i = 0; i < frame.lifetimes.size(); ++i) {
+    Napi::Object item = Napi::Object::New(info.Env());
+    item.Set("bodyId", frame.lifetimes[i].bodyId);
+    item.Set("remaining", frame.lifetimes[i].remaining);
+    item.Set("duration", frame.lifetimes[i].duration);
+    lifetimes.Set(i, item);
+  }
+  out.Set("lifetimes", lifetimes);
+  Napi::Array emitters = Napi::Array::New(info.Env(), frame.emitters.size());
+  for (std::size_t i = 0; i < frame.emitters.size(); ++i) {
+    Napi::Object item = Napi::Object::New(info.Env());
+    item.Set("emitterId", frame.emitters[i].emitterId);
+    item.Set("liveCount", frame.emitters[i].liveCount);
+    item.Set("atLimit", frame.emitters[i].atLimit);
+    item.Set("enabled", frame.emitters[i].enabled);
+    emitters.Set(i, item);
+  }
+  out.Set("emitters", emitters);
   return out;
 }
 
@@ -552,6 +571,10 @@ Napi::Object captureToJs(Napi::Env env, const physim::SceneCapture& capture) {
     item.Set("awake", body.awake);
     item.Set("limitRotation", body.desc.limitRotation);
     item.Set("collisionLayers", body.desc.collisionLayers);
+    item.Set("lifetimeEnabled", body.lifetime.enabled);
+    item.Set("lifetimeDuration", body.lifetime.duration);
+    item.Set("lifetimeRemaining", body.lifetime.remaining);
+    item.Set("emitterId", body.emitterId);
     Napi::Array figures = Napi::Array::New(env, body.figures.size());
     for (std::size_t f = 0; f < body.figures.size(); ++f) {
       const physim::FigureStaticDesc& figure = body.figures[f];
@@ -638,6 +661,53 @@ Napi::Object captureToJs(Napi::Env env, const physim::SceneCapture& capture) {
     joints.Set(i, item);
   }
   root.Set("joints", joints);
+
+  Napi::Array emitters = Napi::Array::New(env, capture.emitters.size());
+  for (std::size_t i = 0; i < capture.emitters.size(); ++i) {
+    const physim::EmitterRecord& emitter = capture.emitters[i];
+    Napi::Object item = Napi::Object::New(env);
+    item.Set("id", emitter.id);
+    item.Set("x", emitter.x);
+    item.Set("y", emitter.y);
+    item.Set("angle", emitter.angle);
+    item.Set("enabled", emitter.enabled);
+    item.Set("rate", emitter.rate);
+    item.Set("burst", emitter.burst);
+    item.Set("speed", emitter.speed);
+    item.Set("omega", emitter.omega);
+    item.Set("ttlEnabled", emitter.ttlEnabled);
+    item.Set("ttlSeconds", emitter.ttlSeconds);
+    item.Set("maxAlive", emitter.maxAlive);
+    item.Set("emitIntervalRemaining", emitter.emitIntervalRemaining);
+    Napi::Object templ = Napi::Object::New(env);
+    templ.Set("shape", static_cast<int>(emitter.templ.shape));
+    templ.Set("kind", static_cast<int>(emitter.templ.kind));
+    Napi::Object color = Napi::Object::New(env);
+    color.Set("r", emitter.templ.color.r);
+    color.Set("g", emitter.templ.color.g);
+    color.Set("b", emitter.templ.color.b);
+    templ.Set("color", color);
+    templ.Set("radius", emitter.templ.radius);
+    templ.Set("halfWidth", emitter.templ.halfWidth);
+    templ.Set("halfHeight", emitter.templ.halfHeight);
+    Napi::Array vertices = Napi::Array::New(env, emitter.templ.vertices.size());
+    for (std::size_t v = 0; v < emitter.templ.vertices.size(); ++v) {
+      vertices.Set(v, vec2ToJs(env, emitter.templ.vertices[v]));
+    }
+    templ.Set("vertices", vertices);
+    templ.Set("showBorder", emitter.templ.showBorder);
+    templ.Set("text", emitter.templ.text);
+    templ.Set("density", emitter.templ.density);
+    templ.Set("friction", emitter.templ.friction);
+    templ.Set("restitution", emitter.templ.restitution);
+    templ.Set("limitRotation", emitter.templ.limitRotation);
+    templ.Set("collisionLayers", emitter.templ.collisionLayers);
+    templ.Set("sensor", emitter.templ.sensor);
+    templ.Set("contactEvents", emitter.templ.contactEvents);
+    item.Set("template", templ);
+    emitters.Set(i, item);
+  }
+  root.Set("emitters", emitters);
   return root;
 }
 
@@ -793,6 +863,14 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
         return false;
       }
       body.desc.collisionLayers = static_cast<std::uint16_t>(layers);
+    }
+    body.lifetime.enabled = boolField(item, "lifetimeEnabled", false);
+    if (!numberField(item, "lifetimeDuration", 0.0f, body.lifetime.duration) ||
+        !numberField(item, "lifetimeRemaining", 0.0f, body.lifetime.remaining)) {
+      return false;
+    }
+    if (item.Has("emitterId") && !readUint32(item.Get("emitterId"), body.emitterId)) {
+      return false;
     }
     if (item.Has("vertices") && item.Get("vertices").IsArray()) {
       const Napi::Array vertices = item.Get("vertices").As<Napi::Array>();
@@ -971,6 +1049,87 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
       joint.color = {static_cast<std::uint8_t>(std::clamp(colorR, 0, 255)), static_cast<std::uint8_t>(std::clamp(colorG, 0, 255)),
                      static_cast<std::uint8_t>(std::clamp(colorB, 0, 255))};
       capture.joints.push_back(joint);
+    }
+  }
+  if (root.Has("emitters") && !root.Get("emitters").IsUndefined() && !root.Get("emitters").IsNull()) {
+    if (!root.Get("emitters").IsArray()) {
+      return false;
+    }
+    const Napi::Array emitters = root.Get("emitters").As<Napi::Array>();
+    capture.emitters.reserve(emitters.Length());
+    for (std::uint32_t i = 0; i < emitters.Length(); ++i) {
+      if (!emitters.Get(i).IsObject()) {
+        return false;
+      }
+      const Napi::Object item = emitters.Get(i).As<Napi::Object>();
+      physim::EmitterRecord emitter;
+      if (!readUint32(item.Get("id"), emitter.id) || emitter.id == 0 || !numberField(item, "x", 0.0f, emitter.x) ||
+          !numberField(item, "y", 0.0f, emitter.y) || !numberField(item, "angle", 0.0f, emitter.angle) ||
+          !numberField(item, "rate", 1.0f, emitter.rate) || !numberField(item, "speed", 0.0f, emitter.speed) ||
+          !numberField(item, "omega", 0.0f, emitter.omega) || !numberField(item, "ttlSeconds", 0.0f, emitter.ttlSeconds) ||
+          !numberField(item, "emitIntervalRemaining", 0.0f, emitter.emitIntervalRemaining)) {
+        return false;
+      }
+      emitter.enabled = boolField(item, "enabled", true);
+      emitter.ttlEnabled = boolField(item, "ttlEnabled", false);
+      if (!intField(item, "burst", 1, emitter.burst) || !intField(item, "maxAlive", physim::kDefaultEmitterMaxAlive, emitter.maxAlive)) {
+        return false;
+      }
+      if (item.Has("template") && item.Get("template").IsObject()) {
+        const Napi::Object templ = item.Get("template").As<Napi::Object>();
+        int shape = 0;
+        int kind = 0;
+        if (!intField(templ, "shape", 0, shape) || shape < 0 || shape > 2 || !intField(templ, "kind", 0, kind) || kind < 0 || kind > 1) {
+          return false;
+        }
+        emitter.templ.shape = static_cast<physim::ShapeKind>(shape);
+        emitter.templ.kind = static_cast<physim::BodyKind>(kind);
+        if (templ.Has("color") && templ.Get("color").IsObject()) {
+          const Napi::Object color = templ.Get("color").As<Napi::Object>();
+          int r = 200;
+          int g = 200;
+          int b = 200;
+          if (!intField(color, "r", 200, r) || !intField(color, "g", 200, g) || !intField(color, "b", 200, b)) {
+            return false;
+          }
+          emitter.templ.color = {static_cast<std::uint8_t>(r), static_cast<std::uint8_t>(g), static_cast<std::uint8_t>(b)};
+        }
+        if (!numberField(templ, "radius", 0.2f, emitter.templ.radius) || !numberField(templ, "halfWidth", 0.25f, emitter.templ.halfWidth) ||
+            !numberField(templ, "halfHeight", 0.25f, emitter.templ.halfHeight) || !numberField(templ, "density", 1.0f, emitter.templ.density) ||
+            !numberField(templ, "friction", 0.4f, emitter.templ.friction) ||
+            !numberField(templ, "restitution", 0.1f, emitter.templ.restitution)) {
+          return false;
+        }
+        emitter.templ.limitRotation = boolField(templ, "limitRotation", true);
+        emitter.templ.showBorder = boolField(templ, "showBorder", true);
+        emitter.templ.sensor = boolField(templ, "sensor", false);
+        emitter.templ.contactEvents = emitter.templ.sensor ? false : boolField(templ, "contactEvents", false);
+        if (templ.Has("collisionLayers")) {
+          int layers = 1;
+          if (!readInt(templ.Get("collisionLayers"), layers) || layers < 0 || layers > 65535) {
+            return false;
+          }
+          emitter.templ.collisionLayers = static_cast<std::uint16_t>(layers);
+        }
+        if (templ.Has("text") && templ.Get("text").IsString()) {
+          emitter.templ.text = templ.Get("text").As<Napi::String>().Utf8Value();
+        }
+        if (templ.Has("vertices") && templ.Get("vertices").IsArray()) {
+          const Napi::Array vertices = templ.Get("vertices").As<Napi::Array>();
+          for (std::uint32_t v = 0; v < vertices.Length(); ++v) {
+            if (!vertices.Get(v).IsObject()) {
+              return false;
+            }
+            const Napi::Object vertex = vertices.Get(v).As<Napi::Object>();
+            physim::Vec2 point;
+            if (!numberField(vertex, "x", 0.0f, point.x) || !numberField(vertex, "y", 0.0f, point.y)) {
+              return false;
+            }
+            emitter.templ.vertices.push_back(point);
+          }
+        }
+      }
+      capture.emitters.push_back(emitter);
     }
   }
   return true;
@@ -1331,12 +1490,89 @@ Napi::Value EditorOp(const Napi::CallbackInfo& info) {
     op.kind = physim::EditorOpKind::Split;
   } else if (kind == "sensor") {
     op.kind = physim::EditorOpKind::Sensor;
+  } else if (kind == "lifetime") {
+    op.kind = physim::EditorOpKind::Lifetime;
+  } else if (kind == "restartLifetime") {
+    op.kind = physim::EditorOpKind::RestartLifetime;
+  } else if (kind == "createEmitter") {
+    op.kind = physim::EditorOpKind::CreateEmitter;
+  } else if (kind == "destroyEmitter") {
+    op.kind = physim::EditorOpKind::DestroyEmitter;
+  } else if (kind == "emitterTransform") {
+    op.kind = physim::EditorOpKind::EmitterTransform;
+  } else if (kind == "emitterProps") {
+    op.kind = physim::EditorOpKind::EmitterProps;
+  } else if (kind == "emitterTemplate") {
+    op.kind = physim::EditorOpKind::EmitterTemplate;
+  } else if (kind == "fireEmitter") {
+    op.kind = physim::EditorOpKind::FireEmitter;
   } else {
     return out;
   }
   if (!readIdArray(obj.Get("bodyIds"), op.bodyIds) || !readIdArray(obj.Get("jointIds"), op.jointIds) ||
-      !readIdArray(obj.Get("jointPatchIds"), op.jointPatchIds) || !readIdArray(obj.Get("figureIds"), op.figureIds)) {
+      !readIdArray(obj.Get("jointPatchIds"), op.jointPatchIds) || !readIdArray(obj.Get("figureIds"), op.figureIds) ||
+      !readIdArray(obj.Get("emitterIds"), op.emitterIds)) {
     return out;
+  }
+  op.lifetimeEnabled = boolField(obj, "lifetimeEnabled", false);
+  op.lifetimeRestart = boolField(obj, "lifetimeRestart", false);
+  if (obj.Has("lifetimeDuration") && !readFiniteFloat(obj.Get("lifetimeDuration"), op.lifetimeDuration)) {
+    return out;
+  }
+  if (obj.Has("templateBodyId") && !readUint32(obj.Get("templateBodyId"), op.templateBodyId)) {
+    return out;
+  }
+  if (obj.Has("emitter") && obj.Get("emitter").IsObject()) {
+    const Napi::Object item = obj.Get("emitter").As<Napi::Object>();
+    if (item.Has("id") && !readUint32(item.Get("id"), op.emitter.id)) {
+      return out;
+    }
+    if (!numberField(item, "x", 0.0f, op.emitter.x) || !numberField(item, "y", 0.0f, op.emitter.y) ||
+        !numberField(item, "angle", 0.0f, op.emitter.angle) || !numberField(item, "rate", 1.0f, op.emitter.rate) ||
+        !numberField(item, "speed", 0.0f, op.emitter.speed) || !numberField(item, "omega", 0.0f, op.emitter.omega) ||
+        !numberField(item, "ttlSeconds", 0.0f, op.emitter.ttlSeconds) ||
+        !numberField(item, "emitIntervalRemaining", 0.0f, op.emitter.emitIntervalRemaining)) {
+      return out;
+    }
+    op.emitter.enabled = boolField(item, "enabled", true);
+    op.emitter.ttlEnabled = boolField(item, "ttlEnabled", false);
+    if (!intField(item, "burst", 1, op.emitter.burst) || !intField(item, "maxAlive", physim::kDefaultEmitterMaxAlive, op.emitter.maxAlive)) {
+      return out;
+    }
+    if (item.Has("template") && item.Get("template").IsObject()) {
+      const Napi::Object templ = item.Get("template").As<Napi::Object>();
+      int shape = 0;
+      int kindValue = 0;
+      if (!intField(templ, "shape", 0, shape) || shape < 0 || shape > 2 || !intField(templ, "kind", 0, kindValue) || kindValue < 0 ||
+          kindValue > 1) {
+        return out;
+      }
+      op.emitter.templ.shape = static_cast<physim::ShapeKind>(shape);
+      op.emitter.templ.kind = static_cast<physim::BodyKind>(kindValue);
+      if (!numberField(templ, "radius", 0.2f, op.emitter.templ.radius) || !numberField(templ, "halfWidth", 0.25f, op.emitter.templ.halfWidth) ||
+          !numberField(templ, "halfHeight", 0.25f, op.emitter.templ.halfHeight) ||
+          !numberField(templ, "density", 1.0f, op.emitter.templ.density) || !numberField(templ, "friction", 0.4f, op.emitter.templ.friction) ||
+          !numberField(templ, "restitution", 0.1f, op.emitter.templ.restitution)) {
+        return out;
+      }
+      op.emitter.templ.limitRotation = boolField(templ, "limitRotation", true);
+      op.emitter.templ.sensor = boolField(templ, "sensor", false);
+      op.emitter.templ.contactEvents = op.emitter.templ.sensor ? false : boolField(templ, "contactEvents", false);
+      if (templ.Has("vertices") && templ.Get("vertices").IsArray()) {
+        const Napi::Array vertices = templ.Get("vertices").As<Napi::Array>();
+        for (std::uint32_t v = 0; v < vertices.Length(); ++v) {
+          if (!vertices.Get(v).IsObject()) {
+            return out;
+          }
+          const Napi::Object vertex = vertices.Get(v).As<Napi::Object>();
+          physim::Vec2 point;
+          if (!numberField(vertex, "x", 0.0f, point.x) || !numberField(vertex, "y", 0.0f, point.y)) {
+            return out;
+          }
+          op.emitter.templ.vertices.push_back(point);
+        }
+      }
+    }
   }
   if (obj.Has("primaryId") && !readUint32(obj.Get("primaryId"), op.primaryId)) {
     return out;

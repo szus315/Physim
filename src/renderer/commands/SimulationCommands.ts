@@ -64,7 +64,31 @@ export interface JointPatch {
 }
 
 export interface EditorOpRequest {
-  kind: 'destroy' | 'clone' | 'transform' | 'velocity' | 'bodyKind' | 'convert' | 'flip' | 'createJoints' | 'material' | 'appearance' | 'joints' | 'circle' | 'collisionLayers' | 'merge' | 'split' | 'sensor';
+  kind:
+    | 'destroy'
+    | 'clone'
+    | 'transform'
+    | 'velocity'
+    | 'bodyKind'
+    | 'convert'
+    | 'flip'
+    | 'createJoints'
+    | 'material'
+    | 'appearance'
+    | 'joints'
+    | 'circle'
+    | 'collisionLayers'
+    | 'merge'
+    | 'split'
+    | 'sensor'
+    | 'lifetime'
+    | 'restartLifetime'
+    | 'createEmitter'
+    | 'destroyEmitter'
+    | 'emitterTransform'
+    | 'emitterProps'
+    | 'emitterTemplate'
+    | 'fireEmitter';
   bodyIds?: number[];
   figureIds?: number[];
   primaryId?: number;
@@ -79,6 +103,12 @@ export interface EditorOpRequest {
   circle?: { radius?: number; limitRotation?: boolean };
   collision?: { mask?: number; layer?: number; enabled?: boolean };
   sensor?: { sensor?: boolean; contactEvents?: boolean };
+  emitterIds?: number[];
+  lifetimeEnabled?: boolean;
+  lifetimeDuration?: number;
+  lifetimeRestart?: boolean;
+  templateBodyId?: number;
+  emitter?: Record<string, unknown>;
   bodyKind?: number;
   shape?: number;
   dx?: number;

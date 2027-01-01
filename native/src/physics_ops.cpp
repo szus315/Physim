@@ -50,10 +50,8 @@ bool PhysicsWorld::destroyMany(const std::vector<std::uint32_t>& bodyIds, const 
       any = true;
     }
   }
-  for (std::uint32_t id : bodyIds) {
-    if (destroyBody(id)) {
-      any = true;
-    }
+  if (destroyBodies(bodyIds)) {
+    any = true;
   }
   return any || (bodyIds.empty() && jointIds.empty());
 }
@@ -81,6 +79,10 @@ bool PhysicsWorld::cloneBodies(const std::vector<std::uint32_t>& bodyIds, float 
     }
     SceneBodyRecord copy = *it->second;
     copy.desc.id = 0;
+    copy.emitterId = 0;
+    if (copy.lifetime.enabled) {
+      copy.lifetime.remaining = copy.lifetime.duration;
+    }
     copy.x += dx;
     copy.y += dy;
     for (FigureStaticDesc& figure : copy.figures) {
