@@ -214,7 +214,8 @@ class Simulation {
   EditorOpResult applyEditorOp(const EditorOp& op);
   void publishStaticScene(bool replaceScene = false);
   void publishPropertyUpdate(std::uint32_t id, const MaterialPatch* material, const AppearancePatch* appearance,
-                             const CirclePatch* circle = nullptr, const CollisionPatch* collision = nullptr);
+                             const CirclePatch* circle = nullptr, const CollisionPatch* collision = nullptr,
+                             bool asFigure = false);
   void publishMovedJointFrames();
   void publishJointUpdate(std::uint32_t id);
   bool coalesceCommand(Command& pending, const Command& incoming);

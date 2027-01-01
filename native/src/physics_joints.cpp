@@ -744,6 +744,11 @@ std::uint32_t PhysicsWorld::restoreJoint(const JointRecord& incoming) {
   if (record.id == 0) {
     return 0;
   }
+  record.figureA = resolveJointFigure(record.bodyA, record.figureA, record.kind);
+  record.figureB = resolveJointFigure(record.bodyB, record.figureB, record.kind);
+  if ((record.bodyA != 0 && record.figureA == 0) || (record.bodyB != 0 && record.figureB == 0)) {
+    return 0;
+  }
   ensureGround();
   if (jointIsTransmission(record.kind) && (!transmissionBodiesValid(record) || hasTransmissionPair(record.kind, record.bodyA, record.bodyB))) {
     return 0;
@@ -810,6 +815,8 @@ std::uint32_t PhysicsWorld::createJoint(const JointCreateDesc& desc) {
   record.kind = desc.kind;
   record.bodyA = desc.bodyA;
   record.bodyB = desc.bodyB;
+  record.figureA = desc.figureA;
+  record.figureB = desc.figureB;
   record.collideConnected = jointIsTransmission(desc.kind) ? true : desc.collideConnected;
   float anchorAx = desc.anchorAx;
   float anchorAy = desc.anchorAy;
@@ -973,6 +980,59 @@ Vec2 PhysicsWorld::bodyGeometricCenter(std::uint32_t id) const {
   return {static_cast<float>(world.x), static_cast<float>(world.y)};
 }
 
+const FigureStaticDesc* PhysicsWorld::pulleyFigure(std::uint32_t bodyId, std::uint32_t figureId) const {
+  if (figureId != 0) {
+    const FigureStaticDesc* figure = findFigure(figureId);
+    if (!figure || figure->bodyId != bodyId || figure->shape != ShapeKind::Circle) {
+      return nullptr;
+    }
+    if (std::hypot(figure->localX, figure->localY) > kBeltCenterTolerance) {
+      return nullptr;
+    }
+    return figure;
+  }
+  const FigureStaticDesc* found = nullptr;
+  for (const FigureStaticDesc& figure : staticFigures_) {
+    if (figure.bodyId != bodyId || figure.shape != ShapeKind::Circle) {
+      continue;
+    }
+    if (std::hypot(figure.localX, figure.localY) > kBeltCenterTolerance) {
+      continue;
+    }
+    if (found) {
+      return nullptr;
+    }
+    found = &figure;
+  }
+  return found;
+}
+
+std::uint32_t PhysicsWorld::resolveJointFigure(std::uint32_t bodyId, std::uint32_t figureId, JointKind kind) const {
+  if (bodyId == 0) {
+    return 0;
+  }
+  if (figureId != 0) {
+    const FigureStaticDesc* figure = findFigure(figureId);
+    if (!figure || figure->bodyId != bodyId) {
+      return 0;
+    }
+    if (kind == JointKind::Belt && !pulleyFigure(bodyId, figureId)) {
+      return 0;
+    }
+    return figureId;
+  }
+  if (kind == JointKind::Belt) {
+    const FigureStaticDesc* pulley = pulleyFigure(bodyId, 0);
+    return pulley ? pulley->id : 0;
+  }
+  for (const FigureStaticDesc& figure : staticFigures_) {
+    if (figure.bodyId == bodyId) {
+      return figure.id;
+    }
+  }
+  return 0;
+}
+
 bool PhysicsWorld::transmissionBodiesValid(const JointRecord& record) const {
   if (!jointIsTransmission(record.kind) || record.bodyA == 0 || record.bodyB == 0 || record.bodyA == record.bodyB) {
     return false;
@@ -986,10 +1046,12 @@ bool PhysicsWorld::transmissionBodiesValid(const JointRecord& record) const {
   const BodyStaticDesc& descA = staticBodies_[indexA->second];
   const BodyStaticDesc& descB = staticBodies_[indexB->second];
   if (record.kind == JointKind::Belt) {
-    if (descA.shape != ShapeKind::Circle || descB.shape != ShapeKind::Circle) {
+    const FigureStaticDesc* figureA = pulleyFigure(record.bodyA, record.figureA);
+    const FigureStaticDesc* figureB = pulleyFigure(record.bodyB, record.figureB);
+    if (!figureA || !figureB) {
       return false;
     }
-    if (!(descA.radius > 0.0f) || !(descB.radius > 0.0f) || !std::isfinite(descA.radius) || !std::isfinite(descB.radius)) {
+    if (!(figureA->radius > 0.0f) || !(figureB->radius > 0.0f) || !std::isfinite(figureA->radius) || !std::isfinite(figureB->radius)) {
       return false;
     }
   }
@@ -1020,8 +1082,13 @@ bool PhysicsWorld::transmissionRadii(const JointRecord& record, float& radiusA, 
       indexB->second >= staticBodies_.size()) {
     return false;
   }
-  radiusA = staticBodies_[indexA->second].radius;
-  radiusB = staticBodies_[indexB->second].radius;
+  const FigureStaticDesc* figureA = pulleyFigure(record.bodyA, record.figureA);
+  const FigureStaticDesc* figureB = pulleyFigure(record.bodyB, record.figureB);
+  if (!figureA || !figureB) {
+    return false;
+  }
+  radiusA = figureA->radius;
+  radiusB = figureB->radius;
   return radiusA > 0.0f && radiusB > 0.0f && std::isfinite(radiusA) && std::isfinite(radiusB);
 }
 

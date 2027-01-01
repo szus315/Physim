@@ -149,6 +149,7 @@ export function App() {
     frameMs: 0,
     header: null,
     error: '',
+    notice: '',
     paused: false,
     selected: null,
     pixelsPerMeter: 42,
@@ -318,7 +319,7 @@ export function App() {
   }, [closeContext]);
 
   useEffect(() => {
-    const live = new Set(runtimeRef.current?.scene.staticBodies.map((body) => body.id) ?? []);
+    const live = new Set(runtimeRef.current?.scene.staticBodies.map((body) => body.bodyId ?? body.id) ?? []);
     if (live.size === 0 && !hud.header) {
       return;
     }
@@ -478,11 +479,28 @@ export function App() {
       return (joint.bodyA === id || joint.bodyB === id) && !((aSel || joint.bodyA === 0) && (bSel || joint.bodyB === 0));
     }),
   );
-  const convertBlocked = selectedBodyModels.some((body) => body.shape === 2) || selectedBodies.some((id) =>
+  const selectedFigures = (runtimeRef.current?.scene.staticBodies ?? []).filter((figure) =>
+    selectedBodies.includes(figure.bodyId ?? figure.id),
+  );
+  const convertBlocked = selectedFigures.some((body) => body.shape === 2) || selectedBodies.some((id) =>
+    selectedFigures.filter((figure) => (figure.bodyId ?? figure.id) === id).length !== 1 ||
     (runtimeRef.current?.scene.staticJoints ?? []).some((joint) => joint.bodyA === id || joint.bodyB === id),
   );
+  const selectedFigureId = runtimeRef.current?.editor.selectedFigureId ?? null;
+  const pulleyFigures = (bodyId: number): StaticBody[] =>
+    selectedFigures.filter((figure) =>
+      (figure.bodyId ?? figure.id) === bodyId && figure.shape === 0 && Math.hypot(figure.localX ?? 0, figure.localY ?? 0) <= 1e-3,
+    );
+  const beltPulleyReady = selectedBodies.length === 2 && selectedBodies.every((id) => {
+    const pulleys = pulleyFigures(id);
+    if (pulleys.length === 1) {
+      return true;
+    }
+    const chosen = selectedFigureId ? pulleys.find((figure) => figure.id === selectedFigureId) : undefined;
+    return Boolean(chosen);
+  });
   const selectionContext: SelectionContext = {
-    bodies: selectedBodyModels,
+    bodies: selectedFigures.length > 0 ? selectedFigures : selectedBodyModels,
     joints: selectedJoints
       .map((id) => runtimeRef.current?.scene.staticJoints.find((joint) => joint.id === id))
       .filter((joint): joint is StaticJoint => Boolean(joint)),
@@ -490,6 +508,10 @@ export function App() {
     jointIds: selectedJoints,
     convertBlocked,
     flipBlocked,
+    paused,
+    compound: selectedBodies.length === 1 && selectedFigures.length > 1,
+    selectedFigureId,
+    beltReady: beltPulleyReady,
   };
   const couplingReady = canCreateCoupling(selectionContext);
   const beltReady = canCreateBelt(selectionContext);
@@ -503,6 +525,15 @@ export function App() {
     if (!poseA || !poseB) {
       return;
     }
+    const pulleyId = (bodyId: number): number | undefined => {
+      const pulleys = (scene?.staticBodies ?? []).filter((figure) =>
+        (figure.bodyId ?? figure.id) === bodyId && figure.shape === 0 && Math.hypot(figure.localX ?? 0, figure.localY ?? 0) <= 1e-3,
+      );
+      if (pulleys.length === 1) {
+        return pulleys[0]?.id;
+      }
+      return selectedFigureId ? pulleys.find((figure) => figure.id === selectedFigureId)?.id : undefined;
+    };
     const created = await runEditor({
       kind: 'createJoints',
       joints: [
@@ -510,6 +541,8 @@ export function App() {
           kind,
           bodyA: selectedBodies[0],
           bodyB: selectedBodies[1],
+          ...(kind === 'belt' && pulleyId(selectedBodies[0]) ? { figureA: pulleyId(selectedBodies[0]) } : {}),
+          ...(kind === 'belt' && pulleyId(selectedBodies[1]) ? { figureB: pulleyId(selectedBodies[1]) } : {}),
           anchorAx: poseA.pose.x,
           anchorAy: poseA.pose.y,
           anchorBx: poseB.pose.x,
@@ -612,6 +645,32 @@ export function App() {
     if (key === 'clone') {
       void runEditor({ kind: 'clone', bodyIds: selectedBodies, dx: 0.35, dy: 0.35 }).then((created) => {
         runtimeRef.current?.editor.setSelection(created, []);
+      });
+      return;
+    }
+    if (key === 'merge') {
+      void runtimeRef.current?.commands.editorOp({
+        kind: 'merge',
+        bodyIds: selectedBodies,
+        primaryId: selectedBodies[0],
+      }).then((result) => {
+        if (result.error) {
+          runtimeRef.current?.editor.setNotice(result.error);
+        }
+        if (result.ok && result.createdIds[0]) {
+          runtimeRef.current?.editor.setSelection(result.createdIds, []);
+        }
+      });
+      return;
+    }
+    if (key === 'split') {
+      void runtimeRef.current?.commands.editorOp({ kind: 'split', bodyIds: selectedBodies }).then((result) => {
+        if (result.error) {
+          runtimeRef.current?.editor.setNotice(result.error);
+        }
+        if (result.ok) {
+          runtimeRef.current?.editor.setSelection(result.createdIds, []);
+        }
       });
       return;
     }
@@ -908,7 +967,7 @@ export function App() {
         <span>{Math.round((hud.pixelsPerMeter / 42) * 100)}% · {formatUiGeometry(gridStep)} м</span>
         <div id="scale" style={{ width: scaleWidth }} />
       </div>
-      <div className="toolhint">{TOOL_HINTS[tool]}</div>
+      <div className="toolhint">{hud.notice || TOOL_HINTS[tool]}</div>
 
       {menu?.id === 'file' ? (
         <Menu x={menu.x} y={menu.y} zIndex={menu.z} onClose={() => setMenu(null)}>
@@ -997,6 +1056,19 @@ export function App() {
               {action.label}
             </MenuItem>
           ))}
+          {selectionContext.compound ? (
+            <>
+              <MenuSeparator />
+              <Submenu label="Фигуры">
+                <MenuItem onSelect={() => runtimeRef.current?.editor.selectFigure(null)}>Всё тело</MenuItem>
+                {selectedFigures.map((figure, index) => (
+                  <MenuItem key={figure.id} onSelect={() => runtimeRef.current?.editor.selectFigure(figure.id)}>
+                    {`Фигура ${index + 1}`}
+                  </MenuItem>
+                ))}
+              </Submenu>
+            </>
+          ) : null}
           <MenuSeparator />
           <Submenu label="Выделение">
             {availableActions(selectionContext, 'selection').map((action) => (
@@ -1339,8 +1411,12 @@ export function App() {
       ) : null}
 
       {windows.map((item) => {
-        const bodies = item.bodyIds.map((id) => bodyOf(id)).filter((body): body is StaticBody => Boolean(body));
-        const body = bodies[0] ?? bodyOf(item.bodyId);
+        const selectedFigureId = runtimeRef.current?.editor.selectedFigureId ?? null;
+        const selectedFigure = selectedFigureId ? runtimeRef.current?.staticFigure(selectedFigureId) : undefined;
+        const bodies = selectedFigure
+          ? [selectedFigure]
+          : item.bodyIds.flatMap((id) => (runtimeRef.current?.scene.staticBodies ?? []).filter((figure) => (figure.bodyId ?? figure.id) === id));
+        const body = selectedFigure ?? bodies[0] ?? bodyOf(item.bodyId);
         if (item.kind !== 'info' && !body) {
           return null;
         }
@@ -1398,14 +1474,24 @@ export function App() {
                 body={body}
                 mixedColor={bodies.some((entry) => entry.color !== body.color)}
                 mixedBorder={bodies.some((entry) => entry.showBorder !== body.showBorder)}
-                onColor={(color) => applyAppearance(item.bodyIds, { color })}
-                onBorder={(showBorder) => applyAppearance(item.bodyIds, { showBorder })}
+                onColor={(color) => selectedFigure
+                  ? void runtimeRef.current?.commands.editorOp({ kind: 'appearance', figureIds: [selectedFigure.id], appearance: { color } })
+                  : applyAppearance(item.bodyIds, { color })}
+                onBorder={(showBorder) => selectedFigure
+                  ? void runtimeRef.current?.commands.editorOp({ kind: 'appearance', figureIds: [selectedFigure.id], appearance: { showBorder } })
+                  : applyAppearance(item.bodyIds, { showBorder })}
               />
             ) : null}
             {item.kind === 'text' && body ? (
               <TextDialogBody
                 body={body}
-                onChange={(text) => applyAppearance(item.bodyIds.filter((id) => bodyOf(id)?.shape === 1), { text })}
+                onChange={(text) => selectedFigure
+                  ? void runtimeRef.current?.commands.editorOp({ kind: 'appearance', figureIds: [selectedFigure.id], appearance: { text } })
+                  : void runtimeRef.current?.commands.editorOp({
+                      kind: 'appearance',
+                      figureIds: bodies.filter((entry) => entry.shape === 1).map((entry) => entry.id),
+                      appearance: { text },
+                    })}
               />
             ) : null}
             {item.kind === 'circle' && body ? (
@@ -1414,10 +1500,17 @@ export function App() {
                 group={bodies.length > 1}
                 mixedRadius={bodies.some((entry) => Math.abs(entry.radius - body.radius) > 1e-5)}
                 mixedLimit={bodies.some((entry) => entry.limitRotation !== body.limitRotation)}
+                allowLimit={item.bodyIds.every((id) =>
+                  (runtimeRef.current?.scene.staticBodies ?? []).filter((figure) => (figure.bodyId ?? figure.id) === id).length === 1,
+                )}
                 physicsHz={header?.physicsHz ?? params.physicsHz}
                 onPatch={(patch) => {
+                  if (selectedFigure) {
+                    void runtimeRef.current?.commands.editorOp({ kind: 'circle', figureIds: [selectedFigure.id], circle: patch });
+                    return;
+                  }
                   if (item.bodyIds.length === 1) {
-                    void runtimeRef.current?.commands.setBodyCircle(body.id, patch);
+                    void runtimeRef.current?.commands.setBodyCircle(item.bodyIds[0], patch);
                     return;
                   }
                   void runtimeRef.current?.commands.editorOp({ kind: 'circle', bodyIds: item.bodyIds, circle: patch });
@@ -1430,14 +1523,16 @@ export function App() {
                 onMask={(mask) => {
                   void runtimeRef.current?.commands.editorOp({
                     kind: 'collisionLayers',
-                    bodyIds: item.bodyIds,
+                    bodyIds: selectedFigure ? undefined : item.bodyIds,
+                    figureIds: selectedFigure ? [selectedFigure.id] : undefined,
                     collision: { mask },
                   });
                 }}
                 onLayer={(layer, enabled) => {
                   void runtimeRef.current?.commands.editorOp({
                     kind: 'collisionLayers',
-                    bodyIds: item.bodyIds,
+                    bodyIds: selectedFigure ? undefined : item.bodyIds,
+                    figureIds: selectedFigure ? [selectedFigure.id] : undefined,
                     collision: { layer, enabled },
                   });
                 }}
@@ -1447,12 +1542,17 @@ export function App() {
               <MaterialDialogBody
                 body={body}
                 group={bodies.length > 1}
+                totalMass={bodies.reduce((sum, entry) => sum + materialMass(entry), 0)}
                 mixedDensity={bodies.some((entry) => Math.abs(entry.density - body.density) > 1e-5)}
                 mixedFriction={bodies.some((entry) => Math.abs(entry.friction - body.friction) > 1e-5)}
                 mixedRestitution={bodies.some((entry) => Math.abs(entry.restitution - body.restitution) > 1e-5)}
                 onMaterial={(patch) => {
+                  if (selectedFigure) {
+                    void runtimeRef.current?.commands.editorOp({ kind: 'material', figureIds: [selectedFigure.id], material: patch });
+                    return;
+                  }
                   if (item.bodyIds.length === 1) {
-                    void runtimeRef.current?.commands.setBodyMaterial(body.id, patch);
+                    void runtimeRef.current?.commands.setBodyMaterial(item.bodyIds[0], patch);
                     return;
                   }
                   void runtimeRef.current?.commands.editorOp({ kind: 'material', bodyIds: item.bodyIds, material: patch });
@@ -1496,14 +1596,21 @@ export function App() {
                 lines={(() => {
                   const joints = runtimeRef.current?.scene.staticJoints ?? [];
                   if (item.bodyIds.filter((id) => id > 0).length <= 1 && item.jointIds.length <= 1 && body) {
-                    const pose = poseOf(body.id);
-                    const jointCount = joints.filter((joint) => joint.bodyA === body.id || joint.bodyB === body.id).length;
+                    const owner = body.bodyId ?? body.id;
+                    const pose = poseOf(owner);
+                    const jointCount = joints.filter((joint) => joint.bodyA === owner || joint.bodyB === owner).length;
+                    const figureMass = materialMass(body);
+                    const totalMass = bodies.reduce((sum, entry) => sum + materialMass(entry), 0);
                     const lines = [
+                      { label: selectedFigure ? 'Фигура' : bodies.length > 1 ? 'Составное тело' : 'Тело', value: String(selectedFigure ? body.id : owner) },
                       { label: 'Тип', value: body.kind === 1 ? 'static' : 'dynamic' },
                       { label: 'Форма', value: body.shape === 0 ? 'круг' : body.shape === 1 ? 'прямоугольник' : 'многоугольник' },
-                      { label: 'Площадь', value: `${formatUiReadonly(bodyArea(body))} м²` },
-                      { label: 'Масса', value: `${formatUiReadonly(materialMass(body))} кг` },
+                      { label: 'Площадь', value: `${formatUiReadonly(selectedFigure || bodies.length <= 1 ? bodyArea(body) : bodies.reduce((sum, entry) => sum + bodyArea(entry), 0))} м²` },
+                      { label: 'Масса', value: `${formatUiReadonly(selectedFigure ? figureMass : totalMass)} кг` },
                     ];
+                    if (selectedFigure && bodies.length > 1) {
+                      lines.push({ label: 'Тело', value: String(owner) });
+                    }
                     if (pose) {
                       lines.push(
                         { label: 'X', value: `${formatUiReadonly(pose.x)} м` },

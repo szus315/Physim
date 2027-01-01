@@ -63,6 +63,7 @@ export type EditorPreview = PreviewCircle | PreviewBox | PreviewPolygon | Previe
 
 export interface EditorOverlayState {
   selectedBodies: number[];
+  selectedFigureId?: number | null;
   selectedJoints: number[];
   preview: EditorPreview;
   previewLabel: string;
@@ -79,7 +80,7 @@ export const TOOL_HINTS: Record<EditorTool, string> = {
   rotate: 'Поворот группы вокруг центра · только в паузе',
   box: 'Прямоугольник · потяните мышью',
   circle: 'Круг · потяните мышью',
-  polygon: 'Полигон · клики добавляют вершины · клик у первой точки или Enter закрывает · Alt начинает поверх тела · Backspace убирает вершину · Esc отменяет',
+  polygon: 'Полигон · клики добавляют вершины · клик у первой точки или Enter закрывает · на паузе ЛКМ двигает, ПКМ вращает выделенное тело · Alt начинает поверх тела · Backspace убирает вершину · Esc отменяет',
   delete: 'Удаление · клик по объекту',
   hinge: 'Шарнир · один клик по телу или пересечению',
   weld: 'Склейка · один клик по телу или пересечению',

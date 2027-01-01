@@ -1,5 +1,6 @@
 import { Camera } from './camera';
 import {
+  figureWorldPose,
   physicsLocalToWorld,
   screenToWorld,
   visualLocalToWorld,
@@ -756,6 +757,56 @@ async function main(): Promise<void> {
   }
   if (pickBody(pickScene, pickPose.x + 3, pickPose.y + 3) !== null) {
     fail('select hit empty space');
+  }
+  const compoundCircle: StaticBody = {
+    ...circleBody(201, 0, 0.35),
+    bodyId: 200,
+    localX: 0,
+    localY: 0,
+    localAngle: 0,
+    color: 'rgb(64, 196, 96)',
+  };
+  const compoundBox: StaticBody = {
+    ...rectBody(202, 0, 0.4, 0.18),
+    bodyId: 200,
+    localX: 0.9,
+    localY: 0.15,
+    localAngle: 30 * DEG,
+    color: `rgb(${BODY_COLOR.r}, ${BODY_COLOR.g}, ${BODY_COLOR.b})`,
+  };
+  const compoundPose: DynamicBody = { id: 200, x: 0.1, y: 1.0, angle: 20 * DEG, flags: 0, vx: 0, vy: 0, omega: 0 };
+  const boxWorld = figureWorldPose(compoundPose.x, compoundPose.y, compoundPose.angle, compoundBox.localX ?? 0, compoundBox.localY ?? 0, compoundBox.localAngle ?? 0);
+  generation += 1;
+  camera.x = compoundPose.x;
+  camera.y = compoundPose.y;
+  renderer.draw(camera, [compoundCircle, compoundBox], {
+    header: makeHeader({ bodyCount: 1, sequence: generation, staticGeneration: generation }),
+    bodies: [compoundPose],
+  });
+  const compoundPixels = renderer.extractPixels();
+  const sampleBody = (wx: number, wy: number): boolean => {
+    const screen = camera.worldToScreen(wx, wy, renderer.size.width, renderer.size.height);
+    const sx = Math.round(screen.x * (compoundPixels.width / renderer.size.width));
+    const sy = Math.round(screen.y * (compoundPixels.height / renderer.size.height));
+    if (sx < 0 || sy < 0 || sx >= compoundPixels.width || sy >= compoundPixels.height) {
+      return false;
+    }
+    const index = (sy * compoundPixels.width + sx) * 4;
+    return isBodyPixel(compoundPixels.pixels[index], compoundPixels.pixels[index + 1], compoundPixels.pixels[index + 2]);
+  };
+  if (!sampleBody(compoundPose.x, compoundPose.y) || !sampleBody(boxWorld.x, boxWorld.y)) {
+    fail('compound figures were not drawn at body × local pose');
+  }
+  const compoundScene = { staticBodies: [compoundCircle, compoundBox], snapshot: snapshotFor(compoundPose) };
+  if (pickBody(compoundScene, compoundPose.x, compoundPose.y) !== 200) {
+    fail('compound pick missed the circle');
+  }
+  if (pickBody(compoundScene, boxWorld.x, boxWorld.y) !== 200) {
+    fail('compound pick missed the offset box');
+  }
+  const gap = figureWorldPose(compoundPose.x, compoundPose.y, compoundPose.angle, 0.45, 0.08, 0);
+  if (pickBody(compoundScene, gap.x, gap.y) !== null) {
+    fail('compound pick filled the gap between figures');
   }
   const corner = physicsLocalToWorld(pickPose.x, pickPose.y, pickPose.angle, 0.82, 0.16);
   if (pickBody(pickScene, corner.x, corner.y) !== pickBodyDesc.id) {

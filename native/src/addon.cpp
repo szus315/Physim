@@ -528,6 +528,40 @@ Napi::Object captureToJs(Napi::Env env, const physim::SceneCapture& capture) {
     item.Set("awake", body.awake);
     item.Set("limitRotation", body.desc.limitRotation);
     item.Set("collisionLayers", body.desc.collisionLayers);
+    Napi::Array figures = Napi::Array::New(env, body.figures.size());
+    for (std::size_t f = 0; f < body.figures.size(); ++f) {
+      const physim::FigureStaticDesc& figure = body.figures[f];
+      Napi::Object figureItem = Napi::Object::New(env);
+      figureItem.Set("id", figure.id);
+      figureItem.Set("bodyId", figure.bodyId);
+      figureItem.Set("shape", static_cast<int>(figure.shape));
+      Napi::Object figureColor = Napi::Object::New(env);
+      figureColor.Set("r", figure.color.r);
+      figureColor.Set("g", figure.color.g);
+      figureColor.Set("b", figure.color.b);
+      figureItem.Set("color", figureColor);
+      figureItem.Set("showBorder", figure.showBorder);
+      figureItem.Set("text", figure.text);
+      figureItem.Set("radius", figure.radius);
+      figureItem.Set("halfWidth", figure.halfWidth);
+      figureItem.Set("halfHeight", figure.halfHeight);
+      Napi::Array figureVertices = Napi::Array::New(env, figure.vertices.size());
+      for (std::size_t v = 0; v < figure.vertices.size(); ++v) {
+        figureVertices.Set(v, vec2ToJs(env, figure.vertices[v]));
+      }
+      figureItem.Set("vertices", figureVertices);
+      figureItem.Set("density", figure.density);
+      figureItem.Set("friction", figure.friction);
+      figureItem.Set("restitution", figure.restitution);
+      figureItem.Set("limitRotation", figure.limitRotation);
+      figureItem.Set("collisionLayers", figure.collisionLayers);
+      figureItem.Set("localX", figure.localX);
+      figureItem.Set("localY", figure.localY);
+      figureItem.Set("localAngle", figure.localAngle);
+      figureItem.Set("legacyPolygonHull", figure.legacyPolygonHull);
+      figures.Set(f, figureItem);
+    }
+    item.Set("figures", figures);
     bodies.Set(i, item);
   }
   root.Set("bodies", bodies);
@@ -540,6 +574,8 @@ Napi::Object captureToJs(Napi::Env env, const physim::SceneCapture& capture) {
     item.Set("kind", static_cast<int>(joint.kind));
     item.Set("bodyA", joint.bodyA);
     item.Set("bodyB", joint.bodyB);
+    item.Set("figureA", joint.figureA);
+    item.Set("figureB", joint.figureB);
     item.Set("collideConnected", joint.collideConnected);
     item.Set("localAnchorAx", joint.localAnchorA.x);
     item.Set("localAnchorAy", joint.localAnchorA.y);
@@ -749,6 +785,77 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
     }
     body.awake = boolField(item, "awake", true);
     body.legacyPolygonHull = boolField(item, "legacyPolygonHull", false);
+    if (item.Has("figures") && !item.Get("figures").IsUndefined() && !item.Get("figures").IsNull()) {
+      if (!item.Get("figures").IsArray()) {
+        return false;
+      }
+      const Napi::Array figures = item.Get("figures").As<Napi::Array>();
+      for (std::uint32_t f = 0; f < figures.Length(); ++f) {
+        if (!figures.Get(f).IsObject()) {
+          return false;
+        }
+        const Napi::Object figureItem = figures.Get(f).As<Napi::Object>();
+        physim::FigureStaticDesc figure;
+        std::uint32_t figureShape = 0;
+        if (!readUint32(figureItem.Get("id"), figure.id) || !readUint32(figureItem.Get("shape"), figureShape) || figureShape > 2) {
+          return false;
+        }
+        figure.shape = static_cast<physim::ShapeKind>(figureShape);
+        figure.bodyId = body.desc.id;
+        if (figureItem.Has("bodyId")) {
+          std::uint32_t owner = 0;
+          if (!readUint32(figureItem.Get("bodyId"), owner) || owner != body.desc.id) {
+            return false;
+          }
+        }
+        if (figureItem.Has("color") && figureItem.Get("color").IsObject()) {
+          const Napi::Object color = figureItem.Get("color").As<Napi::Object>();
+          int r = 200;
+          int g = 200;
+          int b = 200;
+          if (!intField(color, "r", 200, r) || !intField(color, "g", 200, g) || !intField(color, "b", 200, b)) {
+            return false;
+          }
+          figure.color = {static_cast<std::uint8_t>(r), static_cast<std::uint8_t>(g), static_cast<std::uint8_t>(b)};
+        }
+        figure.showBorder = boolField(figureItem, "showBorder", true);
+        if (figureItem.Has("text") && figureItem.Get("text").IsString()) {
+          figure.text = figureItem.Get("text").As<Napi::String>().Utf8Value();
+        }
+        if (!numberField(figureItem, "radius", 0.0f, figure.radius) || !numberField(figureItem, "halfWidth", 0.0f, figure.halfWidth) ||
+            !numberField(figureItem, "halfHeight", 0.0f, figure.halfHeight) || !numberField(figureItem, "density", 1.0f, figure.density) ||
+            !numberField(figureItem, "friction", 0.4f, figure.friction) || !numberField(figureItem, "restitution", 0.1f, figure.restitution) ||
+            !numberField(figureItem, "localX", 0.0f, figure.localX) || !numberField(figureItem, "localY", 0.0f, figure.localY) ||
+            !numberField(figureItem, "localAngle", 0.0f, figure.localAngle)) {
+          return false;
+        }
+        figure.limitRotation = boolField(figureItem, "limitRotation", true);
+        figure.collisionLayers = physim::kDefaultCollisionLayers;
+        if (figureItem.Has("collisionLayers")) {
+          int layers = 0;
+          if (!readInt(figureItem.Get("collisionLayers"), layers) || layers < 0 || layers > 65535) {
+            return false;
+          }
+          figure.collisionLayers = static_cast<std::uint16_t>(layers);
+        }
+        figure.legacyPolygonHull = boolField(figureItem, "legacyPolygonHull", false);
+        if (figureItem.Has("vertices") && figureItem.Get("vertices").IsArray()) {
+          const Napi::Array vertices = figureItem.Get("vertices").As<Napi::Array>();
+          for (std::uint32_t v = 0; v < vertices.Length(); ++v) {
+            if (!vertices.Get(v).IsObject()) {
+              return false;
+            }
+            const Napi::Object vertex = vertices.Get(v).As<Napi::Object>();
+            physim::Vec2 point;
+            if (!numberField(vertex, "x", 0.0f, point.x) || !numberField(vertex, "y", 0.0f, point.y)) {
+              return false;
+            }
+            figure.vertices.push_back(point);
+          }
+        }
+        body.figures.push_back(figure);
+      }
+    }
     capture.bodies.push_back(std::move(body));
   }
   if (root.Has("joints") && !root.Get("joints").IsUndefined() && !root.Get("joints").IsNull()) {
@@ -769,6 +876,12 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
       }
       joint.kind = static_cast<physim::JointKind>(kind);
       if (!readUint32(item.Get("bodyA"), joint.bodyA) || !readUint32(item.Get("bodyB"), joint.bodyB)) {
+        return false;
+      }
+      if (item.Has("figureA") && !readUint32(item.Get("figureA"), joint.figureA)) {
+        return false;
+      }
+      if (item.Has("figureB") && !readUint32(item.Get("figureB"), joint.figureB)) {
         return false;
       }
       joint.collideConnected = boolField(item, "collideConnected", false);
@@ -868,6 +981,14 @@ bool jointCreateFromJs(const Napi::Value& value, physim::JointCreateDesc& desc) 
     return false;
   }
   desc.collideConnected = boolField(obj, "collideConnected", false);
+  if (obj.Has("figureA") && !obj.Get("figureA").IsNull() && !obj.Get("figureA").IsUndefined() &&
+      !readUint32(obj.Get("figureA"), desc.figureA)) {
+    return false;
+  }
+  if (obj.Has("figureB") && !obj.Get("figureB").IsNull() && !obj.Get("figureB").IsUndefined() &&
+      !readUint32(obj.Get("figureB"), desc.figureB)) {
+    return false;
+  }
   return true;
 }
 
@@ -1171,11 +1292,18 @@ Napi::Value EditorOp(const Napi::CallbackInfo& info) {
     op.kind = physim::EditorOpKind::Circle;
   } else if (kind == "collisionLayers") {
     op.kind = physim::EditorOpKind::CollisionLayers;
+  } else if (kind == "merge") {
+    op.kind = physim::EditorOpKind::Merge;
+  } else if (kind == "split") {
+    op.kind = physim::EditorOpKind::Split;
   } else {
     return out;
   }
   if (!readIdArray(obj.Get("bodyIds"), op.bodyIds) || !readIdArray(obj.Get("jointIds"), op.jointIds) ||
-      !readIdArray(obj.Get("jointPatchIds"), op.jointPatchIds)) {
+      !readIdArray(obj.Get("jointPatchIds"), op.jointPatchIds) || !readIdArray(obj.Get("figureIds"), op.figureIds)) {
+    return out;
+  }
+  if (obj.Has("primaryId") && !readUint32(obj.Get("primaryId"), op.primaryId)) {
     return out;
   }
   if (obj.Has("dx") && !readFiniteFloat(obj.Get("dx"), op.dx)) {
@@ -1312,6 +1440,8 @@ Napi::Value EditorOp(const Napi::CallbackInfo& info) {
     created.Set(static_cast<std::uint32_t>(i), result.createdIds[i]);
   }
   out.Set("createdIds", created);
+  out.Set("error", result.error);
+  out.Set("changed", result.changed);
   return out;
 }
 

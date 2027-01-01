@@ -447,21 +447,41 @@ EditorOpResult Simulation::applyEditorOp(const EditorOp& op) {
       break;
     case EditorOpKind::Material:
       result.ok = true;
-      for (std::uint32_t id : op.bodyIds) {
-        bool changed = false;
-        if (!world_->setBodyMaterial(id, op.material, changed)) {
-          result.ok = false;
-          break;
+      if (!op.figureIds.empty()) {
+        for (std::uint32_t id : op.figureIds) {
+          bool changed = false;
+          if (!world_->setFigureMaterial(id, op.material, changed)) {
+            result.ok = false;
+            break;
+          }
+        }
+      } else {
+        for (std::uint32_t id : op.bodyIds) {
+          bool changed = false;
+          if (!world_->setBodyMaterial(id, op.material, changed)) {
+            result.ok = false;
+            break;
+          }
         }
       }
       break;
     case EditorOpKind::Appearance:
       result.ok = true;
-      for (std::uint32_t id : op.bodyIds) {
-        bool changed = false;
-        if (!world_->setBodyAppearance(id, op.appearance, changed)) {
-          result.ok = false;
-          break;
+      if (!op.figureIds.empty()) {
+        for (std::uint32_t id : op.figureIds) {
+          bool changed = false;
+          if (!world_->setFigureAppearance(id, op.appearance, changed)) {
+            result.ok = false;
+            break;
+          }
+        }
+      } else {
+        for (std::uint32_t id : op.bodyIds) {
+          bool changed = false;
+          if (!world_->setBodyAppearance(id, op.appearance, changed)) {
+            result.ok = false;
+            break;
+          }
         }
       }
       break;
@@ -476,21 +496,50 @@ EditorOpResult Simulation::applyEditorOp(const EditorOp& op) {
       }
       break;
     case EditorOpKind::Circle:
-      result.ok = !op.bodyIds.empty();
+      result.ok = !op.bodyIds.empty() || !op.figureIds.empty();
       result.changed = false;
-      for (std::uint32_t id : op.bodyIds) {
-        bool changed = false;
-        if (!world_->setBodyCircle(id, op.circle, changed)) {
-          result.ok = false;
-          break;
+      if (!op.figureIds.empty()) {
+        for (std::uint32_t id : op.figureIds) {
+          bool changed = false;
+          if (!world_->setFigureCircle(id, op.circle, changed)) {
+            result.ok = false;
+            break;
+          }
+          result.changed = result.changed || changed;
         }
-        result.changed = result.changed || changed;
+      } else {
+        for (std::uint32_t id : op.bodyIds) {
+          bool changed = false;
+          if (!world_->setBodyCircle(id, op.circle, changed)) {
+            result.ok = false;
+            break;
+          }
+          result.changed = result.changed || changed;
+        }
       }
       break;
+    case EditorOpKind::Merge: {
+      std::uint32_t mergedId = 0;
+      result.ok = world_->mergeBodies(op.bodyIds, op.primaryId, mergedId, result.error);
+      if (result.ok && mergedId != 0) {
+        result.createdIds = {mergedId};
+      }
+      break;
+    }
+    case EditorOpKind::Split:
+      result.ok = !op.bodyIds.empty() && world_->splitBody(op.bodyIds.front(), result.createdIds, result.error);
+      break;
     case EditorOpKind::CollisionLayers:
-      result.ok = !op.bodyIds.empty();
+      result.ok = !op.bodyIds.empty() || !op.figureIds.empty();
       result.changed = false;
-      if (result.ok) {
+      if (result.ok && !op.figureIds.empty()) {
+        for (std::uint32_t id : op.figureIds) {
+          if (world_->findFigure(id) == nullptr) {
+            result.ok = false;
+            break;
+          }
+        }
+      } else if (result.ok) {
         for (std::uint32_t id : op.bodyIds) {
           if (world_->findStaticBody(id) == nullptr) {
             result.ok = false;
@@ -504,7 +553,16 @@ EditorOpResult Simulation::applyEditorOp(const EditorOp& op) {
       if (result.ok && op.collision.hasLayer && (op.collision.layer < 1 || op.collision.layer > 16)) {
         result.ok = false;
       }
-      if (result.ok) {
+      if (result.ok && !op.figureIds.empty()) {
+        for (std::uint32_t id : op.figureIds) {
+          bool changed = false;
+          if (!world_->setFigureCollisionLayers(id, op.collision, changed)) {
+            result.ok = false;
+            break;
+          }
+          result.changed = result.changed || changed;
+        }
+      } else if (result.ok) {
         for (std::uint32_t id : op.bodyIds) {
           bool changed = false;
           if (!world_->setBodyCollisionLayers(id, op.collision, changed)) {
@@ -535,23 +593,27 @@ EditorOpResult Simulation::editorOp(const EditorOp& op, std::uint32_t sceneEpoch
           publishMovedJointFrames();
         }
       } else if (op.kind == EditorOpKind::Material) {
-        for (std::uint32_t id : op.bodyIds) {
-          publishPropertyUpdate(id, &op.material, nullptr);
+        const bool asFigure = !op.figureIds.empty();
+        for (std::uint32_t id : (asFigure ? op.figureIds : op.bodyIds)) {
+          publishPropertyUpdate(id, &op.material, nullptr, nullptr, nullptr, asFigure);
         }
       } else if (op.kind == EditorOpKind::Appearance) {
-        for (std::uint32_t id : op.bodyIds) {
-          publishPropertyUpdate(id, nullptr, &op.appearance);
+        const bool asFigure = !op.figureIds.empty();
+        for (std::uint32_t id : (asFigure ? op.figureIds : op.bodyIds)) {
+          publishPropertyUpdate(id, nullptr, &op.appearance, nullptr, nullptr, asFigure);
         }
       } else if (op.kind == EditorOpKind::Circle) {
         if (request->result.changed) {
-          for (std::uint32_t id : op.bodyIds) {
-            publishPropertyUpdate(id, nullptr, nullptr, &op.circle);
+          const bool asFigure = !op.figureIds.empty();
+          for (std::uint32_t id : (asFigure ? op.figureIds : op.bodyIds)) {
+            publishPropertyUpdate(id, nullptr, nullptr, &op.circle, nullptr, asFigure);
           }
         }
       } else if (op.kind == EditorOpKind::CollisionLayers) {
         if (request->result.changed) {
-          for (std::uint32_t id : op.bodyIds) {
-            publishPropertyUpdate(id, nullptr, nullptr, nullptr, &op.collision);
+          const bool asFigure = !op.figureIds.empty();
+          for (std::uint32_t id : (asFigure ? op.figureIds : op.bodyIds)) {
+            publishPropertyUpdate(id, nullptr, nullptr, nullptr, &op.collision, asFigure);
           }
         }
       } else if (op.kind == EditorOpKind::Joints) {
@@ -1098,6 +1160,7 @@ void Simulation::resetProfiler() {
 void Simulation::publishStaticScene(bool replaceScene) {
   world_->refreshStaticMaterials();
   const std::vector<BodyStaticDesc> bodies = world_->staticBodies();
+  const std::vector<FigureStaticDesc> figures = world_->staticFigures();
   if (replaceScene) {
     world_->pointerUp();
     std::lock_guard<std::mutex> lock(pointerMutex_);
@@ -1109,7 +1172,7 @@ void Simulation::publishStaticScene(bool replaceScene) {
     sceneEpoch_ += 1;
   }
   staticGeneration_ += 1;
-  latestStaticBytes_ = encodeStaticScene(staticGeneration_, bodies, world_->joints());
+  latestStaticBytes_ = encodeStaticScene(staticGeneration_, figures, bodies, world_->joints());
   propertyUpdates_.clear();
   jointUpdates_.clear();
   propertyRevision_ += 1;
@@ -1127,11 +1190,40 @@ void Simulation::publishMovedJointFrames() {
 }
 
 void Simulation::publishPropertyUpdate(std::uint32_t id, const MaterialPatch* material, const AppearancePatch* appearance,
-                                       const CirclePatch* circle, const CollisionPatch* collision) {
-  const BodyStaticDesc* body = world_->findStaticBody(id);
-  if (!body) {
+                                       const CirclePatch* circle, const CollisionPatch* collision, bool asFigure) {
+  if (!asFigure) {
+    if (world_->findStaticBody(id) != nullptr) {
+      for (const FigureStaticDesc& figure : world_->staticFigures()) {
+        if (figure.bodyId == id) {
+          publishPropertyUpdate(figure.id, material, appearance, circle, collision, true);
+        }
+      }
+      return;
+    }
+  }
+  const FigureStaticDesc* figure = world_->findFigure(id);
+  if (!figure) {
     return;
   }
+  const BodyStaticDesc bodyView{
+      figure->id,
+      figure->shape,
+      BodyKind::Dynamic,
+      false,
+      figure->color,
+      figure->radius,
+      figure->halfWidth,
+      figure->halfHeight,
+      figure->vertices,
+      figure->showBorder,
+      figure->text,
+      figure->density,
+      figure->friction,
+      figure->restitution,
+      figure->limitRotation,
+      figure->collisionLayers,
+  };
+  const BodyStaticDesc* body = &bodyView;
   std::lock_guard<std::mutex> lock(snapshotMutex_);
   BodyPropertyUpdate& update = propertyUpdates_[id];
   update.id = id;
@@ -1641,23 +1733,31 @@ void Simulation::processCommands() {
                 publishJointUpdate(id);
               }
             } else if (command.editorRequest->op.kind == EditorOpKind::Material) {
-              for (std::uint32_t id : command.editorRequest->op.bodyIds) {
-                publishPropertyUpdate(id, &command.editorRequest->op.material, nullptr);
+              const bool asFigure = !command.editorRequest->op.figureIds.empty();
+              const auto& ids = asFigure ? command.editorRequest->op.figureIds : command.editorRequest->op.bodyIds;
+              for (std::uint32_t id : ids) {
+                publishPropertyUpdate(id, &command.editorRequest->op.material, nullptr, nullptr, nullptr, asFigure);
               }
             } else if (command.editorRequest->op.kind == EditorOpKind::Appearance) {
-              for (std::uint32_t id : command.editorRequest->op.bodyIds) {
-                publishPropertyUpdate(id, nullptr, &command.editorRequest->op.appearance);
+              const bool asFigure = !command.editorRequest->op.figureIds.empty();
+              const auto& ids = asFigure ? command.editorRequest->op.figureIds : command.editorRequest->op.bodyIds;
+              for (std::uint32_t id : ids) {
+                publishPropertyUpdate(id, nullptr, &command.editorRequest->op.appearance, nullptr, nullptr, asFigure);
               }
             } else if (command.editorRequest->op.kind == EditorOpKind::Circle) {
               if (command.editorRequest->result.changed) {
-                for (std::uint32_t id : command.editorRequest->op.bodyIds) {
-                  publishPropertyUpdate(id, nullptr, nullptr, &command.editorRequest->op.circle);
+                const bool asFigure = !command.editorRequest->op.figureIds.empty();
+                const auto& ids = asFigure ? command.editorRequest->op.figureIds : command.editorRequest->op.bodyIds;
+                for (std::uint32_t id : ids) {
+                  publishPropertyUpdate(id, nullptr, nullptr, &command.editorRequest->op.circle, nullptr, asFigure);
                 }
               }
             } else if (command.editorRequest->op.kind == EditorOpKind::CollisionLayers) {
               if (command.editorRequest->result.changed) {
-                for (std::uint32_t id : command.editorRequest->op.bodyIds) {
-                  publishPropertyUpdate(id, nullptr, nullptr, nullptr, &command.editorRequest->op.collision);
+                const bool asFigure = !command.editorRequest->op.figureIds.empty();
+                const auto& ids = asFigure ? command.editorRequest->op.figureIds : command.editorRequest->op.bodyIds;
+                for (std::uint32_t id : ids) {
+                  publishPropertyUpdate(id, nullptr, nullptr, nullptr, &command.editorRequest->op.collision, asFigure);
                 }
               }
             } else {

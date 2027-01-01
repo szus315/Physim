@@ -93,6 +93,32 @@ struct Vec2 {
   float y = 0.0f;
 };
 
+inline constexpr int kMaxFiguresPerBody = 32;
+inline constexpr int kMaxCollisionShapesPerBody = 256;
+inline constexpr float kBeltCenterTolerance = 1.0e-3f;
+
+struct FigureStaticDesc {
+  std::uint32_t id = 0;
+  std::uint32_t bodyId = 0;
+  ShapeKind shape = ShapeKind::Circle;
+  ColorRgb color{};
+  float radius = 0.0f;
+  float halfWidth = 0.0f;
+  float halfHeight = 0.0f;
+  std::vector<Vec2> vertices;
+  bool showBorder = true;
+  std::string text;
+  float density = 1.0f;
+  float friction = 0.4f;
+  float restitution = 0.1f;
+  bool limitRotation = true;
+  std::uint16_t collisionLayers = kDefaultCollisionLayers;
+  float localX = 0.0f;
+  float localY = 0.0f;
+  float localAngle = 0.0f;
+  bool legacyPolygonHull = false;
+};
+
 struct BodyStaticDesc {
   std::uint32_t id = 0;
   ShapeKind shape = ShapeKind::Circle;

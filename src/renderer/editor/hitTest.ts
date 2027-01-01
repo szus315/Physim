@@ -22,7 +22,10 @@ function pointInPolygon(x: number, y: number, vertices: Array<{ x: number; y: nu
 }
 
 export function bodyContainsPoint(desc: StaticBody, pose: DynamicBody, worldX: number, worldY: number): boolean {
-  const local = worldToBodyLocal(pose.x, pose.y, pose.angle, worldX, worldY);
+  const bodyLocal = worldToBodyLocal(pose.x, pose.y, pose.angle, worldX, worldY);
+  const localAngle = desc.localAngle ?? 0;
+  const shifted = worldToBodyLocal(desc.localX ?? 0, desc.localY ?? 0, localAngle, bodyLocal.x, bodyLocal.y);
+  const local = shifted;
   if (desc.shape === 0) {
     return Math.hypot(local.x, local.y) <= desc.radius;
   }
@@ -41,9 +44,10 @@ export function pickBodies(scene: SceneLookup, worldX: number, worldY: number): 
   const hits: number[] = [];
   for (let i = scene.staticBodies.length - 1; i >= 0; i -= 1) {
     const desc = scene.staticBodies[i];
-    const pose = poses.get(desc.id);
-    if (pose && bodyContainsPoint(desc, pose, worldX, worldY)) {
-      hits.push(desc.id);
+    const pose = poses.get(desc.bodyId ?? desc.id);
+    const owner = desc.bodyId ?? desc.id;
+    if (pose && bodyContainsPoint(desc, pose, worldX, worldY) && !hits.includes(owner)) {
+      hits.push(owner);
     }
   }
   return hits;
@@ -51,6 +55,23 @@ export function pickBodies(scene: SceneLookup, worldX: number, worldY: number): 
 
 export function pickBody(scene: SceneLookup, worldX: number, worldY: number): number | null {
   return pickBodies(scene, worldX, worldY)[0] ?? null;
+}
+
+export function pickFigure(scene: SceneLookup, worldX: number, worldY: number): { bodyId: number; figureId: number } | null {
+  const snapshot = scene.snapshot;
+  if (!snapshot) {
+    return null;
+  }
+  const poses = buildBodyPoseIndex(snapshot);
+  for (let i = scene.staticBodies.length - 1; i >= 0; i -= 1) {
+    const desc = scene.staticBodies[i];
+    const owner = desc.bodyId ?? desc.id;
+    const pose = poses.get(owner);
+    if (pose && bodyContainsPoint(desc, pose, worldX, worldY)) {
+      return { bodyId: owner, figureId: desc.id };
+    }
+  }
+  return null;
 }
 
 function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
@@ -179,8 +200,8 @@ export function pickJoint(
       return joint.id;
     }
     if (joint.kind === 6) {
-      const descA = scene.staticBodies.find((body) => body.id === joint.bodyA);
-      const descB = scene.staticBodies.find((body) => body.id === joint.bodyB);
+      const descA = scene.staticBodies.find((body) => body.id === joint.figureA) ?? scene.staticBodies.find((body) => (body.bodyId ?? body.id) === joint.bodyA);
+      const descB = scene.staticBodies.find((body) => body.id === joint.figureB) ?? scene.staticBodies.find((body) => (body.bodyId ?? body.id) === joint.bodyB);
       const radiusA = descA?.shape === 0 ? descA.radius : 0;
       const radiusB = descB?.shape === 0 ? descB.radius : 0;
       const points = sampleBeltContour(pose.ax, pose.ay, radiusA, pose.bx, pose.by, radiusB);
@@ -213,8 +234,9 @@ export function findJoint(scene: SceneLookup, id: number): StaticJoint | null {
 }
 
 export function findBody(scene: SceneLookup, id: number): { desc: StaticBody; pose: DynamicBody } | null {
-  const desc = scene.staticBodies.find((body) => body.id === id);
-  const pose = scene.snapshot?.bodies.find((body) => body.id === id);
+  const desc = scene.staticBodies.find((body) => (body.bodyId ?? body.id) === id) ?? scene.staticBodies.find((body) => body.id === id);
+  const owner = desc?.bodyId ?? desc?.id ?? id;
+  const pose = scene.snapshot?.bodies.find((body) => body.id === owner);
   if (!desc || !pose) {
     return null;
   }
@@ -222,7 +244,11 @@ export function findBody(scene: SceneLookup, id: number): { desc: StaticBody; po
 }
 
 export function bodyIntersectsRect(desc: StaticBody, pose: DynamicBody, minX: number, minY: number, maxX: number, maxY: number): boolean {
-  if (pose.x >= minX && pose.x <= maxX && pose.y >= minY && pose.y <= maxY) {
+  const origin = {
+    x: pose.x + Math.cos(pose.angle) * (desc.localX ?? 0) - Math.sin(pose.angle) * (desc.localY ?? 0),
+    y: pose.y + Math.sin(pose.angle) * (desc.localX ?? 0) + Math.cos(pose.angle) * (desc.localY ?? 0),
+  };
+  if (origin.x >= minX && origin.x <= maxX && origin.y >= minY && origin.y <= maxY) {
     return true;
   }
   const corners = [
@@ -235,10 +261,10 @@ export function bodyIntersectsRect(desc: StaticBody, pose: DynamicBody, minX: nu
     return true;
   }
   const edgeHits = [
-    { x: Math.max(minX, Math.min(maxX, pose.x)), y: minY },
-    { x: Math.max(minX, Math.min(maxX, pose.x)), y: maxY },
-    { x: minX, y: Math.max(minY, Math.min(maxY, pose.y)) },
-    { x: maxX, y: Math.max(minY, Math.min(maxY, pose.y)) },
+    { x: Math.max(minX, Math.min(maxX, origin.x)), y: minY },
+    { x: Math.max(minX, Math.min(maxX, origin.x)), y: maxY },
+    { x: minX, y: Math.max(minY, Math.min(maxY, origin.y)) },
+    { x: maxX, y: Math.max(minY, Math.min(maxY, origin.y)) },
   ];
   return edgeHits.some((point) => bodyContainsPoint(desc, pose, point.x, point.y));
 }
@@ -253,8 +279,8 @@ export function jointIntersectsRect(
   maxY: number,
 ): boolean {
   if (joint.kind === 6) {
-    const descA = scene.staticBodies.find((body) => body.id === joint.bodyA);
-    const descB = scene.staticBodies.find((body) => body.id === joint.bodyB);
+    const descA = scene.staticBodies.find((body) => body.id === joint.figureA) ?? scene.staticBodies.find((body) => (body.bodyId ?? body.id) === joint.bodyA);
+    const descB = scene.staticBodies.find((body) => body.id === joint.figureB) ?? scene.staticBodies.find((body) => (body.bodyId ?? body.id) === joint.bodyB);
     const radiusA = descA?.shape === 0 ? descA.radius : 0;
     const radiusB = descB?.shape === 0 ? descB.radius : 0;
     const points = sampleBeltContour(pose.ax, pose.ay, radiusA, pose.bx, pose.by, radiusB);

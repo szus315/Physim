@@ -1,5 +1,6 @@
 #include "physim/joint.hpp"
 #include "physim/physics_world.hpp"
+#include "physim/polygon_geometry.hpp"
 #include "physim/scene_capture.hpp"
 #include "physim/simulation.hpp"
 #include "physim/snapshot.hpp"
@@ -10,6 +11,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -405,6 +407,10 @@ int main() {
   invalid = valid;
   invalid.bodies[0].desc.shape = ShapeKind::Polygon;
   invalid.bodies[0].desc.vertices = {{0.0f, 0.0f}, {1.0f, 0.0f}, {2.0f, 0.0f}};
+  if (!invalid.bodies[0].figures.empty()) {
+    invalid.bodies[0].figures[0].shape = ShapeKind::Polygon;
+    invalid.bodies[0].figures[0].vertices = invalid.bodies[0].desc.vertices;
+  }
   if (sim.loadScene(invalid) || sim.captureScene().bodies.size() != 1) {
     sim.stop();
     return fail("degenerate polygon load mutated the live scene");
@@ -3498,6 +3504,68 @@ int main() {
     if (convexId == 0 || manyId == 0 || ellId == 0 || cwId == 0 || uId == 0) {
       return fail("polygon spawn");
     }
+    {
+      const std::vector<Vec2> nearSquare = {{0.0f, 0.0f}, {0.25f, 0.0f}, {0.25f, 0.25f}, {0.0f, 0.25f}};
+      const std::vector<Vec2> farSquare = {{4000.0f, 4000.0f}, {4000.25f, 4000.0f}, {4000.25f, 4000.25f}, {4000.0f, 4000.25f}};
+      PolygonBuild nearBuild;
+      PolygonBuild farBuild;
+      if (!buildPolygonCollision(nearSquare, false, nearBuild) || !buildPolygonCollision(farSquare, false, farBuild)) {
+        return fail("far polygon build");
+      }
+      if (std::fabs(nearBuild.area - farBuild.area) > 1.0e-5f || std::fabs(nearBuild.area - 0.0625f) > 1.0e-5f) {
+        return fail("far polygon area drifted");
+      }
+      const Vec2 nearCentroid = polygonAreaCentroid(nearSquare);
+      const Vec2 farCentroid = polygonAreaCentroid(farSquare);
+      if (std::fabs((farCentroid.x - 4000.0f) - nearCentroid.x) > 2.0e-4f ||
+          std::fabs((farCentroid.y - 4000.0f) - nearCentroid.y) > 2.0e-4f) {
+        return fail("far polygon centroid drifted");
+      }
+      PhysicsWorld farWorld;
+      makeWorld(farWorld);
+      farWorld.configureWorld({-5000.0f, -10.0f, 5000.0f, 5000.0f}, {});
+      SceneBodyRecord nearRecord;
+      nearRecord.desc.shape = ShapeKind::Polygon;
+      nearRecord.desc.kind = BodyKind::Dynamic;
+      nearRecord.desc.vertices = nearSquare;
+      nearRecord.desc.collisionLayers = 1;
+      nearRecord.x = 0.0f;
+      nearRecord.y = 2.0f;
+      nearRecord.density = 2.0f;
+      nearRecord.polygonWorldVertices = true;
+      SceneBodyRecord farRecord = nearRecord;
+      farRecord.desc.vertices = farSquare;
+      const std::uint32_t nearId = farWorld.spawnBody(nearRecord);
+      const std::uint32_t farId = farWorld.spawnBody(farRecord);
+      if (nearId == 0 || farId == 0) {
+        return fail("far polygon spawn");
+      }
+      SceneCapture farCapture;
+      farWorld.captureScene(farCapture);
+      const SceneBodyRecord* nearBody = nullptr;
+      const SceneBodyRecord* farBody = nullptr;
+      for (const SceneBodyRecord& body : farCapture.bodies) {
+        if (body.desc.id == nearId) {
+          nearBody = &body;
+        }
+        if (body.desc.id == farId) {
+          farBody = &body;
+        }
+      }
+      if (!nearBody || !farBody || std::fabs(nearBody->mass - farBody->mass) > 1.0e-4f ||
+          std::fabs(nearBody->inertia - farBody->inertia) > 1.0e-4f) {
+        return fail("far polygon mass or inertia drifted");
+      }
+      if (nearBody->desc.vertices.size() != farBody->desc.vertices.size()) {
+        return fail("far polygon contour size drifted");
+      }
+      for (std::size_t i = 0; i < nearBody->desc.vertices.size(); ++i) {
+        if (std::fabs(nearBody->desc.vertices[i].x - farBody->desc.vertices[i].x) > 2.0e-4f ||
+            std::fabs(nearBody->desc.vertices[i].y - farBody->desc.vertices[i].y) > 2.0e-4f) {
+          return fail("far polygon local contour drifted");
+        }
+      }
+    }
     if (shapes.collisionShapeCount(convexId) != 1 || shapes.collisionShapeCount(manyId) < 2 || shapes.collisionShapeCount(ellId) < 2 ||
         shapes.collisionShapeCount(cwId) < 2 || shapes.collisionShapeCount(uId) < 2) {
       return fail("polygon decomposition shape count");
@@ -3743,6 +3811,9 @@ int main() {
     }
     SceneCapture bad = saved;
     bad.bodies[0].desc.vertices = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.5f, 0.0f}};
+    if (!bad.bodies[0].figures.empty()) {
+      bad.bodies[0].figures[0].vertices = bad.bodies[0].desc.vertices;
+    }
     if (loaded.loadScene(bad) || loaded.staticBodies().size() != saved.bodies.size()) {
       return fail("bad polygon load mutated scene");
     }
@@ -3833,6 +3904,378 @@ int main() {
     std::cout << "polygon measure: demo_bodies=" << demo.staticBodies().size() << " demo_shapes=" << demoShapes
               << " demo_step_ms=" << demoMs << " concave_bodies=" << heavy.staticBodies().size()
               << " concave_shapes=" << heavyShapes << " concave_step_ms=" << heavyMs << "\n";
+  }
+
+  {
+    PhysicsWorld compound;
+    compound.createEmpty(params);
+    compound.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+    compound.setGravity(0.0f);
+    SceneBodyRecord circle;
+    circle.desc.id = 1;
+    circle.desc.shape = ShapeKind::Circle;
+    circle.desc.kind = BodyKind::Dynamic;
+    circle.desc.radius = 0.4f;
+    circle.x = -1.0f;
+    circle.y = 4.0f;
+    circle.density = 1.0f;
+    circle.vx = 1.0f;
+    SceneBodyRecord box = circle;
+    box.desc.id = 2;
+    box.desc.shape = ShapeKind::Box;
+    box.desc.radius = 0.0f;
+    box.desc.halfWidth = 0.3f;
+    box.desc.halfHeight = 0.2f;
+    box.x = 1.0f;
+    box.vx = -0.5f;
+    box.density = 2.0f;
+    SceneBodyRecord poly = circle;
+    poly.desc.id = 3;
+    poly.desc.shape = ShapeKind::Polygon;
+    poly.desc.radius = 0.0f;
+    poly.desc.vertices = {{-0.6f, -0.3f}, {0.6f, -0.3f}, {0.6f, 0.3f}, {0.1f, 0.3f}, {0.1f, 0.0f}, {-0.1f, 0.0f}, {-0.1f, 0.3f}, {-0.6f, 0.3f}};
+    poly.x = 0.0f;
+    poly.y = 5.2f;
+    poly.vx = 0.0f;
+    if (compound.spawnBody(circle) != 1 || compound.spawnBody(box) != 2 || compound.spawnBody(poly) != 3) {
+      return fail("compound spawn");
+    }
+    CollisionPatch maskA;
+    maskA.hasMask = true;
+    maskA.mask = 1;
+    CollisionPatch maskB = maskA;
+    maskB.mask = 2;
+    CollisionPatch maskC = maskA;
+    maskC.mask = 0;
+    bool maskChanged = false;
+    if (!compound.setBodyCollisionLayers(1, maskA, maskChanged) || !compound.setBodyCollisionLayers(2, maskB, maskChanged) ||
+        !compound.setBodyCollisionLayers(3, maskC, maskChanged)) {
+      return fail("compound independent masks before merge");
+    }
+    const std::uint32_t circleFigure = compound.staticFigures()[0].id;
+    const std::uint32_t boxFigure = compound.staticFigures()[1].id;
+    const std::uint32_t polyFigure = compound.staticFigures()[2].id;
+    if (circleFigure == 0 || boxFigure == 0 || polyFigure == 0 || circleFigure == boxFigure) {
+      return fail("compound figure ids");
+    }
+    JointCreateDesc hinge;
+    hinge.kind = JointKind::Revolute;
+    hinge.bodyA = 0;
+    hinge.bodyB = 1;
+    hinge.anchorAx = -1.0f;
+    hinge.anchorAy = 4.0f;
+    hinge.anchorBx = -1.0f;
+    hinge.anchorBy = 4.0f;
+    const std::uint32_t hingeId = compound.createJoint(hinge);
+    std::uint32_t mergedId = 0;
+    std::string mergeError;
+    if (hingeId == 0 || !compound.mergeBodies({1, 2, 3}, 1, mergedId, mergeError) || mergedId != 1 || compound.staticBodies().size() != 1 ||
+        compound.figureCount(1) != 3 || compound.collisionShapeCount(1) < 3 || compound.findJoint(hingeId) == nullptr) {
+      return fail("compound merge circle box concave");
+    }
+    const FigureStaticDesc* mergedCircle = compound.findFigure(circleFigure);
+    const FigureStaticDesc* mergedBox = compound.findFigure(boxFigure);
+    const FigureStaticDesc* mergedPoly = compound.findFigure(polyFigure);
+    if (!mergedCircle || !mergedBox || !mergedPoly || mergedCircle->bodyId != 1 || mergedBox->bodyId != 1 || mergedPoly->bodyId != 1 ||
+        mergedCircle->collisionLayers != 1 || mergedBox->collisionLayers != 2 || mergedPoly->collisionLayers != 0) {
+      return fail("compound merge kept figure identity and masks");
+    }
+    SceneCapture afterMerge;
+    compound.captureScene(afterMerge);
+    PhysicsWorld reloaded;
+    reloaded.createEmpty(params);
+    if (!reloaded.loadScene(afterMerge) || reloaded.figureCount(1) != 3 || reloaded.findJoint(hingeId) == nullptr) {
+      return fail("compound save load");
+    }
+    std::vector<std::uint32_t> splitIds;
+    std::string splitError;
+    if (!compound.splitBody(1, splitIds, splitError) || splitIds.size() != 3 || compound.staticBodies().size() != 3 ||
+        compound.findFigure(circleFigure) == nullptr || compound.findFigure(boxFigure) == nullptr ||
+        compound.findFigure(polyFigure) == nullptr || compound.findJoint(hingeId) == nullptr) {
+      return fail("compound split restored figures and hinge");
+    }
+    SceneBodyRecord other = circle;
+    other.desc.id = 0;
+    other.x = 4.0f;
+    other.vx = 0.0f;
+    const std::uint32_t otherId = compound.spawnBody(other);
+    JointCreateDesc weld;
+    weld.kind = JointKind::Weld;
+    weld.bodyA = splitIds[0];
+    weld.bodyB = otherId;
+    weld.anchorAx = compound.findStaticBody(splitIds[0]) ? 0.0f : 0.0f;
+    SceneCapture splitCapture;
+    compound.captureScene(splitCapture);
+    float ax = 0.0f;
+    float ay = 0.0f;
+    for (const SceneBodyRecord& body : splitCapture.bodies) {
+      if (body.desc.id == splitIds[0]) {
+        ax = body.x;
+        ay = body.y;
+      }
+    }
+    weld.anchorAx = ax;
+    weld.anchorAy = ay;
+    weld.anchorBx = 4.0f;
+    weld.anchorBy = 4.0f;
+    if (otherId == 0 || compound.createJoint(weld) == 0) {
+      return fail("compound split weld");
+    }
+    std::uint32_t weldMerged = 0;
+    std::string weldError;
+    if (!compound.mergeBodies({splitIds[0], otherId}, splitIds[0], weldMerged, weldError) || weldError.find("склейк") == std::string::npos) {
+      return fail("internal weld removed with message");
+    }
+    SceneBodyRecord dyn = circle;
+    dyn.desc.id = 0;
+    dyn.x = -6.0f;
+    SceneBodyRecord stat = dyn;
+    stat.desc.kind = BodyKind::Static;
+    stat.x = -4.0f;
+    const std::uint32_t dynId = compound.spawnBody(dyn);
+    const std::uint32_t statId = compound.spawnBody(stat);
+    std::uint32_t mixedId = 0;
+    std::string mixedError;
+    const std::size_t beforeMixed = compound.staticBodies().size();
+    if (dynId == 0 || statId == 0 || compound.mergeBodies({dynId, statId}, dynId, mixedId, mixedError) ||
+        compound.staticBodies().size() != beforeMixed) {
+      return fail("mixed type merge rejected");
+    }
+
+    PhysicsWorld massWorld;
+    massWorld.createEmpty(params);
+    massWorld.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+    massWorld.setGravity(0.0f);
+    SceneBodyRecord left = circle;
+    left.desc.id = 1;
+    left.desc.shape = ShapeKind::Box;
+    left.desc.radius = 0.0f;
+    left.desc.halfWidth = 0.5f;
+    left.desc.halfHeight = 0.5f;
+    left.x = -1.0f;
+    left.y = 4.0f;
+    left.vx = 2.0f;
+    left.vy = 0.0f;
+    left.density = 1.0f;
+    SceneBodyRecord right = left;
+    right.desc.id = 2;
+    right.x = 1.0f;
+    right.vx = 0.0f;
+    right.density = 3.0f;
+    if (massWorld.spawnBody(left) != 1 || massWorld.spawnBody(right) != 2) {
+      return fail("mass spawn");
+    }
+    std::vector<BodyKinematics> beforeMass;
+    massWorld.captureKinematics(beforeMass);
+    float massA = 0.0f;
+    float massB = 0.0f;
+    for (const BodyKinematics& item : beforeMass) {
+      if (item.id == 1) {
+        massA = item.mass;
+      }
+      if (item.id == 2) {
+        massB = item.mass;
+      }
+    }
+    std::uint32_t massMerged = 0;
+    std::string massError;
+    if (!massWorld.mergeBodies({1, 2}, 1, massMerged, massError) || massMerged != 1) {
+      return fail("asymmetric mass merge");
+    }
+    std::vector<BodyKinematics> afterMass;
+    massWorld.captureKinematics(afterMass);
+    float comX = 0.0f;
+    float comY = 0.0f;
+    if (afterMass.size() != 1 || !massWorld.bodyCenterOfMass(1, comX, comY) || std::fabs(afterMass[0].mass - (massA + massB)) > 1.0e-3f ||
+        std::fabs(comX - ((-1.0f) * massA + 1.0f * massB) / (massA + massB)) > 2.0e-3f || std::fabs(afterMass[0].vx - (2.0f * massA) / (massA + massB)) > 2.0e-3f) {
+      return fail("merged mass com momentum");
+    }
+    const std::uint32_t rightFigure = massWorld.staticFigures().size() > 1 ? massWorld.staticFigures()[1].id : 0;
+    MaterialPatch denser;
+    denser.hasDensity = true;
+    denser.density = 6.0f;
+    bool denserChanged = false;
+    if (rightFigure == 0 || !massWorld.setFigureMaterial(rightFigure, denser, denserChanged) || !denserChanged) {
+      return fail("figure density patch");
+    }
+    massWorld.captureKinematics(afterMass);
+    if (afterMass.size() != 1 || afterMass[0].mass + 1.0e-3f < massA + massB) {
+      return fail("figure density did not change body mass");
+    }
+  }
+
+  {
+    PhysicsWorld collide;
+    collide.createEmpty(params);
+    collide.configureWorld({-8.0f, 0.0f, 8.0f, 12.0f}, {false, false, true, false});
+    collide.setGravity(9.81f);
+    SceneBodyRecord floorA;
+    floorA.desc.id = 1;
+    floorA.desc.shape = ShapeKind::Box;
+    floorA.desc.kind = BodyKind::Static;
+    floorA.desc.halfWidth = 0.6f;
+    floorA.desc.halfHeight = 0.2f;
+    floorA.x = -2.0f;
+    floorA.y = 2.0f;
+    floorA.density = 1.0f;
+    SceneBodyRecord floorB = floorA;
+    floorB.desc.id = 2;
+    floorB.x = 2.0f;
+    SceneBodyRecord floorC = floorA;
+    floorC.desc.id = 3;
+    floorC.x = 0.0f;
+    floorC.y = 2.0f;
+    if (collide.spawnBody(floorA) != 1 || collide.spawnBody(floorB) != 2 || collide.spawnBody(floorC) != 3) {
+      return fail("compound collision spawn");
+    }
+    CollisionPatch layer1;
+    layer1.hasMask = true;
+    layer1.mask = 1;
+    CollisionPatch layer2 = layer1;
+    layer2.mask = 2;
+    CollisionPatch layer0 = layer1;
+    layer0.mask = 0;
+    bool maskChanged = false;
+    if (!collide.setBodyCollisionLayers(1, layer1, maskChanged) || !collide.setBodyCollisionLayers(2, layer2, maskChanged) ||
+        !collide.setBodyCollisionLayers(3, layer0, maskChanged)) {
+      return fail("compound collision masks");
+    }
+    std::uint32_t merged = 0;
+    std::string mergeError;
+    if (!collide.mergeBodies({1, 2, 3}, 1, merged, mergeError)) {
+      return fail("compound collision merge");
+    }
+    SceneBodyRecord ball;
+    ball.desc.id = 0;
+    ball.desc.shape = ShapeKind::Circle;
+    ball.desc.kind = BodyKind::Dynamic;
+    ball.desc.radius = 0.25f;
+    ball.x = -2.0f;
+    ball.y = 4.0f;
+    ball.density = 1.0f;
+    ball.desc.collisionLayers = 1;
+    const std::uint32_t ballId = collide.spawnBody(ball);
+    SceneBodyRecord other = ball;
+    other.x = 2.0f;
+    other.desc.collisionLayers = 1;
+    const std::uint32_t otherId = collide.spawnBody(other);
+    SceneBodyRecord ghost = ball;
+    ghost.x = 0.0f;
+    ghost.desc.collisionLayers = 1;
+    const std::uint32_t ghostId = collide.spawnBody(ghost);
+    SceneBodyRecord wallGhost = ball;
+    wallGhost.x = 6.0f;
+    wallGhost.desc.collisionLayers = 0;
+    const std::uint32_t wallGhostId = collide.spawnBody(wallGhost);
+    if (ballId == 0 || otherId == 0 || ghostId == 0 || wallGhostId == 0) {
+      return fail("compound collision balls");
+    }
+    for (int i = 0; i < 480; ++i) {
+      collide.step(1.0f / 320.0f, 4);
+    }
+    SceneCapture settled;
+    collide.captureScene(settled);
+    float yBall = 0.0f;
+    float yOther = 0.0f;
+    float yGhost = 0.0f;
+    float yWallGhost = 0.0f;
+    for (const SceneBodyRecord& body : settled.bodies) {
+      if (body.desc.id == ballId) {
+        yBall = body.y;
+      }
+      if (body.desc.id == otherId) {
+        yOther = body.y;
+      }
+      if (body.desc.id == ghostId) {
+        yGhost = body.y;
+      }
+      if (body.desc.id == wallGhostId) {
+        yWallGhost = body.y;
+      }
+    }
+    if (!(yBall > 2.0f) || !(yOther < 1.0f) || !(yGhost < 1.0f) || !(yWallGhost < 0.0f)) {
+      return fail("independent compound collision masks");
+    }
+  }
+
+  {
+    PhysicsWorld jointsWorld;
+    jointsWorld.createEmpty(params);
+    jointsWorld.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+    SceneBodyRecord a;
+    a.desc.id = 1;
+    a.desc.shape = ShapeKind::Circle;
+    a.desc.radius = 0.4f;
+    a.x = -2.0f;
+    a.y = 4.0f;
+    SceneBodyRecord b = a;
+    b.desc.id = 2;
+    b.x = 2.0f;
+    if (jointsWorld.spawnBody(a) != 1 || jointsWorld.spawnBody(b) != 2) {
+      return fail("internal joint spawn");
+    }
+    JointCreateDesc hinge;
+    hinge.kind = JointKind::Revolute;
+    hinge.bodyA = 1;
+    hinge.bodyB = 2;
+    hinge.anchorAx = 0.0f;
+    hinge.anchorAy = 4.0f;
+    hinge.anchorBx = 0.0f;
+    hinge.anchorBy = 4.0f;
+    std::uint32_t merged = 0;
+    std::string mergeError;
+    if (jointsWorld.createJoint(hinge) == 0 || jointsWorld.mergeBodies({1, 2}, 1, merged, mergeError) || jointsWorld.staticBodies().size() != 2) {
+      return fail("internal hinge merge rejected");
+    }
+
+    PhysicsWorld belts;
+    belts.createEmpty(params);
+    belts.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+    belts.setGravity(0.0f);
+    SceneBodyRecord pulleyA = a;
+    SceneBodyRecord pulleyB = b;
+    SceneBodyRecord extra = a;
+    extra.desc.id = 3;
+    extra.desc.shape = ShapeKind::Box;
+    extra.desc.radius = 0.0f;
+    extra.desc.halfWidth = 0.25f;
+    extra.desc.halfHeight = 0.2f;
+    extra.x = -2.0f;
+    extra.y = 5.2f;
+    if (belts.spawnBody(pulleyA) != 1 || belts.spawnBody(pulleyB) != 2 || belts.spawnBody(extra) != 3) {
+      return fail("belt compound spawn");
+    }
+    JointCreateDesc belt;
+    belt.kind = JointKind::Belt;
+    belt.bodyA = 1;
+    belt.bodyB = 2;
+    const std::uint32_t beltId = belts.createJoint(belt);
+    std::uint32_t beltMerged = 0;
+    std::string beltError;
+    if (beltId == 0 || !belts.mergeBodies({1, 3}, 1, beltMerged, beltError) || belts.findJoint(beltId) == nullptr) {
+      return fail("belt survived pulley merge");
+    }
+    const FigureStaticDesc* pulleyFigure = nullptr;
+    for (const FigureStaticDesc& figure : belts.staticFigures()) {
+      if (figure.bodyId == 1 && figure.shape == ShapeKind::Circle) {
+        pulleyFigure = &figure;
+      }
+    }
+    if (!pulleyFigure || std::hypot(pulleyFigure->localX, pulleyFigure->localY) > 1.0e-3f) {
+      return fail("merged pulley left the body origin");
+    }
+    SceneCapture beltCapture;
+    belts.captureScene(beltCapture);
+    PhysicsWorld beltReload;
+    beltReload.createEmpty(params);
+    if (!beltReload.loadScene(beltCapture) || beltReload.findJoint(beltId) == nullptr) {
+      return fail("belt compound save load");
+    }
+    std::vector<std::uint32_t> splitIds;
+    std::string splitError;
+    if (!belts.splitBody(1, splitIds, splitError) || belts.findJoint(beltId) == nullptr || splitIds.size() != 2) {
+      return fail("belt survived split");
+    }
   }
 
   std::cout << "physim_core_test ok: " << dynamicCount << " dynamic bodies, contacts=" << header->contactCount

@@ -29,6 +29,8 @@ struct JointRecord {
   JointKind kind = JointKind::Revolute;
   std::uint32_t bodyA = 0;
   std::uint32_t bodyB = 0;
+  std::uint32_t figureA = 0;
+  std::uint32_t figureB = 0;
   bool collideConnected = false;
   Vec2 localAnchorA{};
   Vec2 localAnchorB{};
@@ -72,6 +74,8 @@ struct JointCreateDesc {
   float axisX = 1.0f;
   float axisY = 0.0f;
   bool collideConnected = false;
+  std::uint32_t figureA = 0;
+  std::uint32_t figureB = 0;
 };
 
 struct JointPatch {

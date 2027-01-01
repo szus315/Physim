@@ -126,6 +126,7 @@ export function MaterialDialogBody({
   mixedFriction = false,
   mixedRestitution = false,
   group = false,
+  totalMass,
   onMaterial,
   onAppearance,
 }: {
@@ -134,6 +135,7 @@ export function MaterialDialogBody({
   mixedFriction?: boolean;
   mixedRestitution?: boolean;
   group?: boolean;
+  totalMass?: number;
   onMaterial: (patch: { density?: number; friction?: number; restitution?: number }) => void;
   onAppearance: (color: { r: number; g: number; b: number }) => void;
 }) {
@@ -144,7 +146,7 @@ export function MaterialDialogBody({
   const pendingDensity = useRef<number | null>(null);
   const pendingFriction = useRef<number | null>(null);
   const pendingRestitution = useRef<number | null>(null);
-  const mass = density * area;
+  const mass = totalMass ?? density * area;
 
   useEffect(() => {
     if (pendingDensity.current !== null && Math.abs(body.density - pendingDensity.current) > 1e-5) {
@@ -210,7 +212,9 @@ export function MaterialDialogBody({
           onMaterial({ density: densityValue });
         }}
       />
-      {group ? null : (
+      {group ? (
+      <p className="hint">Суммарная масса {mass.toFixed(3)} кг</p>
+      ) : (
       <PropertyField
         field="mass"
         label="Масса"
@@ -271,6 +275,7 @@ export function CircleDialogBody({
   group = false,
   mixedRadius = false,
   mixedLimit = false,
+  allowLimit = true,
   physicsHz,
   onPatch,
 }: {
@@ -278,6 +283,7 @@ export function CircleDialogBody({
   group?: boolean;
   mixedRadius?: boolean;
   mixedLimit?: boolean;
+  allowLimit?: boolean;
   physicsHz: number;
   onPatch: (patch: { radius?: number; limitRotation?: boolean }) => void;
 }) {
@@ -312,17 +318,23 @@ export function CircleDialogBody({
           onPatch({ radius: radiusValue });
         }}
       />
-      {mixedLimit ? <p className="hint">Ограничение вращения{mixedHint(true)}</p> : null}
-      <Checkbox
-        checked={limitRotation}
-        onChange={(next) => {
-          setLimitRotation(next);
-          onPatch({ limitRotation: next });
-        }}
-      >
-        Ограничивать скорость вращения
-      </Checkbox>
-      <p className="muted">{limitRotation ? `Предел ${limitRpm} об/мин` : 'Без ограничения'}</p>
+      {allowLimit ? (
+        <>
+          {mixedLimit ? <p className="hint">Ограничение вращения{mixedHint(true)}</p> : null}
+          <Checkbox
+            checked={limitRotation}
+            onChange={(next) => {
+              setLimitRotation(next);
+              onPatch({ limitRotation: next });
+            }}
+          >
+            Ограничивать скорость вращения
+          </Checkbox>
+          <p className="muted">{limitRotation ? `Предел ${limitRpm} об/мин` : 'Без ограничения'}</p>
+        </>
+      ) : (
+        <p className="muted">У составного тела ограничение вращения остаётся включённым.</p>
+      )}
     </>
   );
 }

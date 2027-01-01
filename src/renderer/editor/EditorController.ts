@@ -1,7 +1,9 @@
 import type { SimulationCommands } from '../commands/SimulationCommands';
 import { physicsLocalToWorld, worldToBodyLocal } from '../coords';
+import { uniqueBodyIds } from '../protocol';
 import type { SceneModel } from '../scene/SceneModel';
 import {
+  bodyContainsPoint,
   bodyIntersectsRect,
   findBody,
   pickBodies,
@@ -53,10 +55,12 @@ export class EditorController {
   tool: EditorTool = 'drag';
   createKind: BodyKindUi = 0;
   selectedBodies: number[] = [];
+  selectedFigureId: number | null = null;
   selectedJoints: number[] = [];
   selectedSpringEnd: 'A' | 'B' | null = null;
   preview: EditorPreview = null;
   previewLabel = '';
+  notice = '';
   paused = false;
 
   setPaused(paused: boolean): void {
@@ -98,6 +102,8 @@ export class EditorController {
   private jointStep = 0;
   private jointBodyA = 0;
   private jointBodyB = 0;
+  private jointFigureA = 0;
+  private jointFigureB = 0;
   private jointAx = 0;
   private jointAy = 0;
   private jointBx = 0;
@@ -118,6 +124,8 @@ export class EditorController {
   private pointerMods: PointerMods = { shift: false, ctrl: false, alt: false, screenX: 0, screenY: 0 };
   private polygonPoints: Array<{ x: number; y: number }> = [];
   private polygonCursor: { x: number; y: number } | null = null;
+  private polygonFinishing = false;
+  private polygonFinishToken = 0;
   private pressBody: number | null = null;
   private pressJoint: number | null = null;
   private pressPreferJoint = false;
@@ -153,6 +161,7 @@ export class EditorController {
   overlay(): EditorOverlayState {
     return {
       selectedBodies: this.selectedBodies,
+      selectedFigureId: this.selectedFigureId,
       selectedJoints: this.selectedJoints,
       preview: this.preview,
       previewLabel: this.previewLabel,
@@ -193,8 +202,17 @@ export class EditorController {
 
   select(id: number | null): void {
     this.selectedBodies = id === null ? [] : [id];
+    this.selectedFigureId = null;
     this.selectedJoints = [];
     this.selectedSpringEnd = null;
+  }
+
+  selectFigure(figureId: number | null): void {
+    this.selectedFigureId = figureId;
+  }
+
+  setNotice(text: string): void {
+    this.notice = text;
   }
 
   selectJoint(id: number | null): void {
@@ -205,12 +223,14 @@ export class EditorController {
 
   setSelection(bodies: number[], joints: number[]): void {
     this.selectedBodies = unique(bodies);
+    this.selectedFigureId = null;
     this.selectedJoints = unique(joints);
     this.selectedSpringEnd = null;
   }
 
   clearSelection(): void {
     this.selectedBodies = [];
+    this.selectedFigureId = null;
     this.selectedJoints = [];
     this.selectedSpringEnd = null;
   }
@@ -224,9 +244,12 @@ export class EditorController {
   }
 
   syncMissingSelection(): void {
-    const bodies = new Set(this.scene.staticBodies.map((body) => body.id));
+    const bodies = new Set(uniqueBodyIds(this.scene.staticBodies));
     const joints = new Set(this.scene.staticJoints.map((joint) => joint.id));
     this.selectedBodies = this.selectedBodies.filter((id) => bodies.has(id));
+    if (this.selectedFigureId !== null && !this.scene.staticBodies.some((figure) => figure.id === this.selectedFigureId)) {
+      this.selectedFigureId = null;
+    }
     this.selectedJoints = this.selectedJoints.filter((id) => joints.has(id) && this.showJoints);
     if (this.selectedJoints.length !== 1 || !this.isSelectedSpring()) {
       this.selectedSpringEnd = null;
@@ -252,9 +275,14 @@ export class EditorController {
     this.jointStep = 0;
     this.jointBodyA = 0;
     this.jointBodyB = 0;
+    this.jointFigureA = 0;
+    this.jointFigureB = 0;
     this.jointAxisDragging = false;
     this.polygonPoints = [];
     this.polygonCursor = null;
+    this.polygonFinishing = false;
+    this.polygonFinishToken += 1;
+    this.notice = '';
     this.pointerActive = false;
     this.pointerMoved = false;
     this.marquee = false;
@@ -287,7 +315,14 @@ export class EditorController {
   }
 
   private pausedEditTool(): boolean {
-    return this.paused && (this.tool === 'drag' || this.tool === 'move' || this.tool === 'circle' || this.tool === 'box');
+    return (
+      this.paused &&
+      (this.tool === 'drag' ||
+        this.tool === 'move' ||
+        this.tool === 'circle' ||
+        this.tool === 'box' ||
+        (this.tool === 'polygon' && this.polygonPoints.length === 0 && !this.polygonFinishing))
+    );
   }
 
   private snap(x: number, y: number): { x: number; y: number } {
@@ -303,7 +338,7 @@ export class EditorController {
     this.pointerWorldY = worldY;
     this.pointerMods = mods;
     this.additive = mods.shift || mods.ctrl;
-    const springAnchor = isJointTool(this.tool) ? null : this.pickSelectedSpringAnchor(worldX, worldY);
+    const springAnchor = isJointTool(this.tool) || this.tool === 'polygon' ? null : this.pickSelectedSpringAnchor(worldX, worldY);
     const jointHit = this.showJoints ? pickJoint(this.scene, worldX, worldY, this.pixelsPerMeter) : null;
     const bodyHit = pickBody(this.scene, worldX, worldY);
     this.pressSpringAnchor = springAnchor;
@@ -328,6 +363,12 @@ export class EditorController {
     }
     if (this.tool === 'polygon') {
       this.snapStep = visibleGridStep(this.pixelsPerMeter);
+      if (this.polygonPoints.length === 0 && !this.polygonFinishing) {
+        this.pressBody = bodyHit;
+      } else {
+        this.pressBody = null;
+        this.pausedSelectedEdit = false;
+      }
       return;
     }
     if (this.pressSpringAnchor !== null) {
@@ -351,11 +392,14 @@ export class EditorController {
   }
 
   pointerMove(worldX: number, worldY: number, mods: PointerMods = this.pointerMods): void {
-    if (this.tool === 'polygon' && this.polygonPoints.length > 0) {
-      const snapped = this.snap(worldX, worldY);
-      this.polygonCursor = snapped;
-      this.preview = { kind: 'polygon', points: this.polygonPoints.map((point) => ({ ...point })), cursor: snapped };
-      this.previewLabel = `${this.polygonPoints.length} верш.`;
+    if (this.tool === 'polygon' && (this.polygonPoints.length > 0 || this.polygonFinishing)) {
+      if (this.polygonPoints.length > 0) {
+        const snapped = this.snap(worldX, worldY);
+        this.polygonCursor = snapped;
+        this.preview = { kind: 'polygon', points: this.polygonPoints.map((point) => ({ ...point })), cursor: snapped };
+        this.previewLabel = this.polygonFinishing ? 'Создание полигона…' : `${this.polygonPoints.length} верш.`;
+      }
+      return;
     }
     if (this.drawing) {
       this.updatePreview(worldX, worldY);
@@ -446,8 +490,12 @@ export class EditorController {
   }
 
   pointerUp(worldX: number, worldY: number): void {
-    if (this.tool === 'polygon' && !this.pointerMoved) {
-      this.handlePolygonClick(worldX, worldY);
+    if (this.tool === 'polygon') {
+      if (!this.pointerMoved && !this.moving) {
+        this.handlePolygonClick(worldX, worldY);
+      }
+      this.moving = false;
+      this.flushTransform();
       this.pointerActive = false;
       this.pausedSelectedEdit = false;
       return;
@@ -548,7 +596,7 @@ export class EditorController {
   }
 
   selectAll(): void {
-    this.selectedBodies = this.scene.staticBodies.map((body) => body.id);
+    this.selectedBodies = uniqueBodyIds(this.scene.staticBodies);
     this.selectedJoints = this.showJoints ? this.scene.staticJoints.map((joint) => joint.id) : [];
     this.selectedSpringEnd = null;
   }
@@ -556,7 +604,7 @@ export class EditorController {
   invertSelection(): void {
     const bodies = new Set(this.selectedBodies);
     const joints = new Set(this.selectedJoints);
-    this.selectedBodies = this.scene.staticBodies.map((body) => body.id).filter((id) => !bodies.has(id));
+    this.selectedBodies = uniqueBodyIds(this.scene.staticBodies).filter((id) => !bodies.has(id));
     this.selectedJoints = this.showJoints ? this.scene.staticJoints.map((joint) => joint.id).filter((id) => !joints.has(id)) : [];
     this.selectedSpringEnd = null;
   }
@@ -585,7 +633,7 @@ export class EditorController {
   pointerRightDown(worldX: number, worldY: number, mods: PointerMods = { shift: false, ctrl: false, alt: false, screenX: 0, screenY: 0 }): void {
     this.rmbArmed = false;
     this.rmbRotated = false;
-    if (!this.pausedEditTool()) {
+    if (!this.pausedEditTool() || this.polygonPoints.length > 0 || this.polygonFinishing) {
       return;
     }
     const bodyHit = pickBody(this.scene, worldX, worldY);
@@ -882,9 +930,10 @@ export class EditorController {
     const poses = buildBodyPoseIndex(snapshot);
     const bodies: number[] = [];
     for (const desc of this.scene.staticBodies) {
-      const pose = poses.get(desc.id);
-      if (pose && bodyIntersectsRect(desc, pose, minX, minY, maxX, maxY)) {
-        bodies.push(desc.id);
+      const owner = desc.bodyId ?? desc.id;
+      const pose = poses.get(owner);
+      if (pose && bodyIntersectsRect(desc, pose, minX, minY, maxX, maxY) && !bodies.includes(owner)) {
+        bodies.push(owner);
       }
     }
     const joints: number[] = [];
@@ -975,6 +1024,15 @@ export class EditorController {
       return;
     }
     const hits = pickBodies(this.scene, worldX, worldY);
+    const figureHits: Array<{ bodyId: number; figureId: number }> = [];
+    for (let i = this.scene.staticBodies.length - 1; i >= 0; i -= 1) {
+      const desc = this.scene.staticBodies[i];
+      const owner = desc.bodyId ?? desc.id;
+      const found = findBody(this.scene, owner);
+      if (found && bodyContainsPoint(desc, found.pose, worldX, worldY) && !figureHits.some((hit) => hit.figureId === desc.id)) {
+        figureHits.push({ bodyId: owner, figureId: desc.id });
+      }
+    }
     const snapped = this.snap(worldX, worldY);
     worldX = snapped.x;
     worldY = snapped.y;
@@ -984,10 +1042,14 @@ export class EditorController {
       }
       if (hits.length === 1) {
         this.jointBodyA = 0;
+        this.jointFigureA = 0;
         this.jointBodyB = hits[0];
+        this.jointFigureB = figureHits.find((hit) => hit.bodyId === hits[0])?.figureId ?? 0;
       } else {
         this.jointBodyA = hits[1];
+        this.jointFigureA = figureHits.find((hit) => hit.bodyId === hits[1])?.figureId ?? 0;
         this.jointBodyB = hits[0];
+        this.jointFigureB = figureHits.find((hit) => hit.bodyId === hits[0])?.figureId ?? 0;
       }
       this.jointAx = worldX;
       this.jointAy = worldY;
@@ -999,7 +1061,9 @@ export class EditorController {
     if (this.jointStep === 0) {
       this.jointStep = 1;
       this.jointBodyA = hits[0] ?? 0;
+      this.jointFigureA = figureHits.find((hit) => hit.bodyId === this.jointBodyA)?.figureId ?? 0;
       this.jointBodyB = 0;
+      this.jointFigureB = 0;
       this.storeLocal(true, worldX, worldY);
       this.jointBx = worldX;
       this.jointBy = worldY;
@@ -1008,6 +1072,7 @@ export class EditorController {
     }
     if (this.jointStep === 1) {
       this.jointBodyB = hits[0] ?? 0;
+      this.jointFigureB = figureHits.find((hit) => hit.bodyId === this.jointBodyB)?.figureId ?? 0;
       if (this.jointBodyA === 0 && this.jointBodyB === 0) {
         return;
       }
@@ -1163,6 +1228,8 @@ export class EditorController {
     this.refreshAnchoredPoints(true);
     const bodyA = this.jointBodyA;
     const bodyB = this.jointBodyB;
+    const figureA = this.jointFigureA;
+    const figureB = this.jointFigureB;
     const ax = this.jointAx;
     const ay = this.jointAy;
     const bx = this.jointBx;
@@ -1172,6 +1239,8 @@ export class EditorController {
     this.jointStep = 0;
     this.jointBodyA = 0;
     this.jointBodyB = 0;
+    this.jointFigureA = 0;
+    this.jointFigureB = 0;
     this.preview = null;
     this.previewLabel = '';
     if (!kind || bodyA === bodyB || (bodyA === 0 && bodyB === 0)) {
@@ -1182,6 +1251,8 @@ export class EditorController {
       kind,
       bodyA,
       bodyB,
+      ...(figureA > 0 ? { figureA } : {}),
+      ...(figureB > 0 ? { figureB } : {}),
       anchorAx: ax,
       anchorAy: ay,
       anchorBx: bx,
@@ -1257,11 +1328,15 @@ export class EditorController {
   }
 
   polygonDraftActive(): boolean {
-    return this.polygonPoints.length > 0;
+    return this.polygonPoints.length > 0 || this.polygonFinishing;
+  }
+
+  polygonDraftPoints(): Array<{ x: number; y: number }> {
+    return this.polygonPoints.map((point) => ({ ...point }));
   }
 
   undoPolygonVertex(): boolean {
-    if (this.polygonPoints.length === 0) {
+    if (this.polygonFinishing || this.polygonPoints.length === 0) {
       return false;
     }
     this.polygonPoints.pop();
@@ -1281,14 +1356,17 @@ export class EditorController {
   }
 
   finishPolygon(): boolean {
-    if (this.polygonPoints.length < 3) {
+    if (this.polygonFinishing || this.polygonPoints.length < 3) {
       return false;
     }
     const points = this.polygonPoints.map((point) => ({ ...point }));
-    this.polygonPoints = [];
-    this.polygonCursor = null;
-    this.preview = null;
-    this.previewLabel = '';
+    const epoch = this.commands.sceneEpoch;
+    const token = this.polygonFinishToken + 1;
+    this.polygonFinishToken = token;
+    this.polygonFinishing = true;
+    this.notice = '';
+    this.preview = { kind: 'polygon', points, cursor: null };
+    this.previewLabel = 'Создание полигона…';
     void this.commands
       .spawnBody({
         shape: 2,
@@ -1298,15 +1376,40 @@ export class EditorController {
         vertices: points,
         worldVertices: true,
       })
-      .then((id) => {
-        if (id > 0) {
-          this.select(id);
+      .then(async (id) => {
+        if (token !== this.polygonFinishToken) {
+          if (id > 0 && this.commands.sceneEpoch === epoch) {
+            await this.commands.destroyBody(id);
+          }
+          return;
         }
+        this.polygonFinishing = false;
+        if (this.commands.sceneEpoch !== epoch) {
+          return;
+        }
+        if (id > 0) {
+          this.polygonPoints = [];
+          this.polygonCursor = null;
+          this.preview = null;
+          this.previewLabel = '';
+          this.notice = '';
+          this.select(id);
+          return;
+        }
+        this.polygonPoints = points;
+        this.polygonCursor = null;
+        this.preview = { kind: 'polygon', points: points.map((point) => ({ ...point })), cursor: null };
+        this.previewLabel = `${points.length} верш.`;
+        this.notice = 'Не удалось создать полигон: контур отклонён. Исправьте вершины или нажмите Esc.';
       });
     return true;
   }
 
   private handlePolygonClick(worldX: number, worldY: number): void {
+    if (this.polygonFinishing) {
+      return;
+    }
+    this.notice = '';
     const snapped = this.snap(worldX, worldY);
     if (this.polygonPoints.length === 0) {
       const bodyHit = pickBody(this.scene, worldX, worldY);

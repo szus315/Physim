@@ -1,6 +1,6 @@
 import { Application, Container, Graphics, Rectangle } from 'pixi.js';
 import type { Camera } from '../camera';
-import { physicsLocalToWorld, worldContainerScale } from '../coords';
+import { figureWorldPose, physicsLocalToWorld, worldContainerScale } from '../coords';
 import { visibleGridStep } from '../editor/gridSnap';
 import type { EditorOverlayState } from '../editor/types';
 import { beltContour, beltPhaseOffset, buildBodyPoseIndex, jointRgb, jointWorldPose, springCoilCount } from '../editor/jointPose';
@@ -391,18 +391,27 @@ export class PixiWebglRenderer {
       this.drawSpringHandles(camera, snapshot, editor, poses);
     }
     for (const id of editor.selectedBodies ?? []) {
-      const desc = staticBodies.find((body) => body.id === id);
       const pose = poses.get(id);
-      if (desc && pose) {
-        this.strokeBody(camera, desc, pose.x, pose.y, pose.angle, 0xe7f2ff, 2.4);
+      if (!pose) {
+        continue;
+      }
+      for (const desc of staticBodies.filter((body) => (body.bodyId ?? body.id) === id)) {
+        if (editor.selectedFigureId && desc.id !== editor.selectedFigureId) {
+          continue;
+        }
+        const world = figureWorldPose(pose.x, pose.y, pose.angle, desc.localX ?? 0, desc.localY ?? 0, desc.localAngle ?? 0);
+        this.strokeBody(camera, desc, world.x, world.y, world.angle, 0xe7f2ff, 2.4);
       }
     }
     if (editor.preview?.kind === 'joint') {
       for (const id of editor.preview.highlightIds) {
-        const desc = staticBodies.find((body) => body.id === id);
         const pose = poses.get(id);
-        if (desc && pose) {
-          this.strokeBody(camera, desc, pose.x, pose.y, pose.angle, 0x9fd0ff, 1.6);
+        if (!pose) {
+          continue;
+        }
+        for (const desc of staticBodies.filter((body) => (body.bodyId ?? body.id) === id)) {
+          const world = figureWorldPose(pose.x, pose.y, pose.angle, desc.localX ?? 0, desc.localY ?? 0, desc.localAngle ?? 0);
+          this.strokeBody(camera, desc, world.x, world.y, world.angle, 0x9fd0ff, 1.6);
         }
       }
     }
@@ -518,8 +527,8 @@ export class PixiWebglRenderer {
         continue;
       }
       if (joint.kind === 6) {
-        const descA = staticBodies.find((body) => body.id === joint.bodyA);
-        const descB = staticBodies.find((body) => body.id === joint.bodyB);
+        const descA = staticBodies.find((body) => body.id === joint.figureA) ?? staticBodies.find((body) => (body.bodyId ?? body.id) === joint.bodyA);
+        const descB = staticBodies.find((body) => body.id === joint.figureB) ?? staticBodies.find((body) => (body.bodyId ?? body.id) === joint.bodyB);
         const poseA = poses.get(joint.bodyA);
         this.strokeBelt(
           camera,

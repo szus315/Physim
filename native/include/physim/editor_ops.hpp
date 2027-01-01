@@ -4,6 +4,7 @@
 #include "physim/types.hpp"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace physim {
@@ -22,6 +23,8 @@ enum class EditorOpKind : std::uint8_t {
   Joints = 10,
   Circle = 11,
   CollisionLayers = 12,
+  Merge = 13,
+  Split = 14,
 };
 
 struct BodyTransformEdit {
@@ -48,6 +51,8 @@ struct BodyVelocityEdit {
 struct EditorOp {
   EditorOpKind kind = EditorOpKind::Destroy;
   std::vector<std::uint32_t> bodyIds;
+  std::vector<std::uint32_t> figureIds;
+  std::uint32_t primaryId = 0;
   std::vector<std::uint32_t> jointIds;
   std::vector<BodyTransformEdit> transforms;
   std::vector<BodyVelocityEdit> velocities;
@@ -69,6 +74,8 @@ struct EditorOpResult {
   bool ok = false;
   bool changed = false;
   std::vector<std::uint32_t> createdIds;
+  std::string error;
+  bool removedInternalWelds = false;
 };
 
 }  // namespace physim

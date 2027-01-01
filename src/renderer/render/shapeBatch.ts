@@ -1,4 +1,5 @@
 import { Buffer, BufferUsage, Container, Geometry, Mesh, Shader, Text } from 'pixi.js';
+import { figureWorldPose } from '../coords';
 import { FlagSleeping, type Snapshot, type StaticBody } from '../protocol';
 import { triangulatePolygon } from './polygonMesh';
 
@@ -164,6 +165,7 @@ interface InstancedLayer {
   colorBuffer: Buffer;
   metaBuffer: Buffer;
   ids: number[];
+  figures: StaticBody[];
 }
 
 interface PolygonLayer {
@@ -183,6 +185,7 @@ interface PolygonLayer {
   borderColorBuffer: Buffer;
   bodies: Array<{
     id: number;
+    figure: StaticBody;
     vertices: Array<{ x: number; y: number }>;
     fillOffset: number;
     fillCount: number;
@@ -197,6 +200,7 @@ export class ShapeBatch {
   readonly root = new Container();
   private readonly textLayer = new Container();
   private readonly labels = new Map<number, Text>();
+  private readonly labelFigures = new Map<number, StaticBody>();
   private circles: InstancedLayer | null = null;
   private boxes: InstancedLayer | null = null;
   private polygons: PolygonLayer | null = null;
@@ -395,7 +399,7 @@ export class ShapeBatch {
       instanceCount: count,
     });
     const mesh = new Mesh({ geometry, shader });
-    return { mesh, geometry, pose, size, color, meta, poseBuffer, sizeBuffer, colorBuffer, metaBuffer, ids };
+    return { mesh, geometry, pose, size, color, meta, poseBuffer, sizeBuffer, colorBuffer, metaBuffer, ids, figures: bodies };
   }
 
   private createPolygons(bodies: StaticBody[]): PolygonLayer {
@@ -449,6 +453,7 @@ export class ShapeBatch {
       }
       packed.push({
         id: body.id,
+        figure: body,
         vertices,
         fillOffset,
         fillCount: count,
@@ -506,13 +511,15 @@ export class ShapeBatch {
       return;
     }
     for (let i = 0; i < layer.ids.length; i += 1) {
-      const pose = poses.get(layer.ids[i]);
+      const figure = layer.figures[i];
+      const pose = poses.get(figure.bodyId ?? figure.id);
       if (!pose) {
         continue;
       }
-      layer.pose[i * 4] = pose.x;
-      layer.pose[i * 4 + 1] = pose.y;
-      layer.pose[i * 4 + 2] = pose.angle;
+      const world = figureWorldPose(pose.x, pose.y, pose.angle, figure.localX ?? 0, figure.localY ?? 0, figure.localAngle ?? 0);
+      layer.pose[i * 4] = world.x;
+      layer.pose[i * 4 + 1] = world.y;
+      layer.pose[i * 4 + 2] = world.angle;
       layer.pose[i * 4 + 3] = (pose.flags & FlagSleeping) !== 0 ? 0.72 : 1;
     }
     layer.poseBuffer.update();
@@ -526,25 +533,33 @@ export class ShapeBatch {
       return;
     }
     for (const body of layer.bodies) {
-      const pose = poses.get(body.id);
+      const pose = poses.get(body.figure.bodyId ?? body.figure.id);
       if (!pose) {
         continue;
       }
+      const world = figureWorldPose(
+        pose.x,
+        pose.y,
+        pose.angle,
+        body.figure.localX ?? 0,
+        body.figure.localY ?? 0,
+        body.figure.localAngle ?? 0,
+      );
       const alpha = (pose.flags & FlagSleeping) !== 0 ? 0.72 : 1;
-      const c = Math.cos(pose.angle);
-      const s = Math.sin(pose.angle);
+      const c = Math.cos(world.angle);
+      const s = Math.sin(world.angle);
       for (let i = 0; i < body.fillCount; i += 1) {
         const local = body.vertices[i];
-        const worldX = pose.x + c * local.x - s * local.y;
-        const worldY = pose.y + s * local.x + c * local.y;
+        const worldX = world.x + c * local.x - s * local.y;
+        const worldY = world.y + s * local.x + c * local.y;
         const v = body.fillOffset + i;
         layer.fillPositions[v * 2] = worldX;
         layer.fillPositions[v * 2 + 1] = worldY;
         layer.fillColors[v * 4 + 3] = alpha;
         if (body.showBorder) {
           const next = body.vertices[(i + 1) % body.fillCount];
-          const nextX = pose.x + c * next.x - s * next.y;
-          const nextY = pose.y + s * next.x + c * next.y;
+          const nextX = world.x + c * next.x - s * next.y;
+          const nextY = world.y + s * next.x + c * next.y;
           const edge = body.borderOffset + i * 2;
           layer.borderPositions[edge * 2] = worldX;
           layer.borderPositions[edge * 2 + 1] = worldY;
@@ -601,6 +616,7 @@ export class ShapeBatch {
         this.textLayer.removeChild(label);
         label.destroy();
         this.labels.delete(id);
+        this.labelFigures.delete(id);
       }
     }
   }
@@ -624,6 +640,7 @@ export class ShapeBatch {
     label.style.wordWrapWidth = Math.max(24, (body.halfWidth * 1.7) / scale);
     this.textLayer.addChild(label);
     this.labels.set(body.id, label);
+    this.labelFigures.set(body.id, body);
   }
 
   private rebuildLabels(staticBodies: StaticBody[]): void {
@@ -632,6 +649,7 @@ export class ShapeBatch {
       label.destroy();
     }
     this.labels.clear();
+    this.labelFigures.clear();
     for (const body of staticBodies) {
       if (body.shape !== 1 || !body.text) {
         continue;
@@ -644,14 +662,16 @@ export class ShapeBatch {
     poses: Map<number, { id: number; x: number; y: number; angle: number; flags: number }>,
   ): void {
     for (const [id, label] of this.labels) {
-      const pose = poses.get(id);
-      if (!pose) {
+      const figure = this.labelFigures.get(id);
+      const pose = figure ? poses.get(figure.bodyId ?? figure.id) : undefined;
+      if (!pose || !figure) {
         label.visible = false;
         continue;
       }
+      const world = figureWorldPose(pose.x, pose.y, pose.angle, figure.localX ?? 0, figure.localY ?? 0, figure.localAngle ?? 0);
       label.visible = true;
-      label.position.set(pose.x, pose.y);
-      label.rotation = pose.angle;
+      label.position.set(world.x, world.y);
+      label.rotation = world.angle;
       label.alpha = (pose.flags & FlagSleeping) !== 0 ? 0.72 : 1;
     }
   }

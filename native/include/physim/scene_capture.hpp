@@ -26,6 +26,7 @@ struct SceneBodyRecord {
   bool awake = true;
   bool polygonWorldVertices = false;
   bool legacyPolygonHull = false;
+  std::vector<FigureStaticDesc> figures;
 };
 
 struct SceneCapture {

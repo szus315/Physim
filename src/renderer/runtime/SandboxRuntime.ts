@@ -28,6 +28,7 @@ export interface SandboxHudState {
   frameMs: number;
   header: SnapshotHeader | null;
   error: string;
+  notice: string;
   paused: boolean;
   selected: SelectedBodyView | null;
   pixelsPerMeter: number;
@@ -133,7 +134,8 @@ export class SandboxRuntime {
         rendererStats: () => ReturnType<PixiWebglRenderer['frameStats']>;
         camera: () => CameraState;
         sceneInfo: () => { bodies: number; joints: number; snapshotBodies: number; error: string };
-        selection: () => { bodies: number[]; joints: number[] };
+        selection: () => { bodies: number[]; joints: number[]; figureId: number | null };
+        polygonDraft: () => { points: Array<{ x: number; y: number }>; notice: string; active: boolean };
       };
     }).physimDebug = {
       rendererStats: () => this.renderer.frameStats(),
@@ -147,6 +149,12 @@ export class SandboxRuntime {
       selection: () => ({
         bodies: [...this.editor.selectedBodies],
         joints: [...this.editor.selectedJoints],
+        figureId: this.editor.selectedFigureId,
+      }),
+      polygonDraft: () => ({
+        points: this.editor.polygonDraftPoints(),
+        notice: this.editor.notice,
+        active: this.editor.polygonDraftActive(),
       }),
     };
     this.running = true;
@@ -221,7 +229,7 @@ export class SandboxRuntime {
     if (sceneEpoch !== this.scene.sceneEpoch) {
       return false;
     }
-    const bodies = bodyIds.filter((id) => this.scene.staticBodies.some((body) => body.id === id));
+    const bodies = bodyIds.filter((id) => this.scene.staticBodies.some((body) => (body.bodyId ?? body.id) === id));
     const joints = jointIds.filter((id) => this.scene.staticJoints.some((joint) => joint.id === id));
     if (bodies.length === 0 && joints.length === 0) {
       return false;
@@ -239,6 +247,10 @@ export class SandboxRuntime {
   }
 
   staticBody(id: number): StaticBody | undefined {
+    return this.scene.staticBodies.find((body) => (body.bodyId ?? body.id) === id);
+  }
+
+  staticFigure(id: number): StaticBody | undefined {
     return this.scene.staticBodies.find((body) => body.id === id);
   }
 
@@ -308,6 +320,7 @@ export class SandboxRuntime {
       frameMs: this.profiler.frameMs,
       header: this.scene.snapshot?.header ?? null,
       error: this.visualNote,
+      notice: this.editor.notice,
       paused: this.paused,
       selected: this.selectedView(),
       pixelsPerMeter: this.camera.pixelsPerMeter,

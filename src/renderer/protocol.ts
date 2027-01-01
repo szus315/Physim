@@ -1,6 +1,6 @@
 export const SNAPSHOT_MAGIC = 0x4d595350;
 export const STATIC_MAGIC = 0x54415453;
-export const STATIC_SCENE_VERSION = 6;
+export const STATIC_SCENE_VERSION = 7;
 export const SNAPSHOT_VERSION = 3;
 export const SNAPSHOT_HEADER_SIZE = 132;
 export const SNAPSHOT_BODY_SIZE = 32;
@@ -19,6 +19,8 @@ export interface StaticJoint {
   kind: JointKind;
   bodyA: number;
   bodyB: number;
+  figureA?: number;
+  figureB?: number;
   collideConnected: boolean;
   localAnchorA: { x: number; y: number };
   localAnchorB: { x: number; y: number };
@@ -47,11 +49,23 @@ export interface StaticJoint {
   displayWidth: number;
 }
 
+export function ownerBodyId(body: StaticBody): number {
+  return body.bodyId ?? body.id;
+}
+
+export function uniqueBodyIds(bodies: StaticBody[]): number[] {
+  return [...new Set(bodies.map(ownerBodyId))];
+}
+
 export interface StaticBody {
   id: number;
+  bodyId?: number;
   shape: ShapeKind;
   kind: number;
   heavy: boolean;
+  localX?: number;
+  localY?: number;
+  localAngle?: number;
   color: string;
   radius: number;
   halfWidth: number;
@@ -136,26 +150,39 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
     throw new Error('invalid static scene version');
   }
   const generation = view.getUint32(8, true);
-  const bodyCount = view.getUint32(12, true);
+  const figureCount = view.getUint32(12, true);
   const bodies: StaticBody[] = [];
   let offset = 16;
-  for (let i = 0; i < bodyCount; i += 1) {
+  if (offset + 4 > view.byteLength) {
+    throw new Error('static scene body header is missing');
+  }
+  const physicsBodyCount = view.getUint32(offset, true);
+  offset += 4;
+  offset += physicsBodyCount * 7;
+  if (offset > view.byteLength) {
+    throw new Error('static scene body table is truncated');
+  }
+  for (let i = 0; i < figureCount; i += 1) {
     const id = view.getUint32(offset, true);
-    const shape = view.getUint8(offset + 4) as ShapeKind;
-    const kind = view.getUint8(offset + 5);
-    const heavy = view.getUint8(offset + 6) !== 0;
-    const vertexCount = view.getUint8(offset + 7);
+    const bodyId = view.getUint32(offset + 4, true);
+    const shape = view.getUint8(offset + 8) as ShapeKind;
+    const kind = view.getUint8(offset + 9);
+    const heavy = view.getUint8(offset + 10) !== 0;
+    const vertexCount = view.getUint8(offset + 11);
     if (vertexCount > 128) {
       throw new Error('static scene polygon has too many vertices');
     }
-    const r = view.getUint8(offset + 8);
-    const g = view.getUint8(offset + 9);
-    const b = view.getUint8(offset + 10);
-    const limitRotation = view.getUint8(offset + 11) !== 0;
-    const radius = view.getFloat32(offset + 12, true);
-    const halfWidth = view.getFloat32(offset + 16, true);
-    const halfHeight = view.getFloat32(offset + 20, true);
-    offset += 24;
+    const r = view.getUint8(offset + 12);
+    const g = view.getUint8(offset + 13);
+    const b = view.getUint8(offset + 14);
+    const limitRotation = view.getUint8(offset + 15) !== 0;
+    const radius = view.getFloat32(offset + 16, true);
+    const halfWidth = view.getFloat32(offset + 20, true);
+    const halfHeight = view.getFloat32(offset + 24, true);
+    const localX = view.getFloat32(offset + 28, true);
+    const localY = view.getFloat32(offset + 32, true);
+    const localAngle = view.getFloat32(offset + 36, true);
+    offset += 40;
     const vertices: Array<{ x: number; y: number }> = [];
     for (let v = 0; v < vertexCount; v += 1) {
       vertices.push({
@@ -177,9 +204,13 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
     offset += 14;
     bodies.push({
       id,
+      bodyId,
       shape,
       kind,
       heavy,
+      localX,
+      localY,
+      localAngle,
       color: `rgb(${r}, ${g}, ${b})`,
       radius,
       halfWidth,
@@ -201,7 +232,7 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
   const jointCount = view.getUint32(offset, true);
   offset += 4;
   for (let i = 0; i < jointCount; i += 1) {
-    if (offset + 104 > view.byteLength) {
+    if (offset + 112 > view.byteLength) {
       throw new Error('static scene joint is truncated');
     }
     const flags = view.getUint8(offset + 5);
@@ -218,30 +249,32 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
       enableSpring: (flags & 8) !== 0,
       bodyA: view.getUint32(offset + 8, true),
       bodyB: view.getUint32(offset + 12, true),
-      localAnchorA: { x: view.getFloat32(offset + 16, true), y: view.getFloat32(offset + 20, true) },
-      localAnchorB: { x: view.getFloat32(offset + 24, true), y: view.getFloat32(offset + 28, true) },
-      localAngleA: view.getFloat32(offset + 32, true),
-      localAngleB: view.getFloat32(offset + 36, true),
-      restLength: view.getFloat32(offset + 40, true),
-      lowerLimit: view.getFloat32(offset + 44, true),
-      upperLimit: view.getFloat32(offset + 48, true),
-      motorSpeed: view.getFloat32(offset + 52, true),
-      maxMotorForce: view.getFloat32(offset + 56, true),
-      hertz: view.getFloat32(offset + 60, true),
-      dampingRatio: view.getFloat32(offset + 64, true),
-      linearHertz: view.getFloat32(offset + 68, true),
-      linearDampingRatio: view.getFloat32(offset + 72, true),
-      angularHertz: view.getFloat32(offset + 76, true),
-      angularDampingRatio: view.getFloat32(offset + 80, true),
-      target: view.getFloat32(offset + 84, true),
+      figureA: view.getUint32(offset + 16, true),
+      figureB: view.getUint32(offset + 20, true),
+      localAnchorA: { x: view.getFloat32(offset + 24, true), y: view.getFloat32(offset + 28, true) },
+      localAnchorB: { x: view.getFloat32(offset + 32, true), y: view.getFloat32(offset + 36, true) },
+      localAngleA: view.getFloat32(offset + 40, true),
+      localAngleB: view.getFloat32(offset + 44, true),
+      restLength: view.getFloat32(offset + 48, true),
+      lowerLimit: view.getFloat32(offset + 52, true),
+      upperLimit: view.getFloat32(offset + 56, true),
+      motorSpeed: view.getFloat32(offset + 60, true),
+      maxMotorForce: view.getFloat32(offset + 64, true),
+      hertz: view.getFloat32(offset + 68, true),
+      dampingRatio: view.getFloat32(offset + 72, true),
+      linearHertz: view.getFloat32(offset + 76, true),
+      linearDampingRatio: view.getFloat32(offset + 80, true),
+      angularHertz: view.getFloat32(offset + 84, true),
+      angularDampingRatio: view.getFloat32(offset + 88, true),
+      target: view.getFloat32(offset + 92, true),
       brake: (flags & 16) !== 0,
       rigidSync: (flags & 32) !== 0,
-      lowerSpringForce: view.getFloat32(offset + 88, true),
-      upperSpringForce: view.getFloat32(offset + 92, true),
-      color: `rgb(${view.getUint8(offset + 96)}, ${view.getUint8(offset + 97)}, ${view.getUint8(offset + 98)})`,
-      displayWidth: view.getFloat32(offset + 100, true),
+      lowerSpringForce: view.getFloat32(offset + 96, true),
+      upperSpringForce: view.getFloat32(offset + 100, true),
+      color: `rgb(${view.getUint8(offset + 104)}, ${view.getUint8(offset + 105)}, ${view.getUint8(offset + 106)})`,
+      displayWidth: view.getFloat32(offset + 108, true),
     });
-    offset += 104;
+    offset += 112;
   }
   return { generation, bodies, joints };
 }

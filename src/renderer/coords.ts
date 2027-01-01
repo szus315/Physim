@@ -45,6 +45,21 @@ export function worldToBodyLocal(bodyX: number, bodyY: number, angle: number, wo
   return rotatePoint(worldX - bodyX, worldY - bodyY, -angle);
 }
 
+export function figureWorldPose(
+  bodyX: number,
+  bodyY: number,
+  bodyAngle: number,
+  localX: number,
+  localY: number,
+  localAngle: number,
+): { x: number; y: number; angle: number } {
+  if (localX === 0 && localY === 0 && localAngle === 0) {
+    return { x: bodyX, y: bodyY, angle: bodyAngle };
+  }
+  const origin = physicsLocalToWorld(bodyX, bodyY, bodyAngle, localX, localY);
+  return { x: origin.x, y: origin.y, angle: bodyAngle + localAngle };
+}
+
 export function worldToScreen(
   wx: number,
   wy: number,

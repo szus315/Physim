@@ -27,21 +27,42 @@ std::vector<std::uint8_t> encodeSnapshot(const Snapshot& snapshot) {
 
 std::vector<std::uint8_t> encodeStaticScene(
     std::uint32_t generation,
+    const std::vector<FigureStaticDesc>& figures,
     const std::vector<BodyStaticDesc>& bodies,
     const std::vector<JointRecord>& joints) {
   std::vector<std::uint8_t> out;
   StaticHeader header{};
   header.generation = generation;
-  header.bodyCount = static_cast<std::uint32_t>(bodies.size());
+  header.bodyCount = static_cast<std::uint32_t>(figures.size());
   appendBytes(out, &header, sizeof(header));
-
+  const std::uint32_t bodyCount = static_cast<std::uint32_t>(bodies.size());
+  appendBytes(out, &bodyCount, sizeof(bodyCount));
   for (const BodyStaticDesc& body : bodies) {
-    const std::uint32_t id = body.id;
-    const std::uint8_t shape = static_cast<std::uint8_t>(body.shape);
+    appendBytes(out, &body.id, sizeof(body.id));
     const std::uint8_t kind = static_cast<std::uint8_t>(body.kind);
     const std::uint8_t heavy = body.heavy ? 1 : 0;
+    const std::uint8_t limitRotation = body.limitRotation ? 1 : 0;
+    appendBytes(out, &kind, 1);
+    appendBytes(out, &heavy, 1);
+    appendBytes(out, &limitRotation, 1);
+  }
+
+  for (const FigureStaticDesc& body : figures) {
+    const std::uint32_t id = body.id;
+    const std::uint32_t bodyId = body.bodyId;
+    const std::uint8_t shape = static_cast<std::uint8_t>(body.shape);
+    const BodyStaticDesc* owner = nullptr;
+    for (const BodyStaticDesc& item : bodies) {
+      if (item.id == body.bodyId) {
+        owner = &item;
+        break;
+      }
+    }
+    const std::uint8_t kind = owner ? static_cast<std::uint8_t>(owner->kind) : 0;
+    const std::uint8_t heavy = owner && owner->heavy ? 1 : 0;
     const std::uint8_t vertexCount = static_cast<std::uint8_t>(body.vertices.size());
     appendBytes(out, &id, sizeof(id));
+    appendBytes(out, &bodyId, sizeof(bodyId));
     appendBytes(out, &shape, sizeof(shape));
     appendBytes(out, &kind, sizeof(kind));
     appendBytes(out, &heavy, sizeof(heavy));
@@ -54,6 +75,9 @@ std::vector<std::uint8_t> encodeStaticScene(
     appendBytes(out, &body.radius, sizeof(float));
     appendBytes(out, &body.halfWidth, sizeof(float));
     appendBytes(out, &body.halfHeight, sizeof(float));
+    appendBytes(out, &body.localX, sizeof(float));
+    appendBytes(out, &body.localY, sizeof(float));
+    appendBytes(out, &body.localAngle, sizeof(float));
     for (const Vec2& v : body.vertices) {
       appendBytes(out, &v.x, sizeof(float));
       appendBytes(out, &v.y, sizeof(float));
@@ -102,6 +126,8 @@ std::vector<std::uint8_t> encodeStaticScene(
     appendBytes(out, &pad, sizeof(pad));
     appendBytes(out, &joint.bodyA, sizeof(joint.bodyA));
     appendBytes(out, &joint.bodyB, sizeof(joint.bodyB));
+    appendBytes(out, &joint.figureA, sizeof(joint.figureA));
+    appendBytes(out, &joint.figureB, sizeof(joint.figureB));
     appendBytes(out, &joint.localAnchorA.x, sizeof(float));
     appendBytes(out, &joint.localAnchorA.y, sizeof(float));
     appendBytes(out, &joint.localAnchorB.x, sizeof(float));

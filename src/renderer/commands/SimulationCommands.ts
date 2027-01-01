@@ -33,6 +33,8 @@ export interface JointCreateDesc {
   axisX?: number;
   axisY?: number;
   collideConnected?: boolean;
+  figureA?: number;
+  figureB?: number;
 }
 
 export interface JointPatch {
@@ -62,8 +64,10 @@ export interface JointPatch {
 }
 
 export interface EditorOpRequest {
-  kind: 'destroy' | 'clone' | 'transform' | 'velocity' | 'bodyKind' | 'convert' | 'flip' | 'createJoints' | 'material' | 'appearance' | 'joints' | 'circle' | 'collisionLayers';
+  kind: 'destroy' | 'clone' | 'transform' | 'velocity' | 'bodyKind' | 'convert' | 'flip' | 'createJoints' | 'material' | 'appearance' | 'joints' | 'circle' | 'collisionLayers' | 'merge' | 'split';
   bodyIds?: number[];
+  figureIds?: number[];
+  primaryId?: number;
   jointIds?: number[];
   jointPatchIds?: number[];
   transforms?: Array<{ id: number; x: number; y: number; angle: number }>;
@@ -84,6 +88,7 @@ export interface EditorOpRequest {
 export interface EditorOpResult {
   ok: boolean;
   createdIds: number[];
+  error?: string;
 }
 
 // All physics mutations go through this command facade. The renderer, React state

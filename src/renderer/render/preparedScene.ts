@@ -59,7 +59,7 @@ function hsv(index: number, count: number): string {
   return `rgb(${Math.round((r + m) * 255)}, ${Math.round((g + m) * 255)}, ${Math.round((b + m) * 255)})`;
 }
 
-export function createPreparedScene(count: number, seed = 169217280, kind: 'mixed' | 'concave' = 'mixed'): PreparedScene {
+export function createPreparedScene(count: number, seed = 169217280, kind: 'mixed' | 'concave' | 'compound' = 'mixed'): PreparedScene {
   const random = mulberry32(seed + count);
   const cols = Math.ceil(Math.sqrt(count * 1.6));
   const spacing = kind === 'concave' ? 0.7 : 0.42;
@@ -182,9 +182,33 @@ export function createPreparedScene(count: number, seed = 169217280, kind: 'mixe
     });
   }
   const rows = Math.ceil(count / cols);
+  const staticBodies = bodies.map((body) => body.desc);
+  if (kind === 'compound') {
+    for (const body of bodies) {
+      body.desc.bodyId = body.desc.id;
+      staticBodies.push({
+        ...body.desc,
+        id: body.desc.id + count,
+        bodyId: body.desc.id,
+        shape: 1,
+        radius: 0,
+        halfWidth: 0.1,
+        halfHeight: 0.08,
+        vertices: [
+          { x: -0.1, y: -0.08 },
+          { x: 0.1, y: -0.08 },
+          { x: 0.1, y: 0.08 },
+          { x: -0.1, y: 0.08 },
+        ],
+        localX: 0.22,
+        localY: 0,
+        localAngle: 0.3,
+      });
+    }
+  }
   return {
     bodies,
-    staticBodies: bodies.map((body) => body.desc),
+    staticBodies,
     bounds: {
       minX: -cols * spacing * 0.5 - 1,
       minY: 0,

@@ -239,6 +239,10 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
         { x: 1, y: 0 },
         { x: 2, y: 0 },
       ];
+      if (document.bodies[0].figures?.[0]) {
+        document.bodies[0].figures[0].shape = 'polygon';
+        document.bodies[0].figures[0].vertices = document.bodies[0].vertices;
+      }
     }, 'degenerate-polygon');
     await rejectLoad((document) => {
       document.bodies[0].x = 1e40;
@@ -654,6 +658,9 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     }
     const legacyCircle = cloneDocument(circleDoc);
     delete legacyCircle.bodies[0].limitRotation;
+    if (legacyCircle.bodies[0].figures?.[0]) {
+      delete (legacyCircle.bodies[0].figures[0] as { limitRotation?: boolean }).limitRotation;
+    }
     const legacyCirclePath = path.join(userData, 'circle-limit-default.physcene');
     fs.writeFileSync(legacyCirclePath, serializeScene(legacyCircle));
     const openedLegacyCircle = await session.openFile(legacyCirclePath);
@@ -693,6 +700,9 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     }
     const legacyLayers = JSON.parse(serializeScene(layerDoc)) as SceneDocument;
     delete legacyLayers.bodies[0].collisionLayers;
+    if (legacyLayers.bodies[0].figures?.[0]) {
+      delete legacyLayers.bodies[0].figures[0].collisionLayers;
+    }
     const legacyLayerPath = path.join(userData, 'collision-layers-default.physcene');
     fs.writeFileSync(legacyLayerPath, serializeScene(legacyLayers));
     const openedLegacyLayers = await session.openFile(legacyLayerPath);
@@ -718,6 +728,11 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
       { x: 0, y: 0.8 },
     ];
     delete legacyBody.contour;
+    if (legacyBody.figures?.[0]) {
+      legacyBody.figures[0].shape = 'polygon';
+      legacyBody.figures[0].vertices = legacyBody.vertices;
+      delete legacyBody.figures[0].contour;
+    }
     const legacyPolygonPath = path.join(userData, 'legacy-polygon.physcene');
     fs.writeFileSync(legacyPolygonPath, serializeScene(legacyPolygon));
     const openedLegacyPolygon = await session.openFile(legacyPolygonPath);
@@ -753,6 +768,11 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
       { x: 1, y: 2 },
       { x: 0, y: 2 },
     ];
+    if (contourBody.figures?.[0]) {
+      contourBody.figures[0].shape = 'polygon';
+      contourBody.figures[0].contour = true;
+      contourBody.figures[0].vertices = contourBody.vertices;
+    }
     const contourPath = path.join(userData, 'contour-polygon.physcene');
     fs.writeFileSync(contourPath, serializeScene(contourDoc));
     const openedContour = await session.openFile(contourPath);

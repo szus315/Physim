@@ -10,7 +10,8 @@ interface SampleStats {
 
 interface CaseResult {
   bodies: number;
-  kind?: 'mixed' | 'concave';
+  kind?: 'mixed' | 'concave' | 'compound';
+  figures?: number;
   repeats: number;
   frames: number;
   fps: SampleStats;
@@ -81,7 +82,7 @@ function heapBytes(): number | null {
   return memory ? memory.usedJSHeapSize : null;
 }
 
-async function runCase(bodies: number, refreshHz: number, kind: 'mixed' | 'concave' = 'mixed'): Promise<CaseResult> {
+async function runCase(bodies: number, refreshHz: number, kind: 'mixed' | 'concave' | 'compound' = 'mixed'): Promise<CaseResult> {
   const host = document.getElementById('host');
   if (!host) {
     throw new Error('host is missing');
@@ -133,6 +134,7 @@ async function runCase(bodies: number, refreshHz: number, kind: 'mixed' | 'conca
   return {
     bodies,
     kind,
+    figures: scene.staticBodies.length,
     repeats,
     frames,
     fps,
@@ -159,6 +161,8 @@ async function main(): Promise<void> {
     if (!counts) {
       window.__PHYSIM_RENDER_BENCH__ = { done: false, progress: 'concave-600' };
       results.push(await runCase(600, refreshHz, 'concave'));
+      window.__PHYSIM_RENDER_BENCH__ = { done: false, progress: 'compound-600' };
+      results.push(await runCase(600, refreshHz, 'compound'));
     }
     window.__PHYSIM_RENDER_BENCH__ = {
       done: true,

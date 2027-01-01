@@ -134,6 +134,8 @@ interface PhysimApi {
       axisX?: number;
       axisY?: number;
       collideConnected?: boolean;
+      figureA?: number;
+      figureB?: number;
     },
     sceneEpoch?: number,
   ) => Promise<number>;
@@ -170,7 +172,7 @@ interface PhysimApi {
   editorOp: (
     op: Record<string, unknown>,
     sceneEpoch?: number,
-  ) => Promise<{ ok: boolean; createdIds: number[] }>;
+  ) => Promise<{ ok: boolean; createdIds: number[]; error?: string }>;
   getJointProperties: (id: number) => Promise<unknown>;
   captureScene: () => Promise<unknown>;
   startVisualSuite: (suite: string, outputRoot: string) => Promise<void>;

@@ -94,6 +94,43 @@ if (roundTrip.document.simulation.gravity !== 9.81) {
 if (roundTrip.document.walls.left || roundTrip.document.walls.bottom) {
   fail('legacy capture gained walls');
 }
+if (roundTrip.document.formatVersion !== 2 || roundTrip.document.bodies[0].figures?.length !== 1) {
+  fail('v2 round trip missing figures');
+}
+const v1 = structuredClone(document);
+v1.formatVersion = 1;
+delete v1.bodies[0].figures;
+const migratedV1 = loadSceneText(JSON.stringify(v1));
+if (!migratedV1.ok || migratedV1.document.bodies[0].figures?.length !== 1 || migratedV1.document.bodies[0].figures[0].id !== 1) {
+  fail('v1 scene did not migrate to a figure list');
+}
+const compoundDoc = structuredClone(roundTrip.document);
+compoundDoc.bodies[0].figures = [
+  { ...compoundDoc.bodies[0].figures[0], id: 11, bodyId: 1, localX: 0, localY: 0, localAngle: 0 },
+  {
+    ...compoundDoc.bodies[0].figures[0],
+    id: 12,
+    bodyId: 1,
+    shape: 'box',
+    radius: 0,
+    halfWidth: 0.3,
+    halfHeight: 0.2,
+    vertices: [],
+    localX: 0.8,
+    localY: 0,
+    localAngle: 0.2,
+    collisionLayers: 2,
+  },
+];
+const compoundRoundTrip = loadSceneText(serializeScene(compoundDoc));
+if (!compoundRoundTrip.ok || compoundRoundTrip.document.bodies[0].figures.length !== 2 || compoundRoundTrip.document.bodies[0].figures[1].collisionLayers !== 2) {
+  fail('compound scene round trip');
+}
+const duplicateFigures = structuredClone(compoundDoc);
+duplicateFigures.bodies[0].figures[1].id = 11;
+if (loadSceneText(JSON.stringify(duplicateFigures)).ok) {
+  fail('duplicate figure id accepted');
+}
 const legacy = structuredClone(document);
 delete legacy.walls;
 const legacyLoaded = loadSceneText(JSON.stringify(legacy));

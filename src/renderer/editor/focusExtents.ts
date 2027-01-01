@@ -62,8 +62,8 @@ function includeJoint(scene: SceneModel, id: number, extents: WorldExtents | nul
   extents = include(extents, pose.ax, pose.ay);
   extents = include(extents, pose.bx, pose.by);
   if (joint.kind === 6) {
-    const bodyA = scene.staticBodies.find((body) => body.id === joint.bodyA);
-    const bodyB = scene.staticBodies.find((body) => body.id === joint.bodyB);
+    const bodyA = scene.staticBodies.find((body) => body.id === joint.figureA) ?? scene.staticBodies.find((body) => (body.bodyId ?? body.id) === joint.bodyA);
+    const bodyB = scene.staticBodies.find((body) => body.id === joint.figureB) ?? scene.staticBodies.find((body) => (body.bodyId ?? body.id) === joint.bodyB);
     const contour = bodyA && bodyB ? beltContour(pose.ax, pose.ay, bodyA.radius, pose.bx, pose.by, bodyB.radius) : null;
     if (contour) {
       extents = include(extents, contour.t1a.x, contour.t1a.y);

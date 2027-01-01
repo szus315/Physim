@@ -87,7 +87,18 @@ class PhysicsWorld {
   void captureDynamicState(std::vector<BodyDynamicState>& out) const;
   void captureKinematics(std::vector<BodyKinematics>& out) const;
   const std::vector<BodyStaticDesc>& staticBodies() const { return staticBodies_; }
+  const std::vector<FigureStaticDesc>& staticFigures() const { return staticFigures_; }
   const BodyStaticDesc* findStaticBody(std::uint32_t id) const;
+  const FigureStaticDesc* findFigure(std::uint32_t id) const;
+  std::uint32_t figureBodyId(std::uint32_t figureId) const;
+  int figureCount(std::uint32_t bodyId) const;
+  bool mergeBodies(const std::vector<std::uint32_t>& bodyIds, std::uint32_t primaryId, std::uint32_t& mergedId, std::string& error);
+  bool splitBody(std::uint32_t bodyId, std::vector<std::uint32_t>& createdIds, std::string& error);
+  bool setFigureMaterial(std::uint32_t figureId, const MaterialPatch& patch, bool& changed);
+  bool setFigureAppearance(std::uint32_t figureId, const AppearancePatch& patch, bool& changed);
+  bool setFigureCircle(std::uint32_t figureId, const CirclePatch& patch, bool& changed);
+  bool setFigureCollisionLayers(std::uint32_t figureId, const CollisionPatch& patch, bool& changed);
+  bool scaleBodyMass(std::uint32_t bodyId, float mass, bool& changed);
   void refreshStaticMaterials();
   DragState dragState() const { return drag_; }
   SceneBounds bounds() const { return bounds_; }
@@ -108,7 +119,15 @@ class PhysicsWorld {
   bool addBody(const SceneBodyRecord& record);
   void rebuildIdIndex();
   void syncNextBodyId();
+  void syncNextFigureId();
   std::uint32_t allocateBodyId();
+  std::uint32_t allocateFigureId();
+  void rebuildFigureIndex();
+  void syncPrimaryBodyDesc(std::size_t bodyIndex);
+  bool attachFigureShapes(std::size_t figureIndex, b2BodyId bodyId);
+  void removeFiguresOfBody(std::uint32_t bodyId);
+  FigureStaticDesc makeFigureFromBody(const SceneBodyRecord& record, std::uint32_t figureId) const;
+  bool bodyHasUnlockedCircle(std::uint32_t bodyId) const;
   void destroyWalls();
   void rebuildWalls();
   void ensureGround();
@@ -136,6 +155,8 @@ class PhysicsWorld {
   void publishTransmissionPhases();
   void wakeTransmissionGraph();
   bool transmissionRadii(const JointRecord& record, float& radiusA, float& radiusB) const;
+  std::uint32_t resolveJointFigure(std::uint32_t bodyId, std::uint32_t figureId, JointKind kind) const;
+  const FigureStaticDesc* pulleyFigure(std::uint32_t bodyId, std::uint32_t figureId) const;
   bool rigidTransmissionCompatible(const JointRecord& candidate) const;
   bool transmissionBodiesValid(const JointRecord& record) const;
   bool hasTransmissionPair(JointKind kind, std::uint32_t bodyA, std::uint32_t bodyB) const;
@@ -143,6 +164,8 @@ class PhysicsWorld {
   struct Impl;
   Impl* impl_ = nullptr;
   std::vector<BodyStaticDesc> staticBodies_;
+  std::vector<FigureStaticDesc> staticFigures_;
+  std::uint32_t nextFigureId_ = 1;
   std::vector<JointRecord> joints_;
   DragState drag_{};
   SceneBounds bounds_ = boundsFromWorldSize(kDefaultWorldWidth, kDefaultWorldHeight);

@@ -7,6 +7,10 @@ export interface SelectionContext {
   jointIds: number[];
   convertBlocked: boolean;
   flipBlocked: boolean;
+  paused: boolean;
+  compound: boolean;
+  selectedFigureId?: number | null;
+  beltReady?: boolean;
 }
 
 export type ContextMenuGroup = 'main' | 'selection' | 'geometry';
@@ -32,25 +36,34 @@ export function mixedSelection(selection: SelectionContext): boolean {
   return selection.bodyIds.length > 0 && selection.jointIds.length > 0;
 }
 
+function selectedFigure(selection: SelectionContext): StaticBody | undefined {
+  return selection.selectedFigureId
+    ? selection.bodies.find((body) => body.id === selection.selectedFigureId)
+    : undefined;
+}
+
 export function allCircles(selection: SelectionContext): boolean {
+  const figure = selectedFigure(selection);
+  if (figure) {
+    return bodiesOnly(selection) && figure.shape === 0;
+  }
   return bodiesOnly(selection) && selection.bodies.length > 0 && selection.bodies.every((body) => body.shape === 0);
 }
 
 export function allBoxes(selection: SelectionContext): boolean {
+  const figure = selectedFigure(selection);
+  if (figure) {
+    return bodiesOnly(selection) && figure.shape === 1;
+  }
   return bodiesOnly(selection) && selection.bodies.length > 0 && selection.bodies.every((body) => body.shape === 1);
 }
 
 export function canCreateCoupling(selection: SelectionContext): boolean {
-  return (
-    bodiesOnly(selection) &&
-    selection.bodyIds.length === 2 &&
-    selection.bodies.length === 2 &&
-    selection.bodies.some((body) => body.kind === 0)
-  );
+  return bodiesOnly(selection) && selection.bodyIds.length === 2 && selection.bodies.some((body) => body.kind === 0);
 }
 
 export function canCreateBelt(selection: SelectionContext): boolean {
-  return canCreateCoupling(selection) && selection.bodies.every((body) => body.shape === 0 && body.radius > 0);
+  return canCreateCoupling(selection) && selection.beltReady === true;
 }
 
 export function compatibleJointWindows(selection: SelectionContext): boolean {
@@ -66,6 +79,18 @@ export function compatibleJointWindows(selection: SelectionContext): boolean {
 export const CONTEXT_ACTIONS: ContextAction[] = [
   { key: 'delete', label: 'Удалить', group: 'main', shortcut: 'Del', available: (selection) => selection.bodyIds.length + selection.jointIds.length > 0 },
   { key: 'clone', label: 'Клонировать', group: 'main', available: bodiesOnly },
+  {
+    key: 'merge',
+    label: 'Объединить в одно тело',
+    group: 'main',
+    available: (selection) => bodiesOnly(selection) && selection.paused && selection.bodyIds.length >= 2,
+  },
+  {
+    key: 'split',
+    label: 'Разъединить на фигуры',
+    group: 'main',
+    available: (selection) => bodiesOnly(selection) && selection.paused && selection.bodyIds.length === 1 && selection.compound,
+  },
   { key: 'select-all', label: 'Выделить всё', group: 'selection', available: () => true },
   { key: 'select-none', label: 'Снять выделение', group: 'selection', available: () => true },
   { key: 'select-invert', label: 'Инвертировать', group: 'selection', available: () => true },
@@ -134,5 +159,8 @@ export function selectionTitle(selection: SelectionContext): string {
   if (selection.bodyIds.length > 1) {
     return allCircles(selection) ? 'Группа кругов' : allBoxes(selection) ? 'Группа прямоугольников' : 'Группа тел';
   }
-  return 'Тело';
+  if (selection.selectedFigureId) {
+    return 'Фигура';
+  }
+  return selection.compound ? 'Составное тело' : 'Тело';
 }

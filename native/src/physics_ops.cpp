@@ -83,6 +83,10 @@ bool PhysicsWorld::cloneBodies(const std::vector<std::uint32_t>& bodyIds, float 
     copy.desc.id = 0;
     copy.x += dx;
     copy.y += dy;
+    for (FigureStaticDesc& figure : copy.figures) {
+      figure.id = 0;
+      figure.bodyId = 0;
+    }
     const std::uint32_t created = spawnBody(copy);
     if (created == 0) {
       for (std::uint32_t previous : createdIds) {
@@ -94,6 +98,26 @@ bool PhysicsWorld::cloneBodies(const std::vector<std::uint32_t>& bodyIds, float 
     remap[id] = created;
     createdIds.push_back(created);
   }
+  std::unordered_map<std::uint32_t, std::uint32_t> figureRemap;
+  for (std::uint32_t id : bodyIds) {
+    const SceneBodyRecord* original = bodies[id];
+    std::vector<std::uint32_t> clonedFigures;
+    for (const FigureStaticDesc& figure : staticFigures_) {
+      if (figure.bodyId == remap[id]) {
+        clonedFigures.push_back(figure.id);
+      }
+    }
+    if (clonedFigures.size() != original->figures.size()) {
+      for (std::uint32_t created : createdIds) {
+        destroyBody(created);
+      }
+      createdIds.clear();
+      return false;
+    }
+    for (std::size_t i = 0; i < original->figures.size(); ++i) {
+      figureRemap[original->figures[i].id] = clonedFigures[i];
+    }
+  }
   for (const JointRecord& joint : capture.joints) {
     const bool aCloned = joint.bodyA != 0 && remap.find(joint.bodyA) != remap.end();
     const bool bCloned = joint.bodyB != 0 && remap.find(joint.bodyB) != remap.end();
@@ -104,6 +128,12 @@ bool PhysicsWorld::cloneBodies(const std::vector<std::uint32_t>& bodyIds, float 
     copy.id = 0;
     copy.bodyA = remap[joint.bodyA];
     copy.bodyB = remap[joint.bodyB];
+    if (joint.figureA != 0 && figureRemap.count(joint.figureA)) {
+      copy.figureA = figureRemap[joint.figureA];
+    }
+    if (joint.figureB != 0 && figureRemap.count(joint.figureB)) {
+      copy.figureB = figureRemap[joint.figureB];
+    }
     if (restoreJoint(copy) == 0) {
       for (std::uint32_t created : createdIds) {
         destroyBody(created);
@@ -235,6 +265,9 @@ bool PhysicsWorld::convertBodiesShape(const std::vector<std::uint32_t>& ids, Sha
     if (it == impl_->idToIndex.end() || it->second >= impl_->bodies.size()) {
       return false;
     }
+    if (figureCount(id) != 1) {
+      return false;
+    }
     BodyStaticDesc& desc = staticBodies_[it->second];
     if (desc.shape == ShapeKind::Polygon) {
       return false;
@@ -297,6 +330,30 @@ bool PhysicsWorld::convertBodiesShape(const std::vector<std::uint32_t>& ids, Sha
     }
     desc.density = density;
     desc.limitRotation = desc.shape == ShapeKind::Circle ? desc.limitRotation : true;
+    for (FigureStaticDesc& figure : staticFigures_) {
+      if (figure.bodyId != id) {
+        continue;
+      }
+      figure.shape = desc.shape;
+      figure.radius = desc.radius;
+      figure.halfWidth = desc.halfWidth;
+      figure.halfHeight = desc.halfHeight;
+      figure.vertices = desc.vertices;
+      figure.limitRotation = desc.limitRotation;
+      figure.localX = 0.0f;
+      figure.localY = 0.0f;
+      figure.localAngle = 0.0f;
+      impl_->figureShapes[impl_->figureToIndex[figure.id]].clear();
+      const int shapeCount = b2Body_GetShapeCount(bodyId);
+      std::vector<b2ShapeId> created(static_cast<std::size_t>(std::max(shapeCount, 0)));
+      if (shapeCount > 0) {
+        b2Body_GetShapes(bodyId, created.data(), shapeCount);
+      }
+      for (const b2ShapeId shapeId : created) {
+        b2Shape_SetUserData(shapeId, reinterpret_cast<void*>(static_cast<uintptr_t>(figure.id)));
+      }
+      impl_->figureShapes[impl_->figureToIndex[figure.id]] = std::move(created);
+    }
     b2Body_SetAwake(bodyId, true);
     if (desc.shape != ShapeKind::Circle && !previousLimit) {
       const auto indexIt = impl_->idToIndex.find(id);
@@ -364,6 +421,24 @@ bool PhysicsWorld::flipBodies(const std::vector<std::uint32_t>& ids, bool horizo
         }
       }
       std::reverse(body.desc.vertices.begin(), body.desc.vertices.end());
+    }
+    for (FigureStaticDesc& figure : body.figures) {
+      if (horizontal) {
+        figure.localX = -figure.localX;
+      } else {
+        figure.localY = -figure.localY;
+      }
+      figure.localAngle = -figure.localAngle;
+      if (figure.shape == ShapeKind::Polygon) {
+        for (Vec2& vertex : figure.vertices) {
+          if (horizontal) {
+            vertex.x = -vertex.x;
+          } else {
+            vertex.y = -vertex.y;
+          }
+        }
+        std::reverse(figure.vertices.begin(), figure.vertices.end());
+      }
     }
     destroyBody(id);
     body.desc.id = id;
@@ -444,6 +519,9 @@ bool PhysicsWorld::recreateCircleBody(std::size_t index, bool limitRotation) {
   const SceneBodyRecord original = capture.bodies[index];
   SceneBodyRecord record = original;
   record.desc.limitRotation = record.desc.shape == ShapeKind::Circle ? limitRotation : true;
+  if (!record.figures.empty()) {
+    record.figures.front().limitRotation = record.desc.limitRotation;
+  }
   if (drag_.active && drag_.bodyId == record.desc.id) {
     pointerUp();
   }
@@ -458,6 +536,7 @@ bool PhysicsWorld::recreateCircleBody(std::size_t index, bool limitRotation) {
     }
     impl_->bodies[index] = b2_nullBodyId;
     impl_->idToIndex.erase(id);
+    removeFiguresOfBody(id);
     if (!addBody(body)) {
       return false;
     }
@@ -492,6 +571,13 @@ bool PhysicsWorld::recreateCircleBody(std::size_t index, bool limitRotation) {
 
 bool PhysicsWorld::setBodyCircle(std::uint32_t id, const CirclePatch& patch, bool& changed) {
   changed = false;
+  if (figureCount(id) == 1) {
+    for (const FigureStaticDesc& figure : staticFigures_) {
+      if (figure.bodyId == id) {
+        return setFigureCircle(figure.id, patch, changed);
+      }
+    }
+  }
   if (!patch.hasRadius && !patch.hasLimitRotation) {
     return false;
   }
@@ -553,33 +639,22 @@ bool PhysicsWorld::setBodyCollisionLayers(std::uint32_t id, const CollisionPatch
   if (it == impl_->idToIndex.end() || it->second >= staticBodies_.size() || it->second >= impl_->bodies.size()) {
     return false;
   }
-  BodyStaticDesc& desc = staticBodies_[it->second];
-  std::uint16_t next = desc.collisionLayers;
-  if (patch.hasMask) {
-    next = patch.mask;
+  for (const FigureStaticDesc& figure : staticFigures_) {
+    if (figure.bodyId != id) {
+      continue;
+    }
+    bool figureChanged = false;
+    if (!setFigureCollisionLayers(figure.id, patch, figureChanged)) {
+      return false;
+    }
+    changed = changed || figureChanged;
   }
-  if (patch.hasLayer) {
-    const std::uint16_t bit = static_cast<std::uint16_t>(1u << (patch.layer - 1));
-    if (patch.enabled) {
-      next = static_cast<std::uint16_t>(next | bit);
-    } else {
-      next = static_cast<std::uint16_t>(next & static_cast<std::uint16_t>(~bit));
+  if (changed) {
+    const b2BodyId bodyId = impl_->bodies[it->second];
+    if (b2Body_IsValid(bodyId)) {
+      b2Body_SetAwake(bodyId, true);
     }
   }
-  if (next == desc.collisionLayers) {
-    return true;
-  }
-  const b2BodyId bodyId = impl_->bodies[it->second];
-  if (!b2Body_IsValid(bodyId)) {
-    return false;
-  }
-  bool filterChanged = false;
-  if (!applyBodyCollisionFilter(bodyId, next, filterChanged)) {
-    return false;
-  }
-  desc.collisionLayers = next;
-  changed = true;
-  b2Body_SetAwake(bodyId, true);
   return true;
 }
 

@@ -67,13 +67,13 @@ export async function runEditorTest(
         };
         const canvas = document.querySelector('canvas');
         if (!(canvas instanceof HTMLCanvasElement)) return { error: 'canvas missing' };
-        const pointer = (type, x, y) => {
+        const pointer = (type, x, y, button = 0) => {
           canvas.dispatchEvent(new PointerEvent(type, {
             bubbles: true,
             clientX: x,
             clientY: y,
-            button: 0,
-            buttons: type === 'pointerup' ? 0 : 1,
+            button,
+            buttons: type === 'pointerup' ? 0 : button === 2 ? 2 : 1,
             pointerId: 1,
             pointerType: 'mouse',
           }));
@@ -224,6 +224,85 @@ export async function runEditorTest(
         }
         await sleep(60);
         if ((await bodyCount()) !== 0) return { error: 'polygon fixture was not removed' };
+
+        clickTitle('Полигон');
+        fitted = await fittedCamera();
+        const bad = [
+          toClient(fitted.camera.x - 1.1, fitted.camera.y - 0.8, fitted.camera, fitted.rect),
+          toClient(fitted.camera.x + 1.1, fitted.camera.y + 0.8, fitted.camera, fitted.rect),
+          toClient(fitted.camera.x - 1.1, fitted.camera.y + 0.8, fitted.camera, fitted.rect),
+          toClient(fitted.camera.x + 1.1, fitted.camera.y - 0.8, fitted.camera, fitted.rect),
+        ];
+        for (const point of bad) {
+          pointer('pointerdown', point.x, point.y);
+          pointer('pointerup', point.x, point.y);
+          await sleep(30);
+        }
+        pointer('pointerdown', bad[0].x, bad[0].y);
+        pointer('pointerup', bad[0].x, bad[0].y);
+        pointer('pointerdown', bad[0].x, bad[0].y);
+        pointer('pointerup', bad[0].x, bad[0].y);
+        await sleep(160);
+        if ((await bodyCount()) !== 0) return { error: 'invalid polygon was created' };
+        const failedDraft = window.physimDebug?.polygonDraft?.();
+        if (!failedDraft || failedDraft.points.length < 3 || !failedDraft.notice) {
+          return { error: 'rejected polygon draft was not kept for editing' };
+        }
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
+        await sleep(40);
+        if (window.physimDebug?.polygonDraft?.().points.length) return { error: 'escape did not clear rejected polygon draft' };
+
+        const movePoly = [
+          toClient(fitted.camera.x - 0.7, fitted.camera.y - 0.4, fitted.camera, fitted.rect),
+          toClient(fitted.camera.x + 0.7, fitted.camera.y - 0.4, fitted.camera, fitted.rect),
+          toClient(fitted.camera.x, fitted.camera.y + 0.7, fitted.camera, fitted.rect),
+        ];
+        for (const point of movePoly) {
+          pointer('pointerdown', point.x, point.y);
+          pointer('pointerup', point.x, point.y);
+          await sleep(30);
+        }
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter', bubbles: true }));
+        await sleep(140);
+        if ((await bodyCount()) !== 1) return { error: 'polygon for paused edit was not created' };
+        const beforePolyMove = (await window.physim.captureScene()).bodies.find((item) => item.shape === 2);
+        if (!beforePolyMove) return { error: 'polygon body missing before paused move' };
+        const polyCenter = toClient(beforePolyMove.x, beforePolyMove.y, fitted.camera, fitted.rect);
+        pointer('pointerdown', polyCenter.x, polyCenter.y);
+        pointer('pointerup', polyCenter.x, polyCenter.y);
+        await sleep(40);
+        pointer('pointerdown', polyCenter.x, polyCenter.y);
+        pointer('pointermove', polyCenter.x + 32, polyCenter.y);
+        pointer('pointerup', polyCenter.x + 32, polyCenter.y);
+        await sleep(100);
+        const afterPolyMove = (await window.physim.captureScene()).bodies.find((item) => item.id === beforePolyMove.id);
+        if (!afterPolyMove || Math.hypot(afterPolyMove.x - beforePolyMove.x, afterPolyMove.y - beforePolyMove.y) < 0.05) {
+          return { error: 'paused polygon tool did not move the selected body' };
+        }
+        const polyAngleBefore = afterPolyMove.angle;
+        const movedCenter = toClient(afterPolyMove.x, afterPolyMove.y, fitted.camera, fitted.rect);
+        pointer('pointerdown', movedCenter.x, movedCenter.y, 2);
+        pointer('pointermove', movedCenter.x + 22, movedCenter.y - 18, 2);
+        pointer('pointerup', movedCenter.x + 22, movedCenter.y - 18, 2);
+        await sleep(100);
+        const afterPolyRotate = (await window.physim.captureScene()).bodies.find((item) => item.id === beforePolyMove.id);
+        if (!afterPolyRotate || Math.abs(afterPolyRotate.angle - polyAngleBefore) < 0.01) {
+          return { error: 'paused polygon tool did not rotate the selected body' };
+        }
+        pointer('pointerdown', movedCenter.x, movedCenter.y);
+        pointer('pointerup', movedCenter.x, movedCenter.y);
+        await sleep(30);
+        pointer('pointerdown', movedCenter.x + 48, movedCenter.y + 20);
+        pointer('pointerup', movedCenter.x + 48, movedCenter.y + 20);
+        await sleep(30);
+        if ((await bodyCount()) !== 1 || !window.physimDebug?.polygonDraft?.().points.length) {
+          return { error: 'polygon click after paused edit started a move instead of a draft' };
+        }
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
+        await sleep(40);
+        await window.physim.destroyBody(beforePolyMove.id);
+        await sleep(60);
+        if ((await bodyCount()) !== 0) return { error: 'paused polygon fixture was not removed' };
 
         clickTitle('Круг');
         fitted = await fittedCamera();
@@ -2405,6 +2484,113 @@ export async function runEditorTest(
         await sleep(40);
         const kept = (await window.physim.captureScene()).bodies.find((item) => item.id === bodyB);
         if (!kept || Math.abs(kept.density - 0.025) > 1e-6) return { error: 'blur rewrote an unchanged density' };
+
+        await window.physim.setPaused(true);
+        const mergeA = await window.physim.spawnBody({ shape: 1, kind: 0, x: -1.2, y: 3.2, halfWidth: 0.28, halfHeight: 0.18 });
+        const mergeB = await window.physim.spawnBody({ shape: 0, kind: 0, x: 1.2, y: 3.2, radius: 0.22 });
+        if (!mergeA || !mergeB) return { error: 'compound editor spawn failed' };
+        await window.physim.setBodyMaterial(mergeB, { density: 2.5 });
+        const merged = await window.physim.editorOp({ kind: 'merge', bodyIds: [mergeA, mergeB], primaryId: mergeA });
+        const afterMerge = await window.physim.captureScene();
+        const mergedBody = afterMerge.bodies.find((item) => item.id === mergeA);
+        if (!merged.ok || afterMerge.bodies.some((item) => item.id === mergeB) || !mergedBody || (mergedBody.figures || []).length !== 2) {
+          return { error: merged.error || 'editor merge did not create a compound body' };
+        }
+        const figureB = mergedBody.figures[1];
+        const patched = await window.physim.editorOp({ kind: 'material', figureIds: [figureB.id], material: { density: 4 } });
+        const afterPatch = (await window.physim.captureScene()).bodies.find((item) => item.id === mergeA);
+        if (!patched.ok || !afterPatch || afterPatch.figures[0].density === 4 || Math.abs(afterPatch.figures[1].density - 4) > 1e-4) {
+          return { error: 'figure material patch changed the wrong part' };
+        }
+        const cloned = await window.physim.editorOp({ kind: 'clone', bodyIds: [mergeA], dx: 0.4, dy: 0.4 });
+        const afterClone = await window.physim.captureScene();
+        const cloneBody = afterClone.bodies.find((item) => item.id === cloned.createdIds[0]);
+        if (!cloned.ok || !cloneBody || (cloneBody.figures || []).length !== 2 || cloneBody.figures[0].id === mergedBody.figures[0].id) {
+          return { error: 'compound clone did not allocate new figure ids' };
+        }
+        const split = await window.physim.editorOp({ kind: 'split', bodyIds: [mergeA] });
+        const afterSplit = await window.physim.captureScene();
+        if (!split.ok || split.createdIds.length !== 2 || afterSplit.bodies.filter((item) => split.createdIds.includes(item.id)).some((item) => (item.figures || []).length !== 1)) {
+          return { error: split.error || 'editor split did not restore figures' };
+        }
+        await window.physim.setPaused(true);
+        const uiA = await window.physim.spawnBody({ shape: 1, kind: 0, x: -1.5, y: 5.1, halfWidth: 0.26, halfHeight: 0.18 });
+        const uiB = await window.physim.spawnBody({ shape: 0, kind: 0, x: 1.5, y: 5.1, radius: 0.24 });
+        if (!uiA || !uiB) return { error: 'compound ui spawn failed' };
+        await sleep(80);
+        clickTitle('Перетаскивание');
+        fitted = await fittedCamera(0, 5.1);
+        const pointerShift = (type, x, y) => {
+          canvas.dispatchEvent(new PointerEvent(type, {
+            bubbles: true, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 1, pointerType: 'mouse', shiftKey: true,
+          }));
+        };
+        const uiPointA = toClient(-1.5, 5.1, fitted.camera, fitted.rect);
+        const uiPointB = toClient(1.5, 5.1, fitted.camera, fitted.rect);
+        pointer('pointerdown', uiPointA.x, uiPointA.y);
+        pointer('pointerup', uiPointA.x, uiPointA.y);
+        await sleep(40);
+        pointerShift('pointerdown', uiPointB.x, uiPointB.y);
+        pointerShift('pointerup', uiPointB.x, uiPointB.y);
+        await sleep(40);
+        let uiSelected = window.physimDebug?.selection?.();
+        if (!uiSelected || uiSelected.bodies.length !== 2) return { error: 'compound ui selection missed the two bodies' };
+        canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: uiPointA.x, clientY: uiPointA.y, button: 2 }));
+        await sleep(50);
+        const mergeItem = [...document.querySelectorAll('.menu-item')].find((button) => (button.textContent || '').includes('Объединить в одно тело'));
+        if (!(mergeItem instanceof HTMLElement)) return { error: 'merge menu item missing' };
+        mergeItem.click();
+        await sleep(180);
+        const afterUiMerge = await window.physim.captureScene();
+        const uiMerged = afterUiMerge.bodies.find((item) => (item.figures || []).length === 2 && (item.id === uiA || item.id === uiB));
+        if (!uiMerged) return { error: 'ui merge did not create a compound body' };
+        uiSelected = window.physimDebug?.selection?.();
+        if (!uiSelected || uiSelected.bodies.length !== 1 || uiSelected.bodies[0] !== uiMerged.id) {
+          return { error: 'ui merge did not select the compound body' };
+        }
+        fitted = await fittedCamera(uiMerged.x, uiMerged.y);
+        const mergedPoint = toClient(uiMerged.x, uiMerged.y, fitted.camera, fitted.rect);
+        canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: mergedPoint.x, clientY: mergedPoint.y, button: 2 }));
+        await sleep(50);
+        const compoundTitle = [...document.querySelectorAll('.menu-item')].map((button) => (button.textContent || '').trim());
+        if (!compoundTitle.some((label) => label.includes('Составное тело')) || !compoundTitle.some((label) => label.includes('Разъединить на фигуры'))) {
+          return { error: 'compound context menu is incomplete' };
+        }
+        const geometryBranch = [...document.querySelectorAll('.menu-branch .menu-item')].find((button) => (button.textContent || '').includes('Геометрия'));
+        if (geometryBranch instanceof HTMLElement) {
+          geometryBranch.parentElement?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+          geometryBranch.parentElement?.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+          await sleep(40);
+          if ([...document.querySelectorAll('.submenu .menu-item')].some((button) => (button.textContent || '').includes('Преобразовать'))) {
+            return { error: 'compound menu still offers shape conversion' };
+          }
+        }
+        canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: mergedPoint.x, clientY: mergedPoint.y, button: 2 }));
+        await sleep(50);
+        const figuresBranch = [...document.querySelectorAll('.menu-branch .menu-item')].find((button) => (button.textContent || '').includes('Фигуры'));
+        if (!(figuresBranch instanceof HTMLElement)) return { error: 'figures submenu missing' };
+        figuresBranch.parentElement?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+        figuresBranch.parentElement?.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+        await sleep(40);
+        const figureItem = [...document.querySelectorAll('.submenu .menu-item')].find((button) => (button.textContent || '').includes('Фигура 2'));
+        if (!(figureItem instanceof HTMLElement)) return { error: 'figure list item missing' };
+        figureItem.click();
+        await sleep(40);
+        uiSelected = window.physimDebug?.selection?.();
+        if (!uiSelected || uiSelected.figureId !== uiMerged.figures[1].id) return { error: 'figure submenu did not select the part' };
+        canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: mergedPoint.x, clientY: mergedPoint.y, button: 2 }));
+        await sleep(50);
+        const figureTitle = [...document.querySelectorAll('.menu-item')].some((button) => (button.textContent || '').trim() === 'Фигура');
+        if (!figureTitle) return { error: 'selected figure title missing' };
+        const splitItem = [...document.querySelectorAll('.menu-item')].find((button) => (button.textContent || '').includes('Разъединить на фигуры'));
+        if (!(splitItem instanceof HTMLElement)) return { error: 'split menu item missing' };
+        splitItem.click();
+        await sleep(180);
+        const afterUiSplit = await window.physim.captureScene();
+        const splitBodies = afterUiSplit.bodies.filter((item) => (item.figures || []).some((figure) => uiMerged.figures.some((source) => source.id === figure.id)));
+        if (splitBodies.length !== 2 || splitBodies.some((item) => (item.figures || []).length !== 1)) {
+          return { error: 'ui split did not restore independent figures' };
+        }
         return { error: '', ok: true };
       })()
     `)) as { ok?: boolean; error?: string };
