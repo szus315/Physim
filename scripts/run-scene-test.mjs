@@ -72,6 +72,26 @@ const sampleCapture = {
       linearDamping: 0.02,
       angularDamping: 0.04,
       awake: true,
+      figures: [
+        {
+          id: 1,
+          bodyId: 1,
+          shape: 0,
+          color: { r: 10, g: 20, b: 30 },
+          radius: 0.25,
+          halfWidth: 0,
+          halfHeight: 0,
+          vertices: [],
+          density: 1.1,
+          friction: 0.4,
+          restitution: 0.2,
+          limitRotation: true,
+          collisionLayers: 1,
+          localX: 0,
+          localY: 0,
+          localAngle: 0,
+        },
+      ],
     },
   ],
 };
@@ -99,10 +119,14 @@ if (roundTrip.document.formatVersion !== 2 || roundTrip.document.bodies[0].figur
 }
 const v1 = structuredClone(document);
 v1.formatVersion = 1;
-delete v1.bodies[0].figures;
-const migratedV1 = loadSceneText(JSON.stringify(v1));
-if (!migratedV1.ok || migratedV1.document.bodies[0].figures?.length !== 1 || migratedV1.document.bodies[0].figures[0].id !== 1) {
-  fail('v1 scene did not migrate to a figure list');
+const rejectedV1 = loadSceneText(JSON.stringify(v1));
+if (rejectedV1.ok || !rejectedV1.error.includes('Неподдерживаемая версия')) {
+  fail('v1 scene was not rejected');
+}
+const missingFigures = structuredClone(document);
+delete missingFigures.bodies[0].figures;
+if (loadSceneText(JSON.stringify(missingFigures)).ok) {
+  fail('scene without figures accepted');
 }
 const compoundDoc = structuredClone(roundTrip.document);
 compoundDoc.bodies[0].figures = [
@@ -340,6 +364,9 @@ try {
   const beforeFailed = structuredClone(current);
   const failedDoc = structuredClone(document);
   failedDoc.bodies[0].density = -3;
+  if (failedDoc.bodies[0].figures?.[0]) {
+    failedDoc.bodies[0].figures[0].density = -3;
+  }
   const failedPath = path.join(tempRoot, 'invalid-native.physcene');
   writeFileSync(failedPath, serializeScene(failedDoc));
   const failedOpen = await restored.openFile(failedPath);

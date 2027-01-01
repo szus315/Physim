@@ -1,6 +1,5 @@
 export const SCENE_FORMAT = 'physcene';
 export const SCENE_FORMAT_VERSION = 2;
-export const SCENE_FORMAT_VERSION_V1 = 1;
 
 export interface SceneCamera {
   x: number;
@@ -49,7 +48,7 @@ export interface SceneBodyDocument {
   limitRotation?: boolean;
   collisionLayers?: number;
   contour?: boolean;
-  figures?: SceneFigureDocument[];
+  figures: SceneFigureDocument[];
 }
 
 export interface SceneFigureDocument {
@@ -88,8 +87,8 @@ export interface SceneJointDocument {
   type: SceneJointType;
   bodyA: number;
   bodyB: number;
-  figureA?: number;
-  figureB?: number;
+  figureA: number;
+  figureB: number;
   worldA: boolean;
   worldB: boolean;
   collideConnected: boolean;
@@ -170,7 +169,6 @@ export interface NativeSceneCapture {
     awake: boolean;
     limitRotation?: boolean;
     collisionLayers?: number;
-    legacyPolygonHull?: boolean;
     figures?: Array<{
       id: number;
       bodyId: number;
@@ -190,7 +188,6 @@ export interface NativeSceneCapture {
       localX?: number;
       localY?: number;
       localAngle?: number;
-      legacyPolygonHull?: boolean;
     }>;
   }>;
   joints?: Array<{
@@ -198,8 +195,8 @@ export interface NativeSceneCapture {
     kind: number;
     bodyA: number;
     bodyB: number;
-    figureA?: number;
-    figureB?: number;
+    figureA: number;
+    figureB: number;
     collideConnected: boolean;
     localAnchorAx: number;
     localAnchorAy: number;
@@ -373,29 +370,7 @@ export function documentFromCapture(
       limitRotation: body.shape === 0 ? body.limitRotation !== false : true,
       collisionLayers: body.collisionLayers ?? 1,
       ...(body.shape === 2 ? { contour: true } : {}),
-      figures: ((body.figures && body.figures.length > 0)
-        ? body.figures
-        : [{
-            id: body.id,
-            bodyId: body.id,
-            shape: body.shape,
-            color: body.color,
-            showBorder: body.showBorder,
-            text: body.text,
-            radius: body.radius,
-            halfWidth: body.halfWidth,
-            halfHeight: body.halfHeight,
-            vertices: body.vertices,
-            density: body.density,
-            friction: body.friction,
-            restitution: body.restitution,
-            limitRotation: body.limitRotation,
-            collisionLayers: body.collisionLayers,
-            localX: 0,
-            localY: 0,
-            localAngle: 0,
-          }]
-      ).map((figure) => ({
+      figures: (body.figures ?? []).map((figure) => ({
         id: figure.id,
         bodyId: figure.bodyId,
         shape: shapeName(figure.shape),
@@ -422,8 +397,8 @@ export function documentFromCapture(
       type: jointTypeName(joint.kind),
       bodyA: joint.bodyA,
       bodyB: joint.bodyB,
-      figureA: joint.figureA,
-      figureB: joint.figureB,
+      figureA: joint.bodyA === 0 ? 0 : Number(joint.figureA),
+      figureB: joint.bodyB === 0 ? 0 : Number(joint.figureB),
       worldA: joint.bodyA === 0,
       worldB: joint.bodyB === 0,
       collideConnected: Boolean(joint.collideConnected),
@@ -497,7 +472,6 @@ export function captureFromDocument(document: SceneDocument): NativeSceneCapture
       awake: body.awake,
       limitRotation: body.shape === 'circle' ? body.limitRotation !== false : true,
       collisionLayers: body.collisionLayers ?? 1,
-      legacyPolygonHull: body.shape === 'polygon' && body.contour !== true,
       figures: (body.figures ?? []).map((figure) => ({
         id: figure.id,
         bodyId: figure.bodyId,
@@ -517,7 +491,6 @@ export function captureFromDocument(document: SceneDocument): NativeSceneCapture
         localX: figure.localX,
         localY: figure.localY,
         localAngle: figure.localAngle,
-        legacyPolygonHull: figure.shape === 'polygon' && figure.contour !== true,
       })),
     })),
     joints: document.joints.map((joint) => ({
@@ -525,8 +498,8 @@ export function captureFromDocument(document: SceneDocument): NativeSceneCapture
       kind: jointTypeCode(joint.type),
       bodyA: joint.worldA ? 0 : joint.bodyA,
       bodyB: joint.worldB ? 0 : joint.bodyB,
-      figureA: joint.figureA,
-      figureB: joint.figureB,
+      figureA: joint.worldA ? 0 : joint.figureA,
+      figureB: joint.worldB ? 0 : joint.figureB,
       collideConnected: joint.collideConnected,
       localAnchorAx: joint.localAnchorA.x,
       localAnchorAy: joint.localAnchorA.y,
@@ -594,7 +567,7 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
   if (raw.format !== SCENE_FORMAT) {
     errors.push('Неизвестная сигнатура формата сцены.');
   }
-  if (raw.formatVersion !== SCENE_FORMAT_VERSION && raw.formatVersion !== SCENE_FORMAT_VERSION_V1) {
+  if (raw.formatVersion !== SCENE_FORMAT_VERSION) {
     return { ok: false, error: `Неподдерживаемая версия формата: ${String(raw.formatVersion)}.` };
   }
   if (typeof raw.id !== 'string' || raw.id.length === 0) {
@@ -832,75 +805,41 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
         if (figures.length > 32) {
           errors.push(`Тело ${body.id}: слишком много фигур.`);
         }
-      } else if (raw.formatVersion === SCENE_FORMAT_VERSION) {
+      } else {
         errors.push(`Тело ${body.id}: нет списка фигур.`);
       }
-      if (errors.length === 0 || bodies.length < 100000) {
-        if (figures.length === 0) {
-          if (sceneFigureIds.has(body.id as number)) {
-            errors.push(`Тело ${body.id}: некорректный id фигуры.`);
-          }
-          sceneFigureIds.add(body.id as number);
-        }
-        const migratedFigures = figures.length > 0 ? figures : [{
-          id: body.id as number,
-          bodyId: body.id as number,
-          shape: body.shape as SceneFigureDocument['shape'],
-          color: {
-            r: Number(color?.r ?? 200),
-            g: Number(color?.g ?? 200),
-            b: Number(color?.b ?? 200),
-          },
-          showBorder: body.showBorder !== false,
-          text: typeof body.text === 'string' ? body.text.slice(0, 512) : '',
-          radius: Number(body.radius),
-          halfWidth: Number(body.halfWidth),
-          halfHeight: Number(body.halfHeight),
-          vertices,
-          density: Number(body.density),
-          friction: Number(body.friction),
-          restitution: Number(body.restitution),
-          limitRotation: body.shape === 'circle' ? body.limitRotation !== false : true,
-          collisionLayers: body.collisionLayers === undefined ? 1 : Number(body.collisionLayers),
-          localX: 0,
-          localY: 0,
-          localAngle: 0,
-          contour: body.shape === 'polygon' ? body.contour === true : undefined,
-        }];
+      if (figures.length > 0) {
+        const primary = figures[0];
         bodies.push({
           id: body.id as number,
           kind: body.kind as SceneBodyDocument['kind'],
-          shape: body.shape as SceneBodyDocument['shape'],
+          shape: primary.shape,
           heavy: Boolean(body.heavy),
-          color: {
-            r: Number(color?.r ?? 200),
-            g: Number(color?.g ?? 200),
-            b: Number(color?.b ?? 200),
-          },
-          showBorder: body.showBorder !== false,
-          text: typeof body.text === 'string' ? body.text.slice(0, 512) : '',
-          radius: Number(body.radius),
-          halfWidth: Number(body.halfWidth),
-          halfHeight: Number(body.halfHeight),
-          vertices,
+          color: { ...primary.color },
+          showBorder: primary.showBorder,
+          text: primary.text,
+          radius: primary.radius,
+          halfWidth: primary.halfWidth,
+          halfHeight: primary.halfHeight,
+          vertices: primary.vertices.map((vertex) => ({ ...vertex })),
           x: Number(body.x),
           y: Number(body.y),
           angle: Number(body.angle),
           vx: Number(body.vx),
           vy: Number(body.vy),
           omega: Number(body.omega),
-          density: Number(body.density),
-          friction: Number(body.friction),
-          restitution: Number(body.restitution),
+          density: primary.density,
+          friction: primary.friction,
+          restitution: primary.restitution,
           mass: Number(body.mass),
           inertia: Number(body.inertia),
           linearDamping: Number(body.linearDamping),
           angularDamping: Number(body.angularDamping),
           awake: Boolean(body.awake),
-          limitRotation: body.shape === 'circle' ? body.limitRotation !== false : true,
-          collisionLayers: body.collisionLayers === undefined ? 1 : Number(body.collisionLayers),
-          contour: body.shape === 'polygon' ? body.contour === true : undefined,
-          figures: migratedFigures,
+          limitRotation: figures.length > 1 ? true : primary.limitRotation !== false,
+          collisionLayers: primary.collisionLayers ?? 1,
+          contour: primary.shape === 'polygon' ? true : undefined,
+          figures,
         });
       }
     });
@@ -957,23 +896,27 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
         }
         return undefined;
       };
-      if (isFiniteNumber(joint.figureA) && Number(joint.figureA) > 0 && figureOwner(Number(joint.figureA)) !== bodyA) {
+      const figureA = Number(joint.figureA);
+      const figureB = Number(joint.figureB);
+      if (!Number.isInteger(figureA) || !Number.isInteger(figureB) || figureA < 0 || figureB < 0 || figureA > 0xffffffff || figureB > 0xffffffff) {
+        errors.push(`Соединение ${joint.id}: некорректный id фигуры.`);
+      }
+      if ((worldA && figureA !== 0) || (worldB && figureB !== 0) || (!worldA && figureA < 1) || (!worldB && figureB < 1)) {
+        errors.push(`Соединение ${joint.id}: у стороны соединения должен быть корректный figureId.`);
+      }
+      if (!worldA && figureOwner(figureA) !== bodyA) {
         errors.push(`Соединение ${joint.id}: фигура A не принадлежит телу A.`);
       }
-      if (isFiniteNumber(joint.figureB) && Number(joint.figureB) > 0 && figureOwner(Number(joint.figureB)) !== bodyB) {
+      if (!worldB && figureOwner(figureB) !== bodyB) {
         errors.push(`Соединение ${joint.id}: фигура B не принадлежит телу B.`);
       }
       if (joint.type === 'belt') {
-        const pulley = (bodyId: number, figureId: unknown) => {
+        const pulley = (bodyId: number, figureId: number) => {
           const body = bodies.find((item) => item.id === bodyId);
           const figures = body?.figures ?? [];
-          if (isFiniteNumber(figureId) && Number(figureId) > 0) {
-            return figures.find((figure) => figure.id === Number(figureId) && figure.shape === 'circle' && Math.hypot(figure.localX, figure.localY) <= 1e-3);
-          }
-          const circles = figures.filter((figure) => figure.shape === 'circle' && Math.hypot(figure.localX, figure.localY) <= 1e-3);
-          return circles.length === 1 ? circles[0] : undefined;
+          return figures.find((figure) => figure.id === figureId && figure.shape === 'circle' && Math.hypot(figure.localX, figure.localY) <= 1e-3);
         };
-        if (!pulley(bodyA, joint.figureA) || !pulley(bodyB, joint.figureB)) {
+        if (!pulley(bodyA, figureA) || !pulley(bodyB, figureB)) {
           errors.push(`Соединение ${joint.id}: ремень можно закрепить только на круге в центре тела.`);
         }
       }
@@ -1028,8 +971,8 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
         type: joint.type as SceneJointType,
         bodyA,
         bodyB,
-        figureA: isFiniteNumber(joint.figureA) ? Number(joint.figureA) : undefined,
-        figureB: isFiniteNumber(joint.figureB) ? Number(joint.figureB) : undefined,
+        figureA: worldA ? 0 : Number(joint.figureA),
+        figureB: worldB ? 0 : Number(joint.figureB),
         worldA,
         worldB,
         collideConnected: Boolean(joint.collideConnected),

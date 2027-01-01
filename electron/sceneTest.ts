@@ -118,6 +118,22 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     if (!unchanged || Math.abs(unchanged.x - currentX) > 1e-4) {
       throw new Error('corrupt load mutated the scene');
     }
+    const oldVersionPath = path.join(userData, 'old-version.physcene');
+    const currentDoc = documentFromCapture(native.captureScene() as unknown as NativeSceneCapture, {
+      id: 'current',
+      name: 'Current',
+      camera: { x: 0, y: 6, pixelsPerMeter: 42 },
+    });
+    const oldVersion = { ...currentDoc, formatVersion: 1 };
+    fs.writeFileSync(oldVersionPath, serializeScene(oldVersion as SceneDocument));
+    const rejectedOld = await session.openFile(oldVersionPath);
+    if (rejectedOld.ok) {
+      throw new Error('old scene format was accepted');
+    }
+    const stillThere = native.captureScene().bodies.find((body) => body.id === moving.id);
+    if (!stillThere || Math.abs(stillThere.x - currentX) > 1e-4) {
+      throw new Error('rejected old format mutated the scene');
+    }
 
     native.setPaused(true);
     await sleep(40);
@@ -226,11 +242,18 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     }, 'overflow-id');
     await rejectLoad((document) => {
       document.bodies[0].density = -1;
+      if (document.bodies[0].figures?.[0]) {
+        document.bodies[0].figures[0].density = -1;
+      }
     }, 'negative-density');
     await rejectLoad((document) => {
       document.bodies[0].friction = -0.2;
       document.bodies[0].restitution = -0.1;
       document.bodies[0].linearDamping = -1;
+      if (document.bodies[0].figures?.[0]) {
+        document.bodies[0].figures[0].friction = -0.2;
+        document.bodies[0].figures[0].restitution = -0.1;
+      }
     }, 'bad-material');
     await rejectLoad((document) => {
       document.bodies[0].shape = 'polygon';
@@ -251,7 +274,15 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     const nativeRejected = native.loadScene(
       captureFromDocument({
         ...saved.document,
-        bodies: saved.document.bodies.map((body, index) => (index === 0 ? { ...body, density: -2 } : body)),
+        bodies: saved.document.bodies.map((body, index) =>
+          index === 0
+            ? {
+                ...body,
+                density: -2,
+                figures: body.figures?.map((figure, figureIndex) => (figureIndex === 0 ? { ...figure, density: -2 } : figure)),
+              }
+            : body,
+        ),
       }),
     );
     if (nativeRejected) {
@@ -737,20 +768,11 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
     fs.writeFileSync(legacyPolygonPath, serializeScene(legacyPolygon));
     const openedLegacyPolygon = await session.openFile(legacyPolygonPath);
     if (!openedLegacyPolygon.ok) {
-      throw new Error(openedLegacyPolygon.error || 'legacy polygon scene failed to open');
+      throw new Error(openedLegacyPolygon.error || 'polygon contour scene failed to open');
     }
-    const migrated = (native.captureScene() as unknown as NativeSceneCapture).bodies.find((body) => body.id === legacyBody.id);
-    if (!migrated || migrated.vertices.length < 3 || migrated.vertices.length > 8) {
-      throw new Error('legacy polygon was not restored as a convex hull');
-    }
-    if (migrated.vertices.length === legacyBody.vertices.length) {
-      const same = migrated.vertices.every((vertex, index) => {
-        const source = legacyBody.vertices[index];
-        return source && Math.hypot(vertex.x - source.x, vertex.y - source.y) < 1e-5;
-      });
-      if (same) {
-        throw new Error('legacy concave polygon kept the original non-hull outline');
-      }
+    const restoredPolygon = (native.captureScene() as unknown as NativeSceneCapture).bodies.find((body) => body.id === legacyBody.id);
+    if (!restoredPolygon || restoredPolygon.vertices.length !== legacyBody.vertices.length) {
+      throw new Error('polygon contour was not restored');
     }
 
     const contourDoc = JSON.parse(serializeScene(saved.document)) as SceneDocument;

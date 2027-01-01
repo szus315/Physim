@@ -44,9 +44,20 @@ bool finite(float value) {
 
 void PhysicsWorld::rebuildFigureIndex() {
   impl_->figureToIndex.clear();
+  impl_->bodyFigureIds.clear();
   for (std::size_t i = 0; i < staticFigures_.size(); ++i) {
     impl_->figureToIndex[staticFigures_[i].id] = i;
+    impl_->bodyFigureIds[staticFigures_[i].bodyId].push_back(staticFigures_[i].id);
   }
+}
+
+void PhysicsWorld::indexFigure(std::size_t figureIndex) {
+  if (figureIndex >= staticFigures_.size()) {
+    return;
+  }
+  const FigureStaticDesc& figure = staticFigures_[figureIndex];
+  impl_->figureToIndex[figure.id] = figureIndex;
+  impl_->bodyFigureIds[figure.bodyId].push_back(figure.id);
 }
 
 void PhysicsWorld::syncNextFigureId() {
@@ -83,13 +94,13 @@ std::uint32_t PhysicsWorld::figureBodyId(std::uint32_t figureId) const {
 }
 
 int PhysicsWorld::figureCount(std::uint32_t bodyId) const {
-  int count = 0;
-  for (const FigureStaticDesc& figure : staticFigures_) {
-    if (figure.bodyId == bodyId) {
-      count += 1;
-    }
-  }
-  return count;
+  return static_cast<int>(bodyFigureIds(bodyId).size());
+}
+
+const std::vector<std::uint32_t>& PhysicsWorld::bodyFigureIds(std::uint32_t bodyId) const {
+  static const std::vector<std::uint32_t> kEmpty;
+  const auto it = impl_->bodyFigureIds.find(bodyId);
+  return it == impl_->bodyFigureIds.end() ? kEmpty : it->second;
 }
 
 void PhysicsWorld::syncPrimaryBodyDesc(std::size_t bodyIndex) {
@@ -97,13 +108,8 @@ void PhysicsWorld::syncPrimaryBodyDesc(std::size_t bodyIndex) {
     return;
   }
   BodyStaticDesc& body = staticBodies_[bodyIndex];
-  const FigureStaticDesc* primary = nullptr;
-  for (const FigureStaticDesc& figure : staticFigures_) {
-    if (figure.bodyId == body.id) {
-      primary = &figure;
-      break;
-    }
-  }
+  const std::vector<std::uint32_t>& ids = bodyFigureIds(body.id);
+  const FigureStaticDesc* primary = ids.empty() ? nullptr : findFigure(ids.front());
   if (!primary) {
     return;
   }
@@ -119,7 +125,7 @@ void PhysicsWorld::syncPrimaryBodyDesc(std::size_t bodyIndex) {
   body.friction = primary->friction;
   body.restitution = primary->restitution;
   body.collisionLayers = primary->collisionLayers;
-  body.limitRotation = figureCount(body.id) > 1 ? true : (primary->shape == ShapeKind::Circle ? primary->limitRotation : true);
+  body.limitRotation = ids.size() > 1 ? true : (primary->shape == ShapeKind::Circle ? primary->limitRotation : true);
 }
 
 FigureStaticDesc PhysicsWorld::makeFigureFromBody(const SceneBodyRecord& record, std::uint32_t figureId) const {
@@ -139,7 +145,6 @@ FigureStaticDesc PhysicsWorld::makeFigureFromBody(const SceneBodyRecord& record,
   figure.restitution = record.restitution;
   figure.limitRotation = record.desc.shape == ShapeKind::Circle ? record.desc.limitRotation : true;
   figure.collisionLayers = record.desc.collisionLayers;
-  figure.legacyPolygonHull = record.legacyPolygonHull;
   return figure;
 }
 
@@ -207,11 +212,10 @@ bool PhysicsWorld::attachFigureShapes(std::size_t figureIndex, b2BodyId bodyId) 
     }
   } else if (figure.shape == ShapeKind::Polygon) {
     PolygonBuild built;
-    if (!buildPolygonCollision(figure.vertices, figure.legacyPolygonHull, built)) {
+    if (!buildPolygonCollision(figure.vertices, built)) {
       return false;
     }
     figure.vertices = built.contour;
-    figure.legacyPolygonHull = false;
     for (const std::vector<Vec2>& part : built.parts) {
       b2Vec2 points[kMaxConvexPartVertices];
       for (std::size_t i = 0; i < part.size(); ++i) {
@@ -242,15 +246,25 @@ bool PhysicsWorld::attachFigureShapes(std::size_t figureIndex, b2BodyId bodyId) 
 }
 
 bool PhysicsWorld::bodyHasUnlockedCircle(std::uint32_t bodyId) const {
-  for (const FigureStaticDesc& figure : staticFigures_) {
-    if (figure.bodyId == bodyId && figure.shape == ShapeKind::Circle && !figure.limitRotation) {
+  for (std::uint32_t figureId : bodyFigureIds(bodyId)) {
+    const FigureStaticDesc* figure = findFigure(figureId);
+    if (figure && figure->shape == ShapeKind::Circle && !figure->limitRotation) {
       return true;
     }
   }
   return false;
 }
 
-bool PhysicsWorld::setFigureMaterial(std::uint32_t figureId, const MaterialPatch& patch, bool& changed) {
+bool PhysicsWorld::bodyAllowsFastRotation(std::uint32_t bodyId) const {
+  const std::vector<std::uint32_t>& ids = bodyFigureIds(bodyId);
+  if (ids.size() != 1) {
+    return false;
+  }
+  const FigureStaticDesc* figure = findFigure(ids.front());
+  return figure && figure->shape == ShapeKind::Circle && !figure->limitRotation;
+}
+
+bool PhysicsWorld::setFigureMaterial(std::uint32_t figureId, const MaterialPatch& patch, bool& changed, bool updateMass) {
   changed = false;
   const auto it = impl_->figureToIndex.find(figureId);
   if (it == impl_->figureToIndex.end() || it->second >= staticFigures_.size() || it->second >= impl_->figureShapes.size()) {
@@ -275,7 +289,9 @@ bool PhysicsWorld::setFigureMaterial(std::uint32_t figureId, const MaterialPatch
     for (const b2ShapeId shapeId : impl_->figureShapes[it->second]) {
       b2Shape_SetDensity(shapeId, patch.density, false);
     }
-    b2Body_UpdateMassFromShapes(bodyId);
+    if (updateMass) {
+      b2Body_UpdateMassFromShapes(bodyId);
+    }
     figure.density = patch.density;
     changed = true;
   }
@@ -361,7 +377,7 @@ bool PhysicsWorld::setFigureCircle(std::uint32_t figureId, const CirclePatch& pa
     b2Body_SetLinearVelocity(bodyId, velocity);
     b2Body_SetAngularVelocity(bodyId, omega);
     figure.radius = patch.radius;
-    recaptureBodyTransmissions(figure.bodyId, true);
+    recaptureFigureBelts(figure.id);
     changed = true;
   }
   if (patch.hasLimitRotation && figureCount(figure.bodyId) == 1 && figure.limitRotation != patch.limitRotation) {
@@ -432,18 +448,24 @@ bool PhysicsWorld::scaleBodyMass(std::uint32_t bodyId, float mass, bool& changed
     return true;
   }
   const float scale = mass / current;
-  for (std::size_t i = 0; i < staticFigures_.size(); ++i) {
-    if (staticFigures_[i].bodyId != bodyId) {
-      continue;
+  bool densityChanged = false;
+  for (std::uint32_t figureId : bodyFigureIds(bodyId)) {
+    const FigureStaticDesc* figure = findFigure(figureId);
+    if (!figure) {
+      return false;
     }
     MaterialPatch patch;
     patch.hasDensity = true;
-    patch.density = staticFigures_[i].density * scale;
+    patch.density = figure->density * scale;
     bool figureChanged = false;
-    if (!setFigureMaterial(staticFigures_[i].id, patch, figureChanged)) {
+    if (!setFigureMaterial(figureId, patch, figureChanged, false)) {
       return false;
     }
+    densityChanged = densityChanged || figureChanged;
     changed = changed || figureChanged;
+  }
+  if (densityChanged) {
+    b2Body_UpdateMassFromShapes(impl_->bodies[it->second]);
   }
   return true;
 }
@@ -469,6 +491,8 @@ bool PhysicsWorld::mergeBodies(const std::vector<std::uint32_t>& bodyIds, std::u
     return false;
   }
 
+  publishTransmissionPhases();
+  updateAngleTracks(false);
   SceneCapture capture;
   captureScene(capture);
   std::unordered_map<std::uint32_t, const SceneBodyRecord*> records;
@@ -534,6 +558,21 @@ bool PhysicsWorld::mergeBodies(const std::vector<std::uint32_t>& bodyIds, std::u
     primaryId = beltBody;
     primary = records[primaryId];
   }
+
+  std::unordered_map<std::uint32_t, double> oldAngles;
+  for (const SceneBodyRecord& body : capture.bodies) {
+    oldAngles[body.desc.id] = continuousAngle(body.desc.id);
+  }
+  const bool primaryWasFast = bodyAllowsFastRotation(primaryId);
+  const std::uint32_t savedNextBody = nextBodyId_;
+  const std::uint32_t savedNextFigure = nextFigureId_;
+  const std::uint32_t savedNextJoint = nextJointId_;
+  auto rollbackMerge = [&]() {
+    if (!loadScene(capture)) {
+      error = "Не удалось восстановить сцену после ошибки объединения.";
+    }
+    restoreIdCounters(savedNextBody, savedNextFigure, savedNextJoint);
+  };
 
   const auto primaryIt = impl_->idToIndex.find(primaryId);
   if (primaryIt == impl_->idToIndex.end() || primaryIt->second >= impl_->bodies.size()) {
@@ -613,6 +652,31 @@ bool PhysicsWorld::mergeBodies(const std::vector<std::uint32_t>& bodyIds, std::u
     return false;
   }
 
+  std::vector<JointRecord> previewJoints;
+  for (JointRecord joint : capture.joints) {
+    const bool aSel = unique.find(joint.bodyA) != unique.end();
+    const bool bSel = unique.find(joint.bodyB) != unique.end();
+    if (aSel && bSel) {
+      continue;
+    }
+    auto remapPreview = [&](std::uint32_t& body, std::uint32_t& figure) {
+      if (!unique.count(body)) {
+        return;
+      }
+      const SceneBodyRecord* record = records[body];
+      if (figure == 0) {
+        figure = record->figures.empty() ? 0 : record->figures.front().id;
+      }
+      body = primaryId;
+    };
+    remapPreview(joint.bodyA, joint.figureA);
+    remapPreview(joint.bodyB, joint.figureB);
+    previewJoints.push_back(joint);
+  }
+  if (!remappedTransmissionsValid(previewJoints, error)) {
+    return false;
+  }
+
   if (drag_.active && unique.find(drag_.bodyId) != unique.end()) {
     pointerUp();
   }
@@ -639,26 +703,24 @@ bool PhysicsWorld::mergeBodies(const std::vector<std::uint32_t>& bodyIds, std::u
   int shapeTotal = 0;
   for (const PreparedFigure& item : prepared) {
     FigureStaticDesc figure = item.figure;
-    if (figure.id == 0) {
-      figure.id = allocateFigureId();
+    if (figure.id == 0 || impl_->figureToIndex.find(figure.id) != impl_->figureToIndex.end()) {
+      error = "Некорректный id фигуры при объединении.";
+      rollbackMerge();
+      return false;
     }
     staticFigures_.push_back(figure);
     impl_->figureShapes.emplace_back();
-    rebuildFigureIndex();
+    indexFigure(staticFigures_.size() - 1);
     if (!attachFigureShapes(staticFigures_.size() - 1, primaryHandle)) {
       error = "Не удалось создать фигуры составного тела.";
-      if (!loadScene(capture)) {
-        error = "Не удалось восстановить сцену после ошибки объединения.";
-      }
+      rollbackMerge();
       return false;
     }
     shapeTotal += static_cast<int>(impl_->figureShapes.back().size());
   }
   if (shapeTotal > kMaxCollisionShapesPerBody) {
     error = "Слишком много частей столкновения.";
-    if (!loadScene(capture)) {
-      error = "Не удалось восстановить сцену после ошибки объединения.";
-    }
+    rollbackMerge();
     return false;
   }
 
@@ -683,14 +745,20 @@ bool PhysicsWorld::mergeBodies(const std::vector<std::uint32_t>& bodyIds, std::u
   b2Body_SetLinearDamping(primaryHandle, primary->linearDamping);
 
   std::vector<JointRecord> keptJoints;
+  std::vector<std::uint32_t> affectedJoints;
   bool removedWelds = false;
   for (JointRecord joint : capture.joints) {
     const bool aSel = unique.find(joint.bodyA) != unique.end();
     const bool bSel = unique.find(joint.bodyB) != unique.end();
+    if (aSel || bSel) {
+      affectedJoints.push_back(joint.id);
+    }
     if (aSel && bSel) {
       removedWelds = removedWelds || joint.kind == JointKind::Weld;
       continue;
     }
+    const std::uint32_t oldBodyA = joint.bodyA;
+    const std::uint32_t oldBodyB = joint.bodyB;
     auto remapEnd = [&](std::uint32_t& body, std::uint32_t& figure, Vec2& local, float& localAngle) {
       if (!unique.count(body)) {
         return;
@@ -706,23 +774,45 @@ bool PhysicsWorld::mergeBodies(const std::vector<std::uint32_t>& bodyIds, std::u
     };
     remapEnd(joint.bodyA, joint.figureA, joint.localAnchorA, joint.localAngleA);
     remapEnd(joint.bodyB, joint.figureB, joint.localAnchorB, joint.localAngleB);
+    if (jointIsTransmission(joint.kind) && (oldBodyA != joint.bodyA || oldBodyB != joint.bodyB)) {
+      joint.phaseA = oldAngles[oldBodyA];
+      joint.phaseB = oldAngles[oldBodyB];
+    }
     keptJoints.push_back(joint);
   }
 
-  clearJoints();
+  for (std::uint32_t jointId : affectedJoints) {
+    destroyJoint(jointId);
+  }
   for (std::uint32_t id : bodyIds) {
     if (id != primaryId) {
       destroyBody(id);
     }
   }
-  joints_ = keptJoints;
-  rebuildJointIndex();
-  for (std::size_t i = 0; i < joints_.size(); ++i) {
-    if (!rebuildJointHandle(i) && !createNativeJoint(joints_[i])) {
-      error = "Не удалось перенести соединения.";
-      if (!loadScene(capture)) {
-        error = "Не удалось восстановить сцену после ошибки объединения.";
+  restoreAngleTrack(primaryId, oldAngles[primaryId]);
+  for (JointRecord& joint : keptJoints) {
+    const bool affected = unique.count(joint.bodyA) || unique.count(joint.bodyB) || joint.bodyA == primaryId || joint.bodyB == primaryId;
+    if (!affected) {
+      continue;
+    }
+    if (jointIsTransmission(joint.kind)) {
+      const double oldQA = joint.phaseA;
+      const double oldQB = joint.phaseB;
+      // phaseA/phaseB still hold the pre-merge continuous angles of the original endpoints.
+      std::uint32_t oldBodyA = joint.bodyA;
+      std::uint32_t oldBodyB = joint.bodyB;
+      for (const JointRecord& original : capture.joints) {
+        if (original.id == joint.id) {
+          oldBodyA = original.bodyA;
+          oldBodyB = original.bodyB;
+          break;
+        }
       }
+      retargetTransmission(joint, oldBodyA, oldBodyB, oldQA, oldQB);
+    }
+    if (restoreJoint(joint) == 0) {
+      error = "Не удалось перенести соединения.";
+      rollbackMerge();
       return false;
     }
   }
@@ -733,6 +823,15 @@ bool PhysicsWorld::mergeBodies(const std::vector<std::uint32_t>& bodyIds, std::u
   if (stillPrimary != impl_->idToIndex.end()) {
     staticBodies_[stillPrimary->second].limitRotation = true;
     syncPrimaryBodyDesc(stillPrimary->second);
+    if (primaryWasFast) {
+      const double kept = continuousAngle(primaryId);
+      if (!recreateBodyKeepingFigures(stillPrimary->second, true)) {
+        error = "Не удалось включить ограничение вращения составного тела.";
+        rollbackMerge();
+        return false;
+      }
+      restoreAngleTrack(primaryId, kept);
+    }
     if (unlocked) {
       error = "Ограничение вращения составного тела оставлено включённым.";
     }
@@ -749,6 +848,8 @@ bool PhysicsWorld::splitBody(std::uint32_t bodyId, std::vector<std::uint32_t>& c
     error = "Тело не найдено.";
     return false;
   }
+  publishTransmissionPhases();
+  updateAngleTracks(false);
   SceneCapture capture;
   captureScene(capture);
   const SceneBodyRecord* source = nullptr;
@@ -762,6 +863,21 @@ bool PhysicsWorld::splitBody(std::uint32_t bodyId, std::vector<std::uint32_t>& c
     error = "Разъединять можно только составное тело.";
     return false;
   }
+  const std::vector<FigureStaticDesc> sourceFigures = source->figures;
+  const double compoundAngle = continuousAngle(bodyId);
+  std::unordered_map<std::uint32_t, double> oldAngles;
+  for (const SceneBodyRecord& body : capture.bodies) {
+    oldAngles[body.desc.id] = continuousAngle(body.desc.id);
+  }
+  const std::uint32_t savedNextBody = nextBodyId_;
+  const std::uint32_t savedNextFigure = nextFigureId_;
+  const std::uint32_t savedNextJoint = nextJointId_;
+  auto rollbackSplit = [&]() {
+    if (!loadScene(capture)) {
+      error = "Не удалось восстановить сцену после ошибки разъединения.";
+    }
+    restoreIdCounters(savedNextBody, savedNextFigure, savedNextJoint);
+  };
   if (drag_.active && drag_.bodyId == bodyId) {
     pointerUp();
   }
@@ -774,9 +890,8 @@ bool PhysicsWorld::splitBody(std::uint32_t bodyId, std::vector<std::uint32_t>& c
   const float omega = b2Body_GetAngularVelocity(handle);
 
   std::vector<SceneBodyRecord> spawned;
-  std::unordered_map<std::uint32_t, std::uint32_t> figureToBody;
-  for (std::size_t i = 0; i < source->figures.size(); ++i) {
-    const FigureStaticDesc& figure = source->figures[i];
+  for (std::size_t i = 0; i < sourceFigures.size(); ++i) {
+    const FigureStaticDesc& figure = sourceFigures[i];
     SceneBodyRecord record;
     record.desc.id = i == 0 ? bodyId : 0;
     record.desc.kind = source->desc.kind;
@@ -824,10 +939,18 @@ bool PhysicsWorld::splitBody(std::uint32_t bodyId, std::vector<std::uint32_t>& c
     spawned.push_back(record);
   }
 
-  const std::vector<JointRecord> savedJoints = joints_;
-  clearJoints();
+  std::vector<JointRecord> savedJoints;
+  std::unordered_map<std::uint32_t, float> figureLocalAngle;
+  for (const FigureStaticDesc& figure : sourceFigures) {
+    figureLocalAngle[figure.id] = figure.localAngle;
+  }
+  for (const JointRecord& joint : joints_) {
+    if (joint.bodyA == bodyId || joint.bodyB == bodyId) {
+      savedJoints.push_back(joint);
+    }
+  }
   destroyBody(bodyId);
-  std::unordered_map<std::uint32_t, std::uint32_t> bodyRemap;
+  std::unordered_map<std::uint32_t, std::uint32_t> figureToBody;
   for (SceneBodyRecord& record : spawned) {
     const std::uint32_t keepFigure = record.figures.front().id;
     if (record.desc.id == 0) {
@@ -837,19 +960,27 @@ bool PhysicsWorld::splitBody(std::uint32_t bodyId, std::vector<std::uint32_t>& c
     record.figures.front().bodyId = record.desc.id;
     if (!addBody(record)) {
       error = "Не удалось восстановить фигуру после разъединения.";
-      if (!loadScene(capture)) {
-        error = "Не удалось восстановить сцену после ошибки разъединения.";
-      }
+      rollbackSplit();
       createdIds.clear();
       return false;
     }
     createdIds.push_back(record.desc.id);
     figureToBody[keepFigure] = record.desc.id;
-    bodyRemap[keepFigure] = record.desc.id;
+    const float localAngle = figureLocalAngle[keepFigure];
+    restoreAngleTrack(record.desc.id, compoundAngle + static_cast<double>(localAngle));
   }
 
-  joints_ = savedJoints;
-  for (JointRecord& joint : joints_) {
+  for (const auto& entry : oldAngles) {
+    if (entry.first != bodyId && impl_->idToIndex.find(entry.first) != impl_->idToIndex.end()) {
+      restoreAngleTrack(entry.first, entry.second);
+    }
+  }
+
+  for (JointRecord joint : savedJoints) {
+    const std::uint32_t oldBodyA = joint.bodyA;
+    const std::uint32_t oldBodyB = joint.bodyB;
+    const double oldQA = oldAngles[oldBodyA];
+    const double oldQB = oldAngles[oldBodyB];
     auto remap = [&](std::uint32_t& body, std::uint32_t figure, Vec2& local, float& localAngle) {
       if (body != bodyId) {
         return;
@@ -857,7 +988,7 @@ bool PhysicsWorld::splitBody(std::uint32_t bodyId, std::vector<std::uint32_t>& c
       const auto mapped = figureToBody.find(figure);
       const std::uint32_t nextBody = mapped == figureToBody.end() ? createdIds.front() : mapped->second;
       const FigureStaticDesc* fig = nullptr;
-      for (const FigureStaticDesc& item : source->figures) {
+      for (const FigureStaticDesc& item : sourceFigures) {
         if (item.id == figure) {
           fig = &item;
           break;
@@ -873,14 +1004,12 @@ bool PhysicsWorld::splitBody(std::uint32_t bodyId, std::vector<std::uint32_t>& c
     };
     remap(joint.bodyA, joint.figureA, joint.localAnchorA, joint.localAngleA);
     remap(joint.bodyB, joint.figureB, joint.localAnchorB, joint.localAngleB);
-  }
-  rebuildJointIndex();
-  for (std::size_t i = 0; i < joints_.size(); ++i) {
-    if (!rebuildJointHandle(i) && !createNativeJoint(joints_[i])) {
+    if (jointIsTransmission(joint.kind)) {
+      retargetTransmission(joint, oldBodyA, oldBodyB, oldQA, oldQB);
+    }
+    if (restoreJoint(joint) == 0) {
       error = "Не удалось перенести соединения после разъединения.";
-      if (!loadScene(capture)) {
-        error = "Не удалось восстановить сцену после ошибки разъединения.";
-      }
+      rollbackSplit();
       createdIds.clear();
       return false;
     }

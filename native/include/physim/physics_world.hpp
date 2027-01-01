@@ -92,9 +92,10 @@ class PhysicsWorld {
   const FigureStaticDesc* findFigure(std::uint32_t id) const;
   std::uint32_t figureBodyId(std::uint32_t figureId) const;
   int figureCount(std::uint32_t bodyId) const;
+  const std::vector<std::uint32_t>& bodyFigureIds(std::uint32_t bodyId) const;
   bool mergeBodies(const std::vector<std::uint32_t>& bodyIds, std::uint32_t primaryId, std::uint32_t& mergedId, std::string& error);
   bool splitBody(std::uint32_t bodyId, std::vector<std::uint32_t>& createdIds, std::string& error);
-  bool setFigureMaterial(std::uint32_t figureId, const MaterialPatch& patch, bool& changed);
+  bool setFigureMaterial(std::uint32_t figureId, const MaterialPatch& patch, bool& changed, bool updateMass = true);
   bool setFigureAppearance(std::uint32_t figureId, const AppearancePatch& patch, bool& changed);
   bool setFigureCircle(std::uint32_t figureId, const CirclePatch& patch, bool& changed);
   bool setFigureCollisionLayers(std::uint32_t figureId, const CollisionPatch& patch, bool& changed);
@@ -123,11 +124,20 @@ class PhysicsWorld {
   std::uint32_t allocateBodyId();
   std::uint32_t allocateFigureId();
   void rebuildFigureIndex();
+  void indexFigure(std::size_t figureIndex);
   void syncPrimaryBodyDesc(std::size_t bodyIndex);
   bool attachFigureShapes(std::size_t figureIndex, b2BodyId bodyId);
   void removeFiguresOfBody(std::uint32_t bodyId);
   FigureStaticDesc makeFigureFromBody(const SceneBodyRecord& record, std::uint32_t figureId) const;
   bool bodyHasUnlockedCircle(std::uint32_t bodyId) const;
+  bool bodyAllowsFastRotation(std::uint32_t bodyId) const;
+  bool validateLoadedScene(const SceneCapture& scene) const;
+  bool assignSpawnFigureIds(SceneBodyRecord& record);
+  void restoreIdCounters(std::uint32_t nextBody, std::uint32_t nextFigure, std::uint32_t nextJoint);
+  double continuousAngle(std::uint32_t bodyId);
+  void restoreAngleTrack(std::uint32_t bodyId, double continuous);
+  void retargetTransmission(JointRecord& joint, std::uint32_t oldBodyA, std::uint32_t oldBodyB, double oldQA, double oldQB);
+  bool remappedTransmissionsValid(const std::vector<JointRecord>& joints, std::string& error) const;
   void destroyWalls();
   void rebuildWalls();
   void ensureGround();
@@ -139,6 +149,7 @@ class PhysicsWorld {
   bool createNativeJoint(const JointRecord& record);
   bool rebuildJointHandle(std::size_t index);
   bool recreateCircleBody(std::size_t index, bool limitRotation);
+  bool recreateBodyKeepingFigures(std::size_t index, bool limitRotation);
   void followWorldJoints(const std::vector<std::uint32_t>& ids, const std::vector<float>& oldX, const std::vector<float>& oldY,
                          const std::vector<float>& oldAngle);
   bool syncNativeJoint(const JointRecord& record);
@@ -150,6 +161,7 @@ class PhysicsWorld {
   void followAuthoredRotation(std::uint32_t bodyId, float oldAngle, float newAngle);
   void recaptureJointPhase(JointRecord& joint);
   void recaptureBodyTransmissions(std::uint32_t bodyId, bool beltsOnly);
+  void recaptureFigureBelts(std::uint32_t figureId);
   void recaptureRotatedTransmissions(const std::vector<std::uint32_t>& ids, const std::vector<float>& oldAngles,
                                      const std::vector<float>& newAngles);
   void publishTransmissionPhases();

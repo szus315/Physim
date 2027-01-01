@@ -3509,7 +3509,7 @@ int main() {
       const std::vector<Vec2> farSquare = {{4000.0f, 4000.0f}, {4000.25f, 4000.0f}, {4000.25f, 4000.25f}, {4000.0f, 4000.25f}};
       PolygonBuild nearBuild;
       PolygonBuild farBuild;
-      if (!buildPolygonCollision(nearSquare, false, nearBuild) || !buildPolygonCollision(farSquare, false, farBuild)) {
+      if (!buildPolygonCollision(nearSquare, nearBuild) || !buildPolygonCollision(farSquare, farBuild)) {
         return fail("far polygon build");
       }
       if (std::fabs(nearBuild.area - farBuild.area) > 1.0e-5f || std::fabs(nearBuild.area - 0.0625f) > 1.0e-5f) {
@@ -3618,17 +3618,16 @@ int main() {
       return fail("world polygon spawn did not recenter");
     }
 
-    SceneBodyRecord legacy;
-    legacy.desc.shape = ShapeKind::Polygon;
-    legacy.desc.kind = BodyKind::Dynamic;
-    legacy.desc.vertices = {{0.0f, 0.0f}, {1.4f, 0.0f}, {1.4f, 0.4f}, {0.3f, 0.2f}, {0.0f, 0.8f}};
-    legacy.legacyPolygonHull = true;
-    legacy.x = 14.0f;
-    legacy.y = 2.0f;
-    legacy.density = 1.0f;
-    const std::uint32_t legacyId = shapes.spawnBody(legacy);
-    if (legacyId == 0 || shapes.collisionShapeCount(legacyId) != 1) {
-      return fail("legacy polygon hull");
+    SceneBodyRecord contourPoly;
+    contourPoly.desc.shape = ShapeKind::Polygon;
+    contourPoly.desc.kind = BodyKind::Dynamic;
+    contourPoly.desc.vertices = {{0.0f, 0.0f}, {1.4f, 0.0f}, {1.4f, 0.4f}, {0.3f, 0.2f}, {0.0f, 0.8f}};
+    contourPoly.x = 14.0f;
+    contourPoly.y = 2.0f;
+    contourPoly.density = 1.0f;
+    const std::uint32_t contourId = shapes.spawnBody(contourPoly);
+    if (contourId == 0 || shapes.collisionShapeCount(contourId) < 1) {
+      return fail("polygon contour spawn");
     }
 
     const std::uint32_t beforeInvalid = shapes.staticBodies().size();
@@ -4275,6 +4274,428 @@ int main() {
     std::string splitError;
     if (!belts.splitBody(1, splitIds, splitError) || belts.findJoint(beltId) == nullptr || splitIds.size() != 2) {
       return fail("belt survived split");
+    }
+  }
+
+  {
+    auto makeWorld = [](PhysicsWorld& world) {
+      SimulationParams local;
+      world.createEmpty(local);
+      world.configureWorld({-30.0f, -10.0f, 30.0f, 30.0f}, {});
+      world.setGravity(0.0f);
+    };
+    auto spawnCircle = [](PhysicsWorld& world, std::uint32_t id, float x, float y, float radius, bool limitRotation) {
+      SceneBodyRecord body;
+      body.desc.id = id;
+      body.desc.shape = ShapeKind::Circle;
+      body.desc.kind = BodyKind::Dynamic;
+      body.desc.radius = radius;
+      body.desc.limitRotation = limitRotation;
+      body.x = x;
+      body.y = y;
+      body.density = 1.0f;
+      return world.spawnBody(body);
+    };
+    auto spawnBox = [](PhysicsWorld& world, std::uint32_t id, float x, float y) {
+      SceneBodyRecord body;
+      body.desc.id = id;
+      body.desc.shape = ShapeKind::Box;
+      body.desc.kind = BodyKind::Dynamic;
+      body.desc.halfWidth = 0.25f;
+      body.desc.halfHeight = 0.2f;
+      body.x = x;
+      body.y = y;
+      body.density = 1.0f;
+      return world.spawnBody(body);
+    };
+    auto pin = [](PhysicsWorld& world, std::uint32_t bodyId, float x, float y) {
+      JointCreateDesc hinge;
+      hinge.kind = JointKind::Revolute;
+      hinge.bodyA = 0;
+      hinge.bodyB = bodyId;
+      hinge.anchorAx = x;
+      hinge.anchorAy = y;
+      hinge.anchorBx = x;
+      hinge.anchorBy = y;
+      return world.createJoint(hinge);
+    };
+    auto motor = [](PhysicsWorld& world, std::uint32_t jointId, float speed) {
+      JointPatch patch;
+      patch.hasEnableMotor = true;
+      patch.enableMotor = true;
+      patch.hasMotorSpeed = true;
+      patch.motorSpeed = speed;
+      patch.hasMaxMotorForce = true;
+      patch.maxMotorForce = 80.0f;
+      bool changed = false;
+      return world.setJointProperties(jointId, patch, changed);
+    };
+    auto bodyAngle = [](PhysicsWorld& world, std::uint32_t id) {
+      SceneCapture scene;
+      world.captureScene(scene);
+      for (const SceneBodyRecord& body : scene.bodies) {
+        if (body.desc.id == id) {
+          return body.angle;
+        }
+      }
+      return 0.0f;
+    };
+    auto bodyOmega = [](PhysicsWorld& world, std::uint32_t id) {
+      SceneCapture scene;
+      world.captureScene(scene);
+      for (const SceneBodyRecord& body : scene.bodies) {
+        if (body.desc.id == id) {
+          return body.omega;
+        }
+      }
+      return 0.0f;
+    };
+    auto unwrap = [](float previous, float current, double& phase) {
+      float delta = current - previous;
+      while (delta > 3.14159265f) {
+        delta -= 6.2831853f;
+      }
+      while (delta < -3.14159265f) {
+        delta += 6.2831853f;
+      }
+      phase += delta;
+    };
+    auto stepMany = [](PhysicsWorld& world, int steps) {
+      for (int i = 0; i < steps; ++i) {
+        world.step(1.0f / 320.0f, 4);
+      }
+    };
+
+    PhysicsWorld beltWorld;
+    makeWorld(beltWorld);
+    if (spawnCircle(beltWorld, 1, -2.0f, 4.0f, 0.4f, true) != 1 || spawnCircle(beltWorld, 2, 2.0f, 4.0f, 0.8f, true) != 2 ||
+        spawnBox(beltWorld, 3, -2.0f, 5.1f) != 3) {
+      return fail("phase merge spawn");
+    }
+    JointCreateDesc belt;
+    belt.kind = JointKind::Belt;
+    belt.bodyA = 1;
+    belt.bodyB = 2;
+    const std::uint32_t beltId = beltWorld.createJoint(belt);
+    JointPatch rigidBelt;
+    rigidBelt.hasRigidSync = true;
+    rigidBelt.rigidSync = true;
+    bool rigidChanged = false;
+    if (beltId == 0 || !beltWorld.setJointProperties(beltId, rigidBelt, rigidChanged)) {
+      return fail("phase merge rigid belt");
+    }
+    const std::uint32_t pinA = pin(beltWorld, 1, -2.0f, 4.0f);
+    pin(beltWorld, 2, 2.0f, 4.0f);
+    if (beltId == 0 || pinA == 0 || !motor(beltWorld, pinA, 10.0f)) {
+      return fail("phase merge drive");
+    }
+    beltWorld.setBodyTransform(2, 2.0f, 4.0f, 0.25f);
+    stepMany(beltWorld, 1600);
+    motor(beltWorld, pinA, -10.0f);
+    stepMany(beltWorld, 1600);
+    motor(beltWorld, pinA, 10.0f);
+    double phaseA = 0.0;
+    double phaseB = 0.0;
+    float prevA = bodyAngle(beltWorld, 1);
+    float prevB = bodyAngle(beltWorld, 2);
+    unwrap(prevA, prevA, phaseA);
+    unwrap(prevB, prevB, phaseB);
+    std::uint32_t merged = 0;
+    std::string mergeError;
+    if (!beltWorld.mergeBodies({1, 3}, 1, merged, mergeError) || merged != 1) {
+      return fail("phase merge keep primary");
+    }
+    for (int i = 0; i < 800; ++i) {
+      beltWorld.step(1.0f / 320.0f, 4);
+      const float nowA = bodyAngle(beltWorld, 1);
+      const float nowB = bodyAngle(beltWorld, 2);
+      unwrap(prevA, nowA, phaseA);
+      unwrap(prevB, nowB, phaseB);
+      prevA = nowA;
+      prevB = nowB;
+    }
+    const float omegaA = bodyOmega(beltWorld, 1);
+    const float omegaB = bodyOmega(beltWorld, 2);
+    if (!(std::fabs(phaseA) > 20.0) || std::fabs(0.4f * omegaA - 0.8f * omegaB) > 1.5f) {
+      return fail("belt phase lost after merge");
+    }
+    SceneCapture mid;
+    beltWorld.captureScene(mid);
+    PhysicsWorld reloaded;
+    makeWorld(reloaded);
+    if (!reloaded.loadScene(mid) || reloaded.findJoint(beltId) == nullptr) {
+      return fail("phase save load between merge and split");
+    }
+    std::vector<std::uint32_t> splitIds;
+    std::string splitError;
+    if (!beltWorld.splitBody(1, splitIds, splitError) || splitIds.size() != 2 || beltWorld.findJoint(beltId) == nullptr) {
+      return fail("phase split");
+    }
+    prevA = bodyAngle(beltWorld, 1);
+    prevB = bodyAngle(beltWorld, 2);
+    for (int i = 0; i < 800; ++i) {
+      beltWorld.step(1.0f / 320.0f, 4);
+      const float nowA = bodyAngle(beltWorld, 1);
+      const float nowB = bodyAngle(beltWorld, 2);
+      unwrap(prevA, nowA, phaseA);
+      unwrap(prevB, nowB, phaseB);
+      prevA = nowA;
+      prevB = nowB;
+    }
+    if (std::fabs(0.4f * bodyOmega(beltWorld, 1) - 0.8f * bodyOmega(beltWorld, 2)) > 1.5f) {
+      return fail("belt ratio lost after split");
+    }
+
+    PhysicsWorld newIdWorld;
+    makeWorld(newIdWorld);
+    SceneBodyRecord compound;
+    compound.desc.id = 1;
+    compound.desc.kind = BodyKind::Dynamic;
+    compound.desc.shape = ShapeKind::Box;
+    compound.x = -2.0f;
+    compound.y = 4.0f;
+    compound.density = 1.0f;
+    FigureStaticDesc boxFigure;
+    boxFigure.id = 11;
+    boxFigure.bodyId = 1;
+    boxFigure.shape = ShapeKind::Box;
+    boxFigure.halfWidth = 0.25f;
+    boxFigure.halfHeight = 0.2f;
+    boxFigure.density = 1.0f;
+    boxFigure.localX = 0.7f;
+    FigureStaticDesc pulleyFigure;
+    pulleyFigure.id = 12;
+    pulleyFigure.bodyId = 1;
+    pulleyFigure.shape = ShapeKind::Circle;
+    pulleyFigure.radius = 0.4f;
+    pulleyFigure.density = 1.0f;
+    compound.figures = {boxFigure, pulleyFigure};
+    if (newIdWorld.spawnBody(compound) != 1 || spawnCircle(newIdWorld, 2, 2.0f, 4.0f, 0.4f, true) != 2) {
+      return fail("phase new id spawn");
+    }
+    JointCreateDesc beltNew = belt;
+    beltNew.figureA = 12;
+    beltNew.figureB = 0;
+    const std::uint32_t newBelt = newIdWorld.createJoint(beltNew);
+    bool newRigidChanged = false;
+    if (newBelt == 0 || !newIdWorld.setJointProperties(newBelt, rigidBelt, newRigidChanged)) {
+      return fail("phase new id rigid belt");
+    }
+    const std::uint32_t newPin = pin(newIdWorld, 1, -2.0f, 4.0f);
+    pin(newIdWorld, 2, 2.0f, 4.0f);
+    if (newBelt == 0 || newPin == 0 || !motor(newIdWorld, newPin, 9.0f)) {
+      return fail("phase new id drive");
+    }
+    stepMany(newIdWorld, 2000);
+    std::vector<std::uint32_t> newSplit;
+    std::string newSplitError;
+    if (!newIdWorld.splitBody(1, newSplit, newSplitError) || newSplit.size() != 2) {
+      return fail("phase split new id");
+    }
+    const JointRecord* splitBelt = newIdWorld.findJoint(newBelt);
+    if (!splitBelt || splitBelt->bodyA == 1) {
+      return fail("split pulley did not receive a new body id");
+    }
+    stepMany(newIdWorld, 800);
+    if (std::fabs(bodyOmega(newIdWorld, splitBelt->bodyA) - bodyOmega(newIdWorld, splitBelt->bodyB)) > 1.5f) {
+      return fail("belt phase lost after split to a new body id");
+    }
+
+    PhysicsWorld coupleWorld;
+    makeWorld(coupleWorld);
+    if (spawnCircle(coupleWorld, 1, -2.0f, 4.0f, 0.35f, true) != 1 || spawnBox(coupleWorld, 2, 2.0f, 4.0f) != 2 ||
+        spawnBox(coupleWorld, 3, -2.0f, 5.0f) != 3) {
+      return fail("coupling merge spawn");
+    }
+    JointCreateDesc coupling;
+    coupling.kind = JointKind::Coupling;
+    coupling.bodyA = 1;
+    coupling.bodyB = 2;
+    const std::uint32_t couplingId = coupleWorld.createJoint(coupling);
+    bool coupleRigidChanged = false;
+    if (couplingId == 0 || !coupleWorld.setJointProperties(couplingId, rigidBelt, coupleRigidChanged)) {
+      return fail("coupling merge rigid");
+    }
+    const std::uint32_t couplePin = pin(coupleWorld, 1, -2.0f, 4.0f);
+    pin(coupleWorld, 2, 2.0f, 4.0f);
+    if (couplingId == 0 || couplePin == 0 || !motor(coupleWorld, couplePin, 8.0f)) {
+      return fail("coupling merge drive");
+    }
+    stepMany(coupleWorld, 2400);
+    std::uint32_t coupleMerged = 0;
+    std::string coupleError;
+    if (!coupleWorld.mergeBodies({1, 3}, 1, coupleMerged, coupleError)) {
+      return fail("coupling merge");
+    }
+    stepMany(coupleWorld, 800);
+    if (std::fabs(bodyOmega(coupleWorld, 1) - bodyOmega(coupleWorld, 2)) > 1.2f) {
+      return fail("coupling phase lost after merge");
+    }
+
+    PhysicsWorld pulleyWorld;
+    makeWorld(pulleyWorld);
+    SceneBodyRecord dual;
+    dual.desc.id = 1;
+    dual.desc.kind = BodyKind::Dynamic;
+    dual.desc.shape = ShapeKind::Circle;
+    dual.x = -2.0f;
+    dual.y = 4.0f;
+    dual.density = 1.0f;
+    FigureStaticDesc pulleySmall;
+    pulleySmall.id = 21;
+    pulleySmall.bodyId = 1;
+    pulleySmall.shape = ShapeKind::Circle;
+    pulleySmall.radius = 0.35f;
+    pulleySmall.density = 1.0f;
+    FigureStaticDesc pulleyLarge = pulleySmall;
+    pulleyLarge.id = 22;
+    pulleyLarge.radius = 0.7f;
+    dual.figures = {pulleySmall, pulleyLarge};
+    if (pulleyWorld.spawnBody(dual) != 1 || spawnCircle(pulleyWorld, 2, 2.0f, 4.0f, 0.35f, true) != 2 ||
+        spawnCircle(pulleyWorld, 3, 2.0f, 7.0f, 0.7f, true) != 3) {
+      return fail("concentric pulley spawn");
+    }
+    JointCreateDesc beltSmall;
+    beltSmall.kind = JointKind::Belt;
+    beltSmall.bodyA = 1;
+    beltSmall.bodyB = 2;
+    beltSmall.figureA = 21;
+    JointCreateDesc beltLarge = beltSmall;
+    beltLarge.bodyB = 3;
+    beltLarge.figureA = 22;
+    const std::uint32_t smallBelt = pulleyWorld.createJoint(beltSmall);
+    const std::uint32_t largeBelt = pulleyWorld.createJoint(beltLarge);
+    const JointRecord* largeBefore = pulleyWorld.findJoint(largeBelt);
+    const double largeTarget = largeBefore ? largeBefore->phaseTarget : 0.0;
+    CirclePatch radiusPatch;
+    radiusPatch.hasRadius = true;
+    radiusPatch.radius = 0.5f;
+    bool radiusChanged = false;
+    if (smallBelt == 0 || largeBelt == 0 || !pulleyWorld.setFigureCircle(21, radiusPatch, radiusChanged) || !radiusChanged) {
+      return fail("concentric radius edit");
+    }
+    const JointRecord* largeAfter = pulleyWorld.findJoint(largeBelt);
+    const JointRecord* smallAfter = pulleyWorld.findJoint(smallBelt);
+    if (!largeAfter || !smallAfter || std::fabs(largeAfter->phaseTarget - largeTarget) > 1.0e-9) {
+      return fail("independent pulley radius changed the other belt target");
+    }
+
+    PhysicsWorld dupWorld;
+    makeWorld(dupWorld);
+    if (spawnCircle(dupWorld, 1, -3.0f, 4.0f, 0.4f, true) != 1 || spawnCircle(dupWorld, 2, -1.0f, 4.0f, 0.4f, true) != 2 ||
+        spawnCircle(dupWorld, 3, 2.0f, 4.0f, 0.4f, true) != 3) {
+      return fail("duplicate merge spawn");
+    }
+    JointCreateDesc belt13 = belt;
+    belt13.bodyA = 1;
+    belt13.bodyB = 3;
+    JointCreateDesc belt23 = belt;
+    belt23.bodyA = 2;
+    belt23.bodyB = 3;
+    if (dupWorld.createJoint(belt13) == 0 || dupWorld.createJoint(belt23) == 0) {
+      return fail("duplicate merge belts");
+    }
+    std::uint32_t dupMerged = 0;
+    std::string dupError;
+    if (dupWorld.mergeBodies({1, 2}, 1, dupMerged, dupError) || dupWorld.staticBodies().size() != 3 || dupWorld.joints().size() != 2) {
+      return fail("duplicate transmission merge was not rejected");
+    }
+
+    PhysicsWorld limitWorld;
+    makeWorld(limitWorld);
+    if (spawnCircle(limitWorld, 1, 0.0f, 4.0f, 0.4f, false) != 1 || spawnBox(limitWorld, 2, 0.0f, 5.1f) != 2) {
+      return fail("limit merge spawn");
+    }
+    if (!limitWorld.setBodyVelocity(1, false, 0.0f, false, 0.0f, true, 2000.0f)) {
+      return fail("limit spin");
+    }
+    stepMany(limitWorld, 8);
+    const float fastOmega = std::fabs(bodyOmega(limitWorld, 1));
+    std::uint32_t limitMerged = 0;
+    std::string limitError;
+    if (!(fastOmega > 400.0f) || !limitWorld.mergeBodies({1, 2}, 1, limitMerged, limitError)) {
+      return fail("unlocked circle merge");
+    }
+    std::uint32_t keptCircleId = 0;
+    bool keptCircleLimited = true;
+    for (const FigureStaticDesc& figure : limitWorld.staticFigures()) {
+      if (figure.bodyId == 1 && figure.shape == ShapeKind::Circle) {
+        keptCircleId = figure.id;
+        keptCircleLimited = figure.limitRotation;
+      }
+    }
+    const BodyStaticDesc* compoundBody = limitWorld.findStaticBody(1);
+    if (keptCircleId == 0 || keptCircleLimited || !compoundBody || !compoundBody->limitRotation) {
+      return fail("compound limit flags");
+    }
+    stepMany(limitWorld, 8);
+    const float limitedOmega = std::fabs(bodyOmega(limitWorld, 1));
+    if (!(limitedOmega < fastOmega * 0.7f) || !(limitedOmega < 1200.0f)) {
+      return fail("compound rotation was not limited");
+    }
+    std::vector<std::uint32_t> limitSplit;
+    std::string limitSplitError;
+    if (!limitWorld.splitBody(1, limitSplit, limitSplitError)) {
+      return fail("limit split");
+    }
+    const FigureStaticDesc* restored = limitWorld.findFigure(keptCircleId);
+    if (!restored || restored->limitRotation) {
+      return fail("split did not restore circle limit flag");
+    }
+    const std::uint32_t restoredBodyId = restored->bodyId;
+    if (!limitWorld.setBodyVelocity(restoredBodyId, false, 0.0f, false, 0.0f, true, 2000.0f)) {
+      return fail("split spin");
+    }
+    stepMany(limitWorld, 8);
+    if (!(std::fabs(bodyOmega(limitWorld, restoredBodyId)) > 400.0f)) {
+      return fail("split circle stayed limited");
+    }
+
+    PhysicsWorld mapWorld;
+    makeWorld(mapWorld);
+    if (spawnCircle(mapWorld, 1, -2.0f, 3.0f, 0.3f, true) != 1 || spawnBox(mapWorld, 2, 0.0f, 3.0f) != 2 ||
+        spawnCircle(mapWorld, 3, 2.0f, 3.0f, 0.3f, true) != 3) {
+      return fail("mapping spawn");
+    }
+    if (mapWorld.figureCount(1) != 1 || mapWorld.figureCount(2) != 1 || mapWorld.bodyFigureIds(3).size() != 1) {
+      return fail("mapping after spawn");
+    }
+    const std::uint32_t doomedFigure = mapWorld.bodyFigureIds(2).front();
+    if (!mapWorld.destroyBody(2) || mapWorld.findFigure(doomedFigure) != nullptr || mapWorld.figureCount(1) != 1) {
+      return fail("mapping after destroy");
+    }
+    std::vector<std::uint32_t> cloned;
+    if (!mapWorld.cloneBodies({1}, 0.4f, 0.2f, cloned) || cloned.size() != 1 || mapWorld.figureCount(cloned.front()) != 1) {
+      return fail("mapping after clone");
+    }
+    if (spawnBox(mapWorld, 5, -2.0f, 4.2f) != 5) {
+      return fail("mapping merge box");
+    }
+    std::uint32_t mapMerged = 0;
+    std::string mapError;
+    if (!mapWorld.mergeBodies({1, 5}, 1, mapMerged, mapError) || mapWorld.figureCount(1) != 2) {
+      return fail("mapping after merge");
+    }
+    std::vector<std::uint32_t> mapSplit;
+    std::string mapSplitError;
+    if (!mapWorld.splitBody(1, mapSplit, mapSplitError) || mapSplit.size() != 2 || mapWorld.figureCount(mapSplit[0]) != 1 ||
+        mapWorld.figureCount(mapSplit[1]) != 1) {
+      return fail("mapping after split");
+    }
+    SceneCapture mapCapture;
+    mapWorld.captureScene(mapCapture);
+    PhysicsWorld mapLoaded;
+    makeWorld(mapLoaded);
+    if (!mapLoaded.loadScene(mapCapture) || mapLoaded.staticFigures().size() != mapWorld.staticFigures().size()) {
+      return fail("mapping after load");
+    }
+    SceneCapture broken = mapCapture;
+    if (!broken.bodies.empty()) {
+      broken.bodies.front().figures.clear();
+    }
+    const std::size_t beforeFail = mapLoaded.staticBodies().size();
+    if (mapLoaded.loadScene(broken) || mapLoaded.staticBodies().size() != beforeFail) {
+      return fail("invalid load mutated mapping");
     }
   }
 

@@ -116,7 +116,6 @@ struct FigureStaticDesc {
   float localX = 0.0f;
   float localY = 0.0f;
   float localAngle = 0.0f;
-  bool legacyPolygonHull = false;
 };
 
 struct BodyStaticDesc {

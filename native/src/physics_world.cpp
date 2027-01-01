@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace physim {
@@ -89,6 +90,7 @@ void PhysicsWorld::destroy() {
   impl_->bodies.clear();
   impl_->idToIndex.clear();
   impl_->figureToIndex.clear();
+  impl_->bodyFigureIds.clear();
   impl_->figureShapes.clear();
   impl_->groundBodyId = b2_nullBodyId;
   staticBodies_.clear();
@@ -112,6 +114,7 @@ void PhysicsWorld::clearBodies() {
   impl_->bodies.clear();
   impl_->idToIndex.clear();
   impl_->figureToIndex.clear();
+  impl_->bodyFigureIds.clear();
   impl_->figureShapes.clear();
   impl_->angleTracks.clear();
   staticBodies_.clear();
@@ -147,8 +150,8 @@ void PhysicsWorld::adoptScene(const DemoSceneResult& scene) {
       }
       impl_->figureShapes.back() = std::move(shapes);
     }
+    indexFigure(staticFigures_.size() - 1);
   }
-  rebuildFigureIndex();
   rebuildWalls();
 }
 
@@ -276,9 +279,10 @@ void PhysicsWorld::captureScene(SceneCapture& out) const {
         record.restitution = b2Shape_GetRestitution(shapeId);
       }
     }
-    for (const FigureStaticDesc& figure : staticFigures_) {
-      if (figure.bodyId == record.desc.id) {
-        record.figures.push_back(figure);
+    for (std::uint32_t figureId : bodyFigureIds(record.desc.id)) {
+      const FigureStaticDesc* figure = findFigure(figureId);
+      if (figure) {
+        record.figures.push_back(*figure);
       }
     }
     if (!record.figures.empty()) {
@@ -338,14 +342,16 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
     int shapes = 0;
     for (FigureStaticDesc figure : record.figures) {
       if (figure.id == 0 || impl_->figureToIndex.find(figure.id) != impl_->figureToIndex.end()) {
-        figure.id = allocateFigureId();
-      } else if (nextFigureId_ != 0 && figure.id >= nextFigureId_) {
+        destroyBody(record.desc.id);
+        return false;
+      }
+      if (nextFigureId_ != 0 && figure.id >= nextFigureId_) {
         nextFigureId_ = figure.id == 0xffffffffu ? 0 : figure.id + 1;
       }
       figure.bodyId = record.desc.id;
       staticFigures_.push_back(figure);
       impl_->figureShapes.emplace_back();
-      rebuildFigureIndex();
+      indexFigure(staticFigures_.size() - 1);
       if (!attachFigureShapes(staticFigures_.size() - 1, bodyId)) {
         destroyBody(record.desc.id);
         return false;
@@ -393,7 +399,7 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
     b2CreatePolygonShape(bodyId, &shapeDef, &box);
   } else {
     PolygonBuild built;
-    if (!buildPolygonCollision(record.desc.vertices, record.legacyPolygonHull, built)) {
+    if (!buildPolygonCollision(record.desc.vertices, built)) {
       b2DestroyBody(bodyId);
       return false;
     }
@@ -467,7 +473,7 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
     b2Shape_SetUserData(shapeId, reinterpret_cast<void*>(static_cast<uintptr_t>(figure.id)));
   }
   impl_->figureShapes.back() = std::move(shapes);
-  rebuildFigureIndex();
+  indexFigure(staticFigures_.size() - 1);
   return true;
 }
 
@@ -479,7 +485,11 @@ bool PhysicsWorld::loadScene(const SceneCapture& scene) {
       !std::isfinite(scene.bounds.maxY) || !(scene.bounds.minX < scene.bounds.maxX) || !(scene.bounds.minY < scene.bounds.maxY)) {
     return false;
   }
+  if (!validateLoadedScene(scene)) {
+    return false;
+  }
 
+  publishTransmissionPhases();
   SceneCapture live;
   captureScene(live);
   const std::uint32_t liveNextBody = nextBodyId_;
@@ -559,7 +569,7 @@ std::uint32_t PhysicsWorld::spawnBody(const SceneBodyRecord& record) {
   } else if (nextBodyId_ != 0 && spawned.desc.id >= nextBodyId_) {
     nextBodyId_ = spawned.desc.id == 0xffffffffu ? 0 : spawned.desc.id + 1;
   }
-  if (!addBody(spawned)) {
+  if (!assignSpawnFigureIds(spawned) || !addBody(spawned)) {
     return 0;
   }
   return spawned.desc.id;
@@ -737,18 +747,23 @@ bool PhysicsWorld::setBodyMaterial(std::uint32_t id, const MaterialPatch& patch,
   if (b2Body_GetShapes(bodyId, shapes.data(), shapeCount) <= 0) {
     return false;
   }
-  for (FigureStaticDesc& figure : staticFigures_) {
-    if (figure.bodyId != id) {
-      continue;
-    }
+  bool densityChanged = false;
+  for (std::uint32_t figureId : bodyFigureIds(id)) {
     bool figureChanged = false;
-    if (!setFigureMaterial(figure.id, patch, figureChanged)) {
+    if (!setFigureMaterial(figureId, patch, figureChanged, false)) {
       return false;
     }
+    densityChanged = densityChanged || (figureChanged && patch.hasDensity);
     changed = changed || figureChanged;
+  }
+  if (densityChanged) {
+    b2Body_UpdateMassFromShapes(bodyId);
   }
   if (changed) {
     b2Body_SetAwake(bodyId, true);
+    if (it->second < staticBodies_.size()) {
+      syncPrimaryBodyDesc(it->second);
+    }
   }
   return true;
 }
@@ -766,12 +781,9 @@ bool PhysicsWorld::setBodyAppearance(std::uint32_t id, const AppearancePatch& pa
   if (clipped.hasText && clipped.text.size() > 512) {
     clipped.text = clipped.text.substr(0, 512);
   }
-  for (const FigureStaticDesc& figure : staticFigures_) {
-    if (figure.bodyId != id) {
-      continue;
-    }
+  for (std::uint32_t figureId : bodyFigureIds(id)) {
     bool figureChanged = false;
-    if (!setFigureAppearance(figure.id, clipped, figureChanged)) {
+    if (!setFigureAppearance(figureId, clipped, figureChanged)) {
       return false;
     }
     changed = changed || figureChanged;
@@ -1070,6 +1082,98 @@ int PhysicsWorld::collisionShapeCount(std::uint32_t id) const {
     return 0;
   }
   return b2Body_GetShapeCount(impl_->bodies[it->second]);
+}
+
+bool PhysicsWorld::assignSpawnFigureIds(SceneBodyRecord& record) {
+  std::unordered_set<std::uint32_t> seen;
+  for (FigureStaticDesc& figure : record.figures) {
+    if (figure.id == 0) {
+      figure.id = allocateFigureId();
+      if (figure.id == 0) {
+        return false;
+      }
+    } else if (impl_->figureToIndex.find(figure.id) != impl_->figureToIndex.end() || seen.count(figure.id) != 0) {
+      return false;
+    } else if (nextFigureId_ != 0 && figure.id >= nextFigureId_) {
+      nextFigureId_ = figure.id == 0xffffffffu ? 0 : figure.id + 1;
+    }
+    seen.insert(figure.id);
+  }
+  return true;
+}
+
+void PhysicsWorld::restoreIdCounters(std::uint32_t nextBody, std::uint32_t nextFigure, std::uint32_t nextJoint) {
+  if (nextBody == 0 || nextBodyId_ == 0) {
+    nextBodyId_ = 0;
+  } else {
+    nextBodyId_ = std::max(nextBodyId_, nextBody);
+  }
+  if (nextFigure == 0 || nextFigureId_ == 0) {
+    nextFigureId_ = nextFigureId_ == 0 ? 0 : nextFigureId_;
+  } else if (nextFigureId_ != 0) {
+    nextFigureId_ = std::max(nextFigureId_, nextFigure);
+  }
+  if (nextJoint == 0 || nextJointId_ == 0) {
+    nextJointId_ = 0;
+  } else {
+    nextJointId_ = std::max(nextJointId_, nextJoint);
+  }
+}
+
+bool PhysicsWorld::validateLoadedScene(const SceneCapture& scene) const {
+  std::unordered_set<std::uint32_t> bodyIds;
+  std::unordered_set<std::uint32_t> figureIds;
+  std::unordered_map<std::uint32_t, std::uint32_t> figureOwner;
+  for (const SceneBodyRecord& body : scene.bodies) {
+    if (body.desc.id == 0 || !bodyIds.insert(body.desc.id).second || body.figures.empty() ||
+        body.figures.size() > static_cast<std::size_t>(kMaxFiguresPerBody)) {
+      return false;
+    }
+    if (!std::isfinite(body.x) || !std::isfinite(body.y) || !std::isfinite(body.angle) || !std::isfinite(body.vx) ||
+        !std::isfinite(body.vy) || !std::isfinite(body.omega)) {
+      return false;
+    }
+    for (const FigureStaticDesc& figure : body.figures) {
+      if (figure.id == 0 || !figureIds.insert(figure.id).second) {
+        return false;
+      }
+      if (figure.bodyId != 0 && figure.bodyId != body.desc.id) {
+        return false;
+      }
+      if (!std::isfinite(figure.localX) || !std::isfinite(figure.localY) || !std::isfinite(figure.localAngle) ||
+          !(figure.density > 0.0f) || !std::isfinite(figure.density) || !std::isfinite(figure.friction) || figure.friction < 0.0f ||
+          !std::isfinite(figure.restitution) || figure.restitution < 0.0f) {
+        return false;
+      }
+      figureOwner[figure.id] = body.desc.id;
+    }
+  }
+  for (const JointRecord& joint : scene.joints) {
+    if (joint.id == 0) {
+      return false;
+    }
+    if (joint.bodyA == 0) {
+      if (joint.figureA != 0) {
+        return false;
+      }
+    } else {
+      const auto owner = figureOwner.find(joint.figureA);
+      if (joint.figureA == 0 || owner == figureOwner.end() || owner->second != joint.bodyA || bodyIds.count(joint.bodyA) == 0) {
+        return false;
+      }
+    }
+    if (joint.bodyB == 0) {
+      if (joint.figureB != 0) {
+        return false;
+      }
+    } else {
+      const auto owner = figureOwner.find(joint.figureB);
+      if (joint.figureB == 0 || owner == figureOwner.end() || owner->second != joint.bodyB || bodyIds.count(joint.bodyB) == 0) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 std::uint32_t PhysicsWorld::contactCount() const {

@@ -1193,10 +1193,8 @@ void Simulation::publishPropertyUpdate(std::uint32_t id, const MaterialPatch* ma
                                        const CirclePatch* circle, const CollisionPatch* collision, bool asFigure) {
   if (!asFigure) {
     if (world_->findStaticBody(id) != nullptr) {
-      for (const FigureStaticDesc& figure : world_->staticFigures()) {
-        if (figure.bodyId == id) {
-          publishPropertyUpdate(figure.id, material, appearance, circle, collision, true);
-        }
+      for (std::uint32_t figureId : world_->bodyFigureIds(id)) {
+        publishPropertyUpdate(figureId, material, appearance, circle, collision, true);
       }
       return;
     }

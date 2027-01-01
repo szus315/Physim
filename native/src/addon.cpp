@@ -558,7 +558,6 @@ Napi::Object captureToJs(Napi::Env env, const physim::SceneCapture& capture) {
       figureItem.Set("localX", figure.localX);
       figureItem.Set("localY", figure.localY);
       figureItem.Set("localAngle", figure.localAngle);
-      figureItem.Set("legacyPolygonHull", figure.legacyPolygonHull);
       figures.Set(f, figureItem);
     }
     item.Set("figures", figures);
@@ -784,12 +783,14 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
       }
     }
     body.awake = boolField(item, "awake", true);
-    body.legacyPolygonHull = boolField(item, "legacyPolygonHull", false);
-    if (item.Has("figures") && !item.Get("figures").IsUndefined() && !item.Get("figures").IsNull()) {
-      if (!item.Get("figures").IsArray()) {
+    if (!item.Has("figures") || !item.Get("figures").IsArray()) {
+      return false;
+    }
+    {
+      const Napi::Array figures = item.Get("figures").As<Napi::Array>();
+      if (figures.Length() == 0) {
         return false;
       }
-      const Napi::Array figures = item.Get("figures").As<Napi::Array>();
       for (std::uint32_t f = 0; f < figures.Length(); ++f) {
         if (!figures.Get(f).IsObject()) {
           return false;
@@ -797,7 +798,7 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
         const Napi::Object figureItem = figures.Get(f).As<Napi::Object>();
         physim::FigureStaticDesc figure;
         std::uint32_t figureShape = 0;
-        if (!readUint32(figureItem.Get("id"), figure.id) || !readUint32(figureItem.Get("shape"), figureShape) || figureShape > 2) {
+        if (!readUint32(figureItem.Get("id"), figure.id) || figure.id == 0 || !readUint32(figureItem.Get("shape"), figureShape) || figureShape > 2) {
           return false;
         }
         figure.shape = static_cast<physim::ShapeKind>(figureShape);
@@ -838,7 +839,6 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
           }
           figure.collisionLayers = static_cast<std::uint16_t>(layers);
         }
-        figure.legacyPolygonHull = boolField(figureItem, "legacyPolygonHull", false);
         if (figureItem.Has("vertices") && figureItem.Get("vertices").IsArray()) {
           const Napi::Array vertices = figureItem.Get("vertices").As<Napi::Array>();
           for (std::uint32_t v = 0; v < vertices.Length(); ++v) {
@@ -878,10 +878,12 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
       if (!readUint32(item.Get("bodyA"), joint.bodyA) || !readUint32(item.Get("bodyB"), joint.bodyB)) {
         return false;
       }
-      if (item.Has("figureA") && !readUint32(item.Get("figureA"), joint.figureA)) {
+      if (!item.Has("figureA") || !readUint32(item.Get("figureA"), joint.figureA) || !item.Has("figureB") ||
+          !readUint32(item.Get("figureB"), joint.figureB)) {
         return false;
       }
-      if (item.Has("figureB") && !readUint32(item.Get("figureB"), joint.figureB)) {
+      if ((joint.bodyA == 0 && joint.figureA != 0) || (joint.bodyB == 0 && joint.figureB != 0) || (joint.bodyA != 0 && joint.figureA == 0) ||
+          (joint.bodyB != 0 && joint.figureB == 0)) {
         return false;
       }
       joint.collideConnected = boolField(item, "collideConnected", false);

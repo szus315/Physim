@@ -387,30 +387,6 @@ void mergeConvex(std::vector<std::vector<DVec2>>& parts) {
   }
 }
 
-bool legacyHullContour(const std::vector<Vec2>& input, std::vector<Vec2>& contour) {
-  if (input.size() < 3 || input.size() > 8) {
-    return false;
-  }
-  const DVec2 origin = chooseOrigin(input);
-  b2Vec2 points[8];
-  for (std::size_t i = 0; i < input.size(); ++i) {
-    if (!finitePoint(input[i])) {
-      return false;
-    }
-    const DVec2 local = toLocal(input[i], origin);
-    points[i] = {static_cast<float>(local.x), static_cast<float>(local.y)};
-  }
-  const b2Hull hull = b2ComputeHull(points, static_cast<int>(input.size()));
-  if (hull.count < 3 || !b2ValidateHull(&hull)) {
-    return false;
-  }
-  contour.clear();
-  for (int i = 0; i < hull.count; ++i) {
-    contour.push_back(toWorld({static_cast<double>(hull.points[i].x), static_cast<double>(hull.points[i].y)}, origin));
-  }
-  return true;
-}
-
 }  // namespace
 
 float polygonSignedArea(const std::vector<Vec2>& vertices) {
@@ -434,7 +410,7 @@ Vec2 polygonAreaCentroid(const std::vector<Vec2>& vertices) {
   return toWorld(areaCentroidLocal(local), origin);
 }
 
-bool buildPolygonCollision(const std::vector<Vec2>& input, bool legacyHull, PolygonBuild& out) {
+bool buildPolygonCollision(const std::vector<Vec2>& input, PolygonBuild& out) {
   out = {};
   if (input.size() < 3 || input.size() > static_cast<std::size_t>(kMaxPolygonVertices)) {
     return false;
@@ -446,18 +422,10 @@ bool buildPolygonCollision(const std::vector<Vec2>& input, bool legacyHull, Poly
   }
 
   std::vector<Vec2> contour = input;
-  if (legacyHull) {
-    if (!legacyHullContour(input, contour)) {
-      return false;
-    }
-  }
-
   const DVec2 origin = chooseOrigin(contour);
   std::vector<DVec2> local = toLocalContour(contour, origin);
-  if (!legacyHull) {
-    removeRedundant(local);
-    contour = toWorldContour(local, origin);
-  }
+  removeRedundant(local);
+  contour = toWorldContour(local, origin);
   if (local.size() < 3 || local.size() > static_cast<std::size_t>(kMaxPolygonVertices) || !edgesValid(local) || selfIntersects(local)) {
     return false;
   }

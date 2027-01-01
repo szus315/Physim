@@ -101,12 +101,7 @@ bool PhysicsWorld::cloneBodies(const std::vector<std::uint32_t>& bodyIds, float 
   std::unordered_map<std::uint32_t, std::uint32_t> figureRemap;
   for (std::uint32_t id : bodyIds) {
     const SceneBodyRecord* original = bodies[id];
-    std::vector<std::uint32_t> clonedFigures;
-    for (const FigureStaticDesc& figure : staticFigures_) {
-      if (figure.bodyId == remap[id]) {
-        clonedFigures.push_back(figure.id);
-      }
-    }
+    const std::vector<std::uint32_t>& clonedFigures = bodyFigureIds(remap[id]);
     if (clonedFigures.size() != original->figures.size()) {
       for (std::uint32_t created : createdIds) {
         destroyBody(created);
@@ -330,10 +325,12 @@ bool PhysicsWorld::convertBodiesShape(const std::vector<std::uint32_t>& ids, Sha
     }
     desc.density = density;
     desc.limitRotation = desc.shape == ShapeKind::Circle ? desc.limitRotation : true;
-    for (FigureStaticDesc& figure : staticFigures_) {
-      if (figure.bodyId != id) {
-        continue;
+    for (std::uint32_t figureId : bodyFigureIds(id)) {
+      const auto figureIt = impl_->figureToIndex.find(figureId);
+      if (figureIt == impl_->figureToIndex.end() || figureIt->second >= staticFigures_.size()) {
+        return false;
       }
+      FigureStaticDesc& figure = staticFigures_[figureIt->second];
       figure.shape = desc.shape;
       figure.radius = desc.radius;
       figure.halfWidth = desc.halfWidth;
@@ -507,6 +504,69 @@ bool PhysicsWorld::createJoints(const std::vector<JointCreateDesc>& descs, std::
   return true;
 }
 
+bool PhysicsWorld::recreateBodyKeepingFigures(std::size_t index, bool limitRotation) {
+  if (index >= staticBodies_.size() || index >= impl_->bodies.size()) {
+    return false;
+  }
+  publishTransmissionPhases();
+  SceneCapture capture;
+  captureScene(capture);
+  if (index >= capture.bodies.size()) {
+    return false;
+  }
+  const SceneBodyRecord original = capture.bodies[index];
+  SceneBodyRecord record = original;
+  record.desc.limitRotation = record.figures.size() > 1 ? true : (record.desc.shape == ShapeKind::Circle ? limitRotation : true);
+  const double keptAngle = continuousAngle(record.desc.id);
+  if (drag_.active && drag_.bodyId == record.desc.id) {
+    pointerUp();
+  }
+  const std::uint32_t id = record.desc.id;
+
+  auto placeBody = [&](const SceneBodyRecord& body) -> bool {
+    if (index >= impl_->bodies.size()) {
+      return false;
+    }
+    if (b2Body_IsValid(impl_->bodies[index])) {
+      b2DestroyBody(impl_->bodies[index]);
+    }
+    impl_->bodies[index] = b2_nullBodyId;
+    impl_->idToIndex.erase(id);
+    removeFiguresOfBody(id);
+    if (!addBody(body)) {
+      return false;
+    }
+    staticBodies_[index] = staticBodies_.back();
+    impl_->bodies[index] = impl_->bodies.back();
+    staticBodies_.pop_back();
+    impl_->bodies.pop_back();
+    rebuildIdIndex();
+    return true;
+  };
+
+  auto restoreJoints = [&]() -> bool {
+    bool restored = true;
+    for (std::size_t jointIndex = 0; jointIndex < joints_.size(); ++jointIndex) {
+      if (joints_[jointIndex].bodyA != id && joints_[jointIndex].bodyB != id) {
+        continue;
+      }
+      if (!rebuildJointHandle(jointIndex)) {
+        restored = false;
+      }
+    }
+    return restored;
+  };
+
+  if (placeBody(record) && restoreJoints()) {
+    restoreAngleTrack(id, keptAngle);
+    return true;
+  }
+  placeBody(original);
+  restoreJoints();
+  restoreAngleTrack(id, keptAngle);
+  return false;
+}
+
 bool PhysicsWorld::recreateCircleBody(std::size_t index, bool limitRotation) {
   if (index >= staticBodies_.size() || index >= impl_->bodies.size()) {
     return false;
@@ -519,7 +579,7 @@ bool PhysicsWorld::recreateCircleBody(std::size_t index, bool limitRotation) {
   const SceneBodyRecord original = capture.bodies[index];
   SceneBodyRecord record = original;
   record.desc.limitRotation = record.desc.shape == ShapeKind::Circle ? limitRotation : true;
-  if (!record.figures.empty()) {
+  if (record.figures.size() == 1) {
     record.figures.front().limitRotation = record.desc.limitRotation;
   }
   if (drag_.active && drag_.bodyId == record.desc.id) {
@@ -572,10 +632,9 @@ bool PhysicsWorld::recreateCircleBody(std::size_t index, bool limitRotation) {
 bool PhysicsWorld::setBodyCircle(std::uint32_t id, const CirclePatch& patch, bool& changed) {
   changed = false;
   if (figureCount(id) == 1) {
-    for (const FigureStaticDesc& figure : staticFigures_) {
-      if (figure.bodyId == id) {
-        return setFigureCircle(figure.id, patch, changed);
-      }
+    const std::vector<std::uint32_t>& ids = bodyFigureIds(id);
+    if (!ids.empty()) {
+      return setFigureCircle(ids.front(), patch, changed);
     }
   }
   if (!patch.hasRadius && !patch.hasLimitRotation) {
@@ -639,12 +698,9 @@ bool PhysicsWorld::setBodyCollisionLayers(std::uint32_t id, const CollisionPatch
   if (it == impl_->idToIndex.end() || it->second >= staticBodies_.size() || it->second >= impl_->bodies.size()) {
     return false;
   }
-  for (const FigureStaticDesc& figure : staticFigures_) {
-    if (figure.bodyId != id) {
-      continue;
-    }
+  for (std::uint32_t figureId : bodyFigureIds(id)) {
     bool figureChanged = false;
-    if (!setFigureCollisionLayers(figure.id, patch, figureChanged)) {
+    if (!setFigureCollisionLayers(figureId, patch, figureChanged)) {
       return false;
     }
     changed = changed || figureChanged;

@@ -19,7 +19,7 @@ struct PolygonBuild {
   float area = 0.0f;
 };
 
-bool buildPolygonCollision(const std::vector<Vec2>& input, bool legacyHull, PolygonBuild& out);
+bool buildPolygonCollision(const std::vector<Vec2>& input, PolygonBuild& out);
 bool recenterPolygon(PolygonBuild& build);
 float polygonSignedArea(const std::vector<Vec2>& vertices);
 Vec2 polygonAreaCentroid(const std::vector<Vec2>& vertices);

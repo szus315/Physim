@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -992,17 +993,18 @@ const FigureStaticDesc* PhysicsWorld::pulleyFigure(std::uint32_t bodyId, std::ui
     return figure;
   }
   const FigureStaticDesc* found = nullptr;
-  for (const FigureStaticDesc& figure : staticFigures_) {
-    if (figure.bodyId != bodyId || figure.shape != ShapeKind::Circle) {
+  for (std::uint32_t id : bodyFigureIds(bodyId)) {
+    const FigureStaticDesc* figure = findFigure(id);
+    if (!figure || figure->shape != ShapeKind::Circle) {
       continue;
     }
-    if (std::hypot(figure.localX, figure.localY) > kBeltCenterTolerance) {
+    if (std::hypot(figure->localX, figure->localY) > kBeltCenterTolerance) {
       continue;
     }
     if (found) {
       return nullptr;
     }
-    found = &figure;
+    found = figure;
   }
   return found;
 }
@@ -1025,12 +1027,8 @@ std::uint32_t PhysicsWorld::resolveJointFigure(std::uint32_t bodyId, std::uint32
     const FigureStaticDesc* pulley = pulleyFigure(bodyId, 0);
     return pulley ? pulley->id : 0;
   }
-  for (const FigureStaticDesc& figure : staticFigures_) {
-    if (figure.bodyId == bodyId) {
-      return figure.id;
-    }
-  }
-  return 0;
+  const std::vector<std::uint32_t>& ids = bodyFigureIds(bodyId);
+  return ids.empty() ? 0 : ids.front();
 }
 
 bool PhysicsWorld::transmissionBodiesValid(const JointRecord& record) const {
@@ -1218,6 +1216,179 @@ void PhysicsWorld::recaptureBodyTransmissions(std::uint32_t bodyId, bool beltsOn
     }
     recaptureJointPhase(joint);
   }
+}
+
+void PhysicsWorld::recaptureFigureBelts(std::uint32_t figureId) {
+  for (JointRecord& joint : joints_) {
+    if (joint.kind != JointKind::Belt) {
+      continue;
+    }
+    if (joint.figureA == figureId || joint.figureB == figureId) {
+      recaptureJointPhase(joint);
+    }
+  }
+}
+
+double PhysicsWorld::continuousAngle(std::uint32_t bodyId) {
+  ensureAngleTrack(bodyId);
+  const auto it = impl_->angleTracks.find(bodyId);
+  if (it != impl_->angleTracks.end() && it->second.ready) {
+    return it->second.continuous;
+  }
+  const auto bodyIt = impl_->idToIndex.find(bodyId);
+  if (bodyIt == impl_->idToIndex.end() || bodyIt->second >= impl_->bodies.size() || !b2Body_IsValid(impl_->bodies[bodyIt->second])) {
+    return 0.0;
+  }
+  return b2Rot_GetAngle(b2Body_GetRotation(impl_->bodies[bodyIt->second]));
+}
+
+void PhysicsWorld::restoreAngleTrack(std::uint32_t bodyId, double continuous) {
+  const auto bodyIt = impl_->idToIndex.find(bodyId);
+  if (bodyIt == impl_->idToIndex.end() || bodyIt->second >= impl_->bodies.size() || !b2Body_IsValid(impl_->bodies[bodyIt->second])) {
+    return;
+  }
+  Impl::AngleTrack& track = impl_->angleTracks[bodyId];
+  track.continuous = continuous;
+  track.wrapped = b2Rot_GetAngle(b2Body_GetRotation(impl_->bodies[bodyIt->second]));
+  track.ready = true;
+}
+
+bool PhysicsWorld::remappedTransmissionsValid(const std::vector<JointRecord>& joints, std::string& error) const {
+  error.clear();
+  for (std::size_t i = 0; i < joints.size(); ++i) {
+    const JointRecord& joint = joints[i];
+    if (joint.bodyA != 0 && joint.bodyA == joint.bodyB) {
+      error = "После объединения соединение связало тело с самим собой.";
+      return false;
+    }
+    if (!jointIsTransmission(joint.kind)) {
+      continue;
+    }
+    if (joint.bodyA == 0 || joint.bodyB == 0 || joint.bodyA == joint.bodyB) {
+      error = "После объединения передача стала недопустимой.";
+      return false;
+    }
+    const FigureStaticDesc* figureA = findFigure(joint.figureA);
+    const FigureStaticDesc* figureB = findFigure(joint.figureB);
+    if (!figureA || !figureB) {
+      error = "После объединения передача потеряла фигуру.";
+      return false;
+    }
+    if (joint.kind == JointKind::Belt) {
+      if (figureA->shape != ShapeKind::Circle || figureB->shape != ShapeKind::Circle) {
+        error = "После объединения ремень потерял шкив.";
+        return false;
+      }
+    }
+    for (std::size_t j = i + 1; j < joints.size(); ++j) {
+      const JointRecord& other = joints[j];
+      if (other.kind != joint.kind || !jointIsTransmission(other.kind)) {
+        continue;
+      }
+      if ((other.bodyA == joint.bodyA && other.bodyB == joint.bodyB) || (other.bodyA == joint.bodyB && other.bodyB == joint.bodyA)) {
+        error = "После объединения появился дубликат передачи.";
+        return false;
+      }
+    }
+  }
+
+  auto radiusOf = [&](const JointRecord& joint, bool first, float& radius) -> bool {
+    if (joint.kind == JointKind::Coupling) {
+      radius = 1.0f;
+      return true;
+    }
+    const FigureStaticDesc* figure = findFigure(first ? joint.figureA : joint.figureB);
+    if (!figure || !(figure->radius > 0.0f) || !std::isfinite(figure->radius)) {
+      return false;
+    }
+    radius = figure->radius;
+    return true;
+  };
+
+  for (const JointRecord& candidate : joints) {
+    if (!candidate.rigidSync || !jointIsTransmission(candidate.kind)) {
+      continue;
+    }
+    float radiusA = 1.0f;
+    float radiusB = 1.0f;
+    if (!radiusOf(candidate, true, radiusA) || !radiusOf(candidate, false, radiusB) || !(radiusA > 0.0f)) {
+      error = "После объединения жёсткая передача стала недопустимой.";
+      return false;
+    }
+    std::unordered_map<std::uint32_t, double> ratio;
+    ratio[candidate.bodyA] = 1.0;
+    std::vector<std::uint32_t> queue{candidate.bodyA};
+    auto link = [&](const JointRecord& joint) {
+      if (!joint.rigidSync || !jointIsTransmission(joint.kind)) {
+        return true;
+      }
+      float rA = 1.0f;
+      float rB = 1.0f;
+      if (!radiusOf(joint, true, rA) || !radiusOf(joint, false, rB) || !(rA > 0.0f)) {
+        return false;
+      }
+      const bool haveA = ratio.find(joint.bodyA) != ratio.end();
+      const bool haveB = ratio.find(joint.bodyB) != ratio.end();
+      if (!haveA && !haveB) {
+        return true;
+      }
+      if (haveA && !haveB) {
+        ratio[joint.bodyB] = ratio[joint.bodyA] * static_cast<double>(rA) / static_cast<double>(rB);
+        queue.push_back(joint.bodyB);
+        return true;
+      }
+      if (!haveA && haveB) {
+        ratio[joint.bodyA] = ratio[joint.bodyB] * static_cast<double>(rB) / static_cast<double>(rA);
+        queue.push_back(joint.bodyA);
+        return true;
+      }
+      const double expected = ratio[joint.bodyA] * static_cast<double>(rA) / static_cast<double>(rB);
+      return std::fabs(expected - ratio[joint.bodyB]) <= 1.0e-4 * std::max(1.0, std::fabs(expected));
+    };
+    if (!link(candidate)) {
+      error = "После объединения жёсткая цепь передач стала противоречивой.";
+      return false;
+    }
+    for (std::size_t cursor = 0; cursor < queue.size(); ++cursor) {
+      const std::uint32_t body = queue[cursor];
+      for (const JointRecord& joint : joints) {
+        if (joint.id == candidate.id || !joint.rigidSync || !jointIsTransmission(joint.kind)) {
+          continue;
+        }
+        if (joint.bodyA != body && joint.bodyB != body) {
+          continue;
+        }
+        if (!link(joint)) {
+          error = "После объединения жёсткая цепь передач стала противоречивой.";
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+void PhysicsWorld::retargetTransmission(JointRecord& joint, std::uint32_t oldBodyA, std::uint32_t oldBodyB, double oldQA, double oldQB) {
+  if (!jointIsTransmission(joint.kind)) {
+    return;
+  }
+  float radiusA = 1.0f;
+  float radiusB = 1.0f;
+  if (!transmissionRadii(joint, radiusA, radiusB)) {
+    return;
+  }
+  const double newQA = continuousAngle(joint.bodyA);
+  const double newQB = continuousAngle(joint.bodyB);
+  if (joint.bodyA == oldBodyA && joint.bodyB == oldBodyB) {
+    joint.phaseA = newQA;
+    joint.phaseB = newQB;
+    joint.phaseStored = true;
+    return;
+  }
+  joint.phaseTarget += static_cast<double>(radiusA) * (newQA - oldQA) - static_cast<double>(radiusB) * (newQB - oldQB);
+  joint.phaseA = newQA;
+  joint.phaseB = newQB;
+  joint.phaseStored = true;
 }
 
 void PhysicsWorld::recaptureRotatedTransmissions(

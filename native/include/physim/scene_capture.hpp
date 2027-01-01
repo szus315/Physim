@@ -25,7 +25,6 @@ struct SceneBodyRecord {
   float angularDamping = 0.0f;
   bool awake = true;
   bool polygonWorldVertices = false;
-  bool legacyPolygonHull = false;
   std::vector<FigureStaticDesc> figures;
 };
 
