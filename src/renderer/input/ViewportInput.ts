@@ -210,7 +210,7 @@ export class ViewportInput {
         target.tagName === 'SELECT' ||
         target.tagName === 'TEXTAREA' ||
         target.isContentEditable ||
-        Boolean(target.closest('.cm-editor, .scripts-panel')));
+        Boolean(target.closest('.cm-editor, .scripts-panel, .scripts-menu, .scripts-form, .float-dialog[data-window-id="scripts"]')));
     if (typing) {
       return;
     }

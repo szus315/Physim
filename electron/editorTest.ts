@@ -2737,30 +2737,85 @@ export async function runEditorTest(
         await new Promise((resolve) => setTimeout(resolve, 80));
         const dialog = document.querySelector('.float-dialog[data-window-id="scripts"]');
         if (!(dialog instanceof HTMLElement)) return { error: 'scripts dialog missing' };
-        const create = [...dialog.querySelectorAll('button')].find((item) => item.textContent === 'Создать');
+        const empty = dialog.querySelector('.scripts-empty');
+        if (!empty) return { error: 'scripts empty state missing' };
+        const create = dialog.querySelector('button[title="Создать скрипт"]');
         if (!(create instanceof HTMLElement)) return { error: 'create script missing' };
         create.click();
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const submit = [...dialog.querySelectorAll('.scripts-form button')].find((item) => item.textContent === 'Создать');
+        if (!(submit instanceof HTMLElement)) return { error: 'create script form missing' };
+        submit.click();
         await new Promise((resolve) => setTimeout(resolve, 120));
         const apply = [...dialog.querySelectorAll('button')].find((item) => item.textContent === 'Применить');
         if (!(apply instanceof HTMLElement)) return { error: 'apply missing' };
         const editor = dialog.querySelector('.cm-editor');
         if (!editor) return { error: 'codemirror missing' };
+        const gutter = dialog.querySelector('.cm-gutters');
+        if (!(gutter instanceof HTMLElement)) return { error: 'codemirror gutter missing' };
+        const gutterBg = getComputedStyle(gutter).backgroundColor;
+        if (gutterBg === 'rgb(255, 255, 255)' || gutterBg === 'rgba(0, 0, 0, 0)') {
+          return { error: 'codemirror gutter is not dark' };
+        }
         const filter = dialog.querySelector('.scripts-catalog select');
         if (!(filter instanceof HTMLSelectElement)) return { error: 'script filter missing' };
         filter.value = 'figure';
         filter.dispatchEvent(new Event('change', { bubbles: true }));
         await new Promise((resolve) => setTimeout(resolve, 40));
+        filter.value = 'all';
+        filter.dispatchEvent(new Event('change', { bubbles: true }));
+        const search = dialog.querySelector('.scripts-search input');
+        if (!(search instanceof HTMLInputElement)) return { error: 'script search missing' };
         const state = await window.physim.getScriptState();
         if (!state.catalog.scripts.length) return { error: 'script catalog empty after create' };
+        const created = state.catalog.scripts[0];
+        search.value = created.name;
+        search.dispatchEvent(new Event('input', { bubbles: true }));
+        const maximize = dialog.querySelector('button[title="Развернуть"]');
+        if (!(maximize instanceof HTMLElement)) return { error: 'scripts maximize missing' };
+        maximize.click();
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        if (dialog.getAttribute('data-maximized') !== '1') return { error: 'scripts dialog did not maximize' };
+        dialog.querySelector('button[title="Восстановить"]')?.click();
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        if (dialog.getAttribute('data-maximized') === '1') return { error: 'scripts dialog did not restore' };
         const cameraAfter = window.physimDebug?.camera?.() ?? cameraBefore;
         if (cameraBefore && cameraAfter && (Math.abs(cameraAfter.x - cameraBefore.x) > 1e-4 || Math.abs(cameraAfter.y - cameraBefore.y) > 1e-4 || Math.abs(cameraAfter.pixelsPerMeter - cameraBefore.pixelsPerMeter) > 1e-4)) {
           return { error: 'scripts editor moved the camera' };
         }
         const consoles = [...dialog.querySelectorAll('button')].map((item) => item.textContent);
-        if (!consoles.includes('Консоль') || !consoles.includes('Проблемы') || !consoles.includes('Global')) {
+        if (!consoles.includes('Консоль') || !consoles.some((item) => (item || '').startsWith('Проблемы')) || !consoles.includes('Global')) {
           return { error: 'script bottom panels missing' };
         }
+        const current = await window.physim.getScriptState();
+        const sceneId = current.catalog.nextScriptId || 1;
+        const sceneScript = { id: sceneId, name: 'scene.js', ownerKind: 'scene', source: 'function onStart(scene, state) {\\n}\\n' };
+        const applied = await window.physim.applyScriptCatalog({
+          nextScriptId: sceneId + 1,
+          scripts: [...current.catalog.scripts, sceneScript],
+          bindings: [...current.catalog.bindings.filter((binding) => !(binding.ownerKind === 'scene' && binding.ownerId === 0)), { ownerKind: 'scene', ownerId: 0, scriptId: sceneId, enabled: true }],
+        }, current.sceneEpoch);
+        if (!applied.ok) return { error: applied.error || 'scene script assign failed' };
         dialog.querySelector('button[title="Закрыть"]')?.click();
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        const settingsButton = document.querySelector('button[title="Настройки симуляции"]');
+        if (!(settingsButton instanceof HTMLElement)) return { error: 'settings button missing' };
+        settingsButton.click();
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        const openEditor = [...document.querySelectorAll('.float-dialog[data-window-id="settings"] button')].find((item) => item.textContent === 'Открыть в редакторе');
+        if (!(openEditor instanceof HTMLElement)) return { error: 'open script from settings missing' };
+        openEditor.click();
+        await new Promise((resolve) => setTimeout(resolve, 160));
+        const reopened = document.querySelector('.float-dialog[data-window-id="scripts"]');
+        if (!(reopened instanceof HTMLElement)) return { error: 'scripts editor did not reopen from properties' };
+        const activeTab = reopened.querySelector('.scripts-tab.active')?.textContent || '';
+        if (!activeTab.includes('scene.js')) return { error: 'property window did not open assigned script' };
+        const cameraFromProps = window.physimDebug?.camera?.() ?? cameraBefore;
+        if (cameraBefore && cameraFromProps && (Math.abs(cameraFromProps.x - cameraBefore.x) > 1e-4 || Math.abs(cameraFromProps.y - cameraBefore.y) > 1e-4 || Math.abs(cameraFromProps.pixelsPerMeter - cameraBefore.pixelsPerMeter) > 1e-4)) {
+          return { error: 'opening script from properties moved the camera' };
+        }
+        reopened.querySelector('button[title="Закрыть"]')?.click();
+        document.querySelector('.float-dialog[data-window-id="settings"] button[title="Закрыть"]')?.click();
         return { error: '', ok: true };
       })()
     `)) as { ok?: boolean; error?: string };

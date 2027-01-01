@@ -35,7 +35,7 @@ import {
 } from './ui/ObjectDialogs';
 import { JointDialogBody, jointDialogTitle } from './ui/JointDialog';
 import { ScriptAssign } from './ui/ScriptAssign';
-import { ScriptsPanel } from './ui/ScriptsPanel';
+import { ScriptsPanel, type ScriptsPanelHandle } from './ui/ScriptsPanel';
 import { jointKindName } from './scripts/types';
 
 const defaultParams: SimulationUiParams = {
@@ -54,6 +54,10 @@ interface SystemDialogState {
   x: number;
   y: number;
   z: number;
+  width?: number;
+  height?: number;
+  maximized?: boolean;
+  restore?: { x: number; y: number; width: number; height: number };
 }
 
 interface ObjectWindow {
@@ -73,7 +77,7 @@ interface ObjectWindow {
 const defaultSystemDialogs: Record<'settings' | 'profiler' | 'scripts', SystemDialogState> = {
   settings: { open: false, collapsed: false, x: 0, y: 88, z: 10 },
   profiler: { open: false, collapsed: false, x: 0, y: 128, z: 11 },
-  scripts: { open: false, collapsed: false, x: 24, y: 72, z: 12 },
+  scripts: { open: false, collapsed: false, x: 24, y: 72, z: 12, width: 900, height: 500, maximized: false },
 };
 
 const defaultNewScene = {
@@ -148,6 +152,8 @@ export function App() {
   const [showJoints, setShowJoints] = useState(true);
   const [systemDialogs, setSystemDialogs] = useState(defaultSystemDialogs);
   const [openScriptId, setOpenScriptId] = useState<number | null>(null);
+  const [scriptsTitleHost, setScriptsTitleHost] = useState<HTMLElement | null>(null);
+  const scriptsPanelRef = useRef<ScriptsPanelHandle | null>(null);
   const [windows, setWindows] = useState<ObjectWindow[]>([]);
   const [emitterWindow, setEmitterWindow] = useState<{ id: number; x: number; y: number; z: number; collapsed: boolean } | null>(null);
   const [newSceneOpen, setNewSceneOpen] = useState(false);
@@ -1387,17 +1393,59 @@ export function App() {
         x={systemDialogs.scripts.x}
         y={systemDialogs.scripts.y}
         zIndex={systemDialogs.scripts.z}
-        onClose={() => updateSystemDialogs((current) => ({ ...current, scripts: { ...current.scripts, open: false } }))}
+        width={systemDialogs.scripts.width ?? 900}
+        height={systemDialogs.scripts.height ?? 500}
+        minWidth={640}
+        minHeight={360}
+        resizable
+        maximizable
+        maximized={Boolean(systemDialogs.scripts.maximized)}
+        titleIcon={<span className="scripts-codeicon">{'</>'}</span>}
+        titleSlotRef={setScriptsTitleHost}
+        onClose={() => {
+          if (scriptsPanelRef.current?.hasDrafts() && !window.confirm('Есть неприменённые черновики скриптов. Закрыть окно?')) {
+            return;
+          }
+          updateSystemDialogs((current) => ({ ...current, scripts: { ...current.scripts, open: false } }));
+        }}
         onToggleCollapse={() =>
           updateSystemDialogs((current) => ({
             ...current,
             scripts: { ...current.scripts, collapsed: !current.scripts.collapsed },
           }))
         }
+        onToggleMaximize={() =>
+          updateSystemDialogs((current) => {
+            const scripts = current.scripts;
+            if (scripts.maximized) {
+              const restore = scripts.restore ?? { x: 24, y: 72, width: 900, height: 500 };
+              return {
+                ...current,
+                scripts: { ...scripts, maximized: false, x: restore.x, y: restore.y, width: restore.width, height: restore.height },
+              };
+            }
+            return {
+              ...current,
+              scripts: {
+                ...scripts,
+                maximized: true,
+                restore: {
+                  x: scripts.x,
+                  y: scripts.y,
+                  width: scripts.width ?? 900,
+                  height: scripts.height ?? 500,
+                },
+              },
+            };
+          })
+        }
         onFocus={() => focusSystemDialog('scripts')}
         onMove={(x, y) => updateSystemDialogs((current) => ({ ...current, scripts: { ...current.scripts, x, y } }))}
+        onResize={(width, height) => updateSystemDialogs((current) => ({ ...current, scripts: { ...current.scripts, width, height } }))}
       >
         <ScriptsPanel
+          ref={scriptsPanelRef}
+          titleHost={scriptsTitleHost}
           openScriptId={openScriptId}
           onOpenScript={(scriptId) => {
             setOpenScriptId(scriptId);
