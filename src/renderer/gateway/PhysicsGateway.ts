@@ -13,6 +13,21 @@ export interface BodyPropertyUpdate {
   collisionLayers?: number;
 }
 
+export interface FigureEventView {
+  kind: number;
+  figureA: number;
+  figureB: number;
+  bodyA: number;
+  bodyB: number;
+  stepIndex: number;
+  sequence: number;
+}
+
+export interface SensorRuntimeView {
+  figureId: number;
+  visitorCount: number;
+}
+
 export interface PhysicsFrame {
   snapshot: Snapshot | null;
   staticScene: { generation: number; bodies: StaticBody[]; joints: StaticJoint[] } | null;
@@ -21,6 +36,10 @@ export interface PhysicsFrame {
   snapshotSequence: number;
   propertyUpdates: BodyPropertyUpdate[];
   jointUpdates: StaticJoint[];
+  eventSequence: number;
+  eventOverflow: boolean;
+  events: FigureEventView[];
+  sensors: SensorRuntimeView[];
 }
 
 export class NativePhysicsGateway {
@@ -79,6 +98,10 @@ export class NativePhysicsGateway {
         color: `rgb(${joint.colorR ?? 215}, ${joint.colorG ?? 231}, ${joint.colorB ?? 247})`,
         displayWidth: joint.displayWidth ?? 1.6,
       })),
+      eventSequence: frame.eventSequence ?? 0,
+      eventOverflow: Boolean(frame.eventOverflow),
+      events: frame.events ?? [],
+      sensors: frame.sensors ?? [],
     };
   }
 }

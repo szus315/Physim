@@ -179,10 +179,18 @@ bool PhysicsWorld::attachFigureShapes(std::size_t figureIndex, b2BodyId bodyId) 
   shapeDef.material.friction = figure.friction;
   shapeDef.material.restitution = figure.restitution;
   fillCollisionFilter(shapeDef, figure.collisionLayers);
+  shapeDef.isSensor = figure.sensor;
+  shapeDef.enableSensorEvents = impl_->sensorReporting;
+  const BodyStaticDesc* owner = findStaticBody(figure.bodyId);
+  shapeDef.enableContactEvents = !figure.sensor && (figure.contactEvents || (impl_->staticContactReporting && owner && owner->kind == BodyKind::Dynamic));
   std::vector<b2ShapeId> created;
 
+  if (!figureGeometryValid(figure)) {
+    return false;
+  }
+
   if (figure.shape == ShapeKind::Circle) {
-    if (!(figure.radius > 0.0f) || !finite(figure.radius) || !finite(figure.localX) || !finite(figure.localY)) {
+    if (!finite(figure.localX) || !finite(figure.localY)) {
       return false;
     }
     const b2Circle circle{{figure.localX, figure.localY}, figure.radius};
@@ -193,8 +201,7 @@ bool PhysicsWorld::attachFigureShapes(std::size_t figureIndex, b2BodyId bodyId) 
     b2Shape_SetUserData(shapeId, reinterpret_cast<void*>(static_cast<uintptr_t>(figure.id)));
     created.push_back(shapeId);
   } else if (figure.shape == ShapeKind::Box) {
-    if (!(figure.halfWidth > 0.0f) || !(figure.halfHeight > 0.0f) || !finite(figure.halfWidth) || !finite(figure.halfHeight) ||
-        !finite(figure.localX) || !finite(figure.localY) || !finite(figure.localAngle)) {
+    if (!finite(figure.localX) || !finite(figure.localY) || !finite(figure.localAngle)) {
       return false;
     }
     const b2Polygon box = b2MakeOffsetBox(figure.halfWidth, figure.halfHeight, {figure.localX, figure.localY}, b2MakeRot(figure.localAngle));
@@ -242,6 +249,7 @@ bool PhysicsWorld::attachFigureShapes(std::size_t figureIndex, b2BodyId bodyId) 
     impl_->figureShapes.resize(figureIndex + 1);
   }
   impl_->figureShapes[figureIndex] = std::move(created);
+  applyFigureEventFlags(figureIndex);
   return !impl_->figureShapes[figureIndex].empty();
 }
 
@@ -357,7 +365,7 @@ bool PhysicsWorld::setFigureCircle(std::uint32_t figureId, const CirclePatch& pa
   if (figure.shape != ShapeKind::Circle) {
     return false;
   }
-  if (patch.hasRadius && (!(patch.radius >= 0.05f) || !(patch.radius <= 10000.0f) || !finite(patch.radius))) {
+  if (patch.hasRadius && (!circleRadiusValid(patch.radius) || !finite(patch.radius))) {
     return false;
   }
   const auto bodyIt = impl_->idToIndex.find(figure.bodyId);
@@ -378,6 +386,7 @@ bool PhysicsWorld::setFigureCircle(std::uint32_t figureId, const CirclePatch& pa
     b2Body_SetAngularVelocity(bodyId, omega);
     figure.radius = patch.radius;
     recaptureFigureBelts(figure.id);
+    emitFigureGone(figure.id);
     changed = true;
   }
   if (patch.hasLimitRotation && figureCount(figure.bodyId) == 1 && figure.limitRotation != patch.limitRotation) {
@@ -423,6 +432,7 @@ bool PhysicsWorld::setFigureCollisionLayers(std::uint32_t figureId, const Collis
     b2Shape_SetFilter(shapeId, filter);
   }
   figure.collisionLayers = next;
+  emitFigureGone(figure.id);
   changed = true;
   const auto bodyIt = impl_->idToIndex.find(figure.bodyId);
   if (bodyIt != impl_->idToIndex.end()) {
@@ -837,6 +847,8 @@ bool PhysicsWorld::mergeBodies(const std::vector<std::uint32_t>& bodyIds, std::u
     }
   }
   mergedId = primaryId;
+  dropUnusedAngleTracks();
+  refreshEventReporting();
   return true;
 }
 
@@ -1014,6 +1026,8 @@ bool PhysicsWorld::splitBody(std::uint32_t bodyId, std::vector<std::uint32_t>& c
       return false;
     }
   }
+  dropUnusedAngleTracks();
+  refreshEventReporting();
   return true;
 }
 

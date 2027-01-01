@@ -349,6 +349,10 @@ export class SandboxRuntime {
         frame.propertyRevision,
         frame.propertyUpdates,
         frame.jointUpdates,
+        frame.eventSequence,
+        frame.eventOverflow,
+        frame.events,
+        frame.sensors,
       );
       const visualNow = performance.now();
       if (this.visualMode && visualNow - this.visualStamp > 120) {

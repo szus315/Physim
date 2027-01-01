@@ -39,6 +39,7 @@ interface NativeLike {
   };
   getSnapshot: () => Buffer;
   setJointProperties: (id: number, patch: Record<string, unknown>) => boolean;
+  editorOp: (op: Record<string, unknown>) => { ok: boolean; createdIds: number[] };
 }
 
 function sleep(ms: number): Promise<void> {
@@ -1774,14 +1775,22 @@ export async function runEditorTest(
         const circleDialog = [...document.querySelectorAll('.float-dialog')].find((dialog) => (dialog.querySelector('strong')?.textContent || '').trim() === 'Круг');
         if (!circleDialog) return { error: 'circle dialog missing' };
         const radiusInput = circleDialog.querySelector('[data-field="radius"] input');
+        const radiusUnit = circleDialog.querySelector('[data-field="radius"] .unit');
         const radiusBody = (await window.physim.captureScene()).bodies.find((item) => item.id === circleBody.id);
-        if (!(radiusInput instanceof HTMLInputElement) || !radiusBody || Math.abs(Number(radiusInput.value) - radiusBody.radius) > 1e-4) {
+        const shownMeters = (input, unitNode, meters) => {
+          if (!(input instanceof HTMLInputElement)) return false;
+          const unit = (unitNode?.textContent || '') === 'см' ? 100 : 1;
+          const tolerance = unit === 100 ? 6e-5 : 0.006;
+          return Math.abs(Number(input.value) / unit - meters) <= tolerance;
+        };
+        if (!radiusBody || !shownMeters(radiusInput, radiusUnit, radiusBody.radius) || (radiusUnit?.textContent || '') !== (Math.abs(radiusBody.radius) < 1 ? 'см' : 'м')) {
           return { error: 'radius display lost geometric precision' };
         }
         if (!await window.physim.setBodyCircle(circleBody.id, { radius: 0.23757 })) return { error: 'radius patch failed' };
         await sleep(80);
         const shown = circleDialog.querySelector('[data-field="radius"] input');
-        if (!(shown instanceof HTMLInputElement) || shown.value === '0.2' || Math.abs(Number(shown.value) - 0.23757) > 1e-4) {
+        const shownUnit = circleDialog.querySelector('[data-field="radius"] .unit');
+        if (!shownMeters(shown, shownUnit, 0.23757) || shown.value === '0.2' || shown.value === '0.24' || (shownUnit?.textContent || '') !== 'см') {
           return { error: 'radius display lost geometric precision' };
         }
         const stored = (await window.physim.captureScene()).bodies.find((item) => item.id === circleBody.id);
@@ -2596,6 +2605,66 @@ export async function runEditorTest(
     `)) as { ok?: boolean; error?: string };
     if (m3.error || !m3.ok) {
       throw new Error(m3.error || 'm3 editor tests failed');
+    }
+
+    native.newEmptyScene();
+    native.setPaused(true);
+    await sleep(80);
+    const smallId = native.spawnBody({ shape: 1, kind: 0, x: 0, y: 4, halfWidth: 0.03125, halfHeight: 0.03125 });
+    const minCircle = native.spawnBody({ shape: 0, kind: 0, x: 1.2, y: 4, radius: 0.0078125 });
+    const tooSmall = native.spawnBody({ shape: 1, kind: 0, x: 2.4, y: 4, halfWidth: 0.007, halfHeight: 0.007 });
+    if (smallId <= 0 || minCircle <= 0 || tooSmall !== 0) {
+      throw new Error('minimum figure sizes were not enforced');
+    }
+    const sensorToggle = native.editorOp({ kind: 'sensor', bodyIds: [smallId], sensor: { sensor: true } });
+    const afterSensor = native.captureScene() as unknown as { bodies: Array<{ id: number; figures?: Array<{ sensor?: boolean }> }> };
+    const sensorBody = afterSensor.bodies.find((item) => item.id === smallId);
+    if (!sensorToggle.ok || !sensorBody?.figures?.[0]?.sensor) {
+      throw new Error('sensor toggle did not persist on the figure');
+    }
+    const m51 = (await execute(`
+      (async () => {
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const clickTitle = (title) => {
+          const button = document.querySelector('button[title="' + title + '"]');
+          if (button instanceof HTMLElement) button.click();
+        };
+        clickTitle('Вписать сцену');
+        await sleep(80);
+        const fitted = window.physimDebug?.camera?.();
+        const canvas = document.querySelector('canvas');
+        if (!fitted || !(canvas instanceof HTMLCanvasElement)) return { error: 'm51 camera missing' };
+        const rect = canvas.getBoundingClientRect();
+        const toClient = (wx, wy) => ({
+          x: rect.left + (wx - fitted.x) * fitted.pixelsPerMeter + rect.width * 0.5,
+          y: rect.top + rect.height * 0.5 - (wy - fitted.y) * fitted.pixelsPerMeter,
+        });
+        const point = toClient(0, 4);
+        canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: point.x, clientY: point.y, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse' }));
+        canvas.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: point.x, clientY: point.y, button: 0, buttons: 0, pointerId: 1, pointerType: 'mouse' }));
+        await sleep(40);
+        const selected = window.physimDebug?.selection?.();
+        if (!selected || selected.bodies[0] !== ${smallId}) return { error: 'sensor figure picking failed' };
+        canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: point.x, clientY: point.y, button: 2 }));
+        await sleep(50);
+        const sensorItem = [...document.querySelectorAll('.menu-item')].find((button) => (button.textContent || '').includes('Сенсор'));
+        if (!(sensorItem instanceof HTMLElement)) return { error: 'sensor menu item missing' };
+        sensorItem.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+        sensorItem.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, pointerType: 'mouse' }));
+        sensorItem.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+        await sleep(220);
+        const sensorDialog = [...document.querySelectorAll('.float-dialog')].find((dialog) => (dialog.querySelector('strong')?.textContent || '').trim() === 'Сенсор');
+        const sensorBox = [...document.querySelectorAll('label')].find((label) => (label.textContent || '').includes('Сенсор'));
+        if (!(sensorDialog instanceof HTMLElement) || !(sensorBox instanceof HTMLElement)) return { error: 'sensor dialog missing' };
+        const cameraAfter = window.physimDebug?.camera?.();
+        if (!cameraAfter || Math.abs(cameraAfter.x - fitted.x) > 1e-4 || Math.abs(cameraAfter.y - fitted.y) > 1e-4) {
+          return { error: 'sensor edit moved the camera' };
+        }
+        return { error: '', ok: true };
+      })()
+    `)) as { ok?: boolean; error?: string };
+    if (m51.error || !m51.ok) {
+      throw new Error(m51.error || 'm51 editor tests failed');
     }
 
     result.ok = true;

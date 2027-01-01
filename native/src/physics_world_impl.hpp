@@ -4,7 +4,9 @@
 
 #include <box2d/box2d.h>
 
+#include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace physim {
@@ -32,6 +34,23 @@ struct PhysicsWorld::Impl {
     bool ready = false;
   };
   std::unordered_map<std::uint32_t, AngleTrack> angleTracks;
+  struct NativePair {
+    std::uint32_t figureA = 0;
+    std::uint32_t figureB = 0;
+    std::uint32_t bodyA = 0;
+    std::uint32_t bodyB = 0;
+    bool sensor = false;
+  };
+  std::unordered_map<std::uint64_t, NativePair> nativePairs;
+  std::unordered_map<std::uint64_t, int> figurePairCounts;
+  std::unordered_map<std::uint32_t, std::unordered_set<std::uint32_t>> sensorVisitors;
+  std::vector<FigureEvent> events;
+  std::uint32_t eventSequence = 0;
+  bool eventOverflow = false;
+  bool sensorReporting = false;
+  bool contactReporting = false;
+  bool staticContactReporting = false;
+  std::uint64_t stepIndex = 0;
 };
 
 }  // namespace physim

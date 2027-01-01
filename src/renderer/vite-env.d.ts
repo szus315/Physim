@@ -62,6 +62,18 @@ interface PhysimApi {
       colorB?: number;
       displayWidth?: number;
     }>;
+    eventSequence?: number;
+    eventOverflow?: boolean;
+    events?: Array<{
+      kind: number;
+      figureA: number;
+      figureB: number;
+      bodyA: number;
+      bodyB: number;
+      stepIndex: number;
+      sequence: number;
+    }>;
+    sensors?: Array<{ figureId: number; visitorCount: number }>;
   }>;
   getSceneEpoch: () => Promise<number>;
   getCommandStats: () => Promise<{

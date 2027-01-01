@@ -232,7 +232,7 @@ export class ShapeBatch {
   }
 
   appearanceKey(staticBodies: StaticBody[]): string {
-    return staticBodies.map((body) => `${body.id}:${body.color}:${body.showBorder ? 1 : 0}:${body.text}`).join('|');
+    return staticBodies.map((body) => `${body.id}:${body.color}:${body.showBorder ? 1 : 0}:${body.text}:${body.sensor ? 1 : 0}`).join('|');
   }
 
   applyCircleRadii(staticBodies: StaticBody[]): boolean {
@@ -281,12 +281,15 @@ export class ShapeBatch {
           if (!body) {
             continue;
           }
+          packed.figure = body;
           packed.color = rgbBytes(body.color);
+          const alpha = body.sensor ? 0.42 : 1;
           for (let i = 0; i < packed.fillCount; i += 1) {
             const v = packed.fillOffset + i;
             this.polygons.fillColors[v * 4] = packed.color[0] / 255;
             this.polygons.fillColors[v * 4 + 1] = packed.color[1] / 255;
             this.polygons.fillColors[v * 4 + 2] = packed.color[2] / 255;
+            this.polygons.fillColors[v * 4 + 3] = alpha;
           }
           if (packed.showBorder) {
             for (let i = 0; i < packed.borderCount; i += 1) {
@@ -294,6 +297,8 @@ export class ShapeBatch {
               this.polygons.borderColors[v * 4] = (packed.color[0] / 255) * 0.38;
               this.polygons.borderColors[v * 4 + 1] = (packed.color[1] / 255) * 0.38;
               this.polygons.borderColors[v * 4 + 2] = (packed.color[2] / 255) * 0.38;
+              this.polygons.borderColors[v * 4 + 3] = alpha;
+              this.polygons.borderColors[v * 4 + 7] = alpha;
             }
           }
         }
@@ -520,7 +525,8 @@ export class ShapeBatch {
       layer.pose[i * 4] = world.x;
       layer.pose[i * 4 + 1] = world.y;
       layer.pose[i * 4 + 2] = world.angle;
-      layer.pose[i * 4 + 3] = (pose.flags & FlagSleeping) !== 0 ? 0.72 : 1;
+      const sleepAlpha = (pose.flags & FlagSleeping) !== 0 ? 0.72 : 1;
+      layer.pose[i * 4 + 3] = figure.sensor ? sleepAlpha * 0.42 : sleepAlpha;
     }
     layer.poseBuffer.update();
   }
@@ -545,7 +551,8 @@ export class ShapeBatch {
         body.figure.localY ?? 0,
         body.figure.localAngle ?? 0,
       );
-      const alpha = (pose.flags & FlagSleeping) !== 0 ? 0.72 : 1;
+      const sleepAlpha = (pose.flags & FlagSleeping) !== 0 ? 0.72 : 1;
+      const alpha = body.figure.sensor ? sleepAlpha * 0.42 : sleepAlpha;
       const c = Math.cos(world.angle);
       const s = Math.sin(world.angle);
       for (let i = 0; i < body.fillCount; i += 1) {
@@ -585,6 +592,7 @@ export class ShapeBatch {
       if (!body) {
         continue;
       }
+      layer.figures[i] = body;
       const [r, g, b] = rgbBytes(body.color);
       layer.color[i * 4] = r;
       layer.color[i * 4 + 1] = g;
@@ -604,6 +612,8 @@ export class ShapeBatch {
       needed.add(body.id);
       const existing = this.labels.get(body.id);
       if (existing) {
+        this.labelFigures.set(body.id, body);
+        existing.alpha = body.sensor ? 0.55 : 1;
         if (existing.text !== body.text) {
           existing.text = body.text;
         }
@@ -672,7 +682,8 @@ export class ShapeBatch {
       label.visible = true;
       label.position.set(world.x, world.y);
       label.rotation = world.angle;
-      label.alpha = (pose.flags & FlagSleeping) !== 0 ? 0.72 : 1;
+      const sleepAlpha = (pose.flags & FlagSleeping) !== 0 ? 0.72 : 1;
+      label.alpha = figure.sensor ? sleepAlpha * 0.55 : sleepAlpha;
     }
   }
 

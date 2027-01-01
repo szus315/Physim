@@ -6,7 +6,7 @@ import { Checkbox } from './Checkbox';
 import { ColorPicker } from './ColorPicker';
 import { PropertyField } from './PropertyField';
 import { hexToRgb, rgbToHex } from './bodyArea';
-import { formatUiNumber, formatUiReadonly } from './formatNumber';
+import { formatLength, formatUiNumber, formatUiReadonly } from './formatNumber';
 
 const UNLIMITED = 1e20;
 
@@ -97,11 +97,11 @@ export function JointDialogBody({
       ) : null}
       {!commonOnly && kind === 'distance' ? (
         <>
-          <PropertyField label="Длина покоя" unit="м" value={joint.restLength} min={0.05} sliderMax={10} field="restLength" onChange={(restLength) => onPatch({ restLength })} />
+          <PropertyField label="Длина покоя" length value={joint.restLength} min={0.05} sliderMax={10} field="restLength" onChange={(restLength) => onPatch({ restLength })} />
           {currentLength !== undefined ? (
             <p className="hint">
-              Текущая длина {formatUiReadonly(currentLength)} м · {currentLength >= joint.restLength ? 'растяжение' : 'сжатие'}{' '}
-              {formatUiReadonly(Math.abs(currentLength - joint.restLength))} м
+              Текущая длина {formatLength(currentLength)} · {currentLength >= joint.restLength ? 'растяжение' : 'сжатие'}{' '}
+              {formatLength(Math.abs(currentLength - joint.restLength))}
             </p>
           ) : null}
           <Checkbox checked={joint.enableSpring} onChange={(enableSpring) => onPatch({ enableSpring })}>
@@ -148,8 +148,8 @@ export function JointDialogBody({
               </Checkbox>
               {joint.enableLimit ? (
                 <>
-                  <PropertyField label="Мин. длина" unit="м" value={joint.lowerLimit} min={0.05} sliderMax={10} field="minLength" onChange={(lowerLimit) => onPatch({ lowerLimit })} />
-                  <PropertyField label="Макс. длина" unit="м" value={joint.upperLimit} min={0.05} sliderMax={10} field="maxLength" onChange={(upperLimit) => onPatch({ upperLimit })} />
+                  <PropertyField label="Мин. длина" length value={joint.lowerLimit} min={0.05} sliderMax={10} field="minLength" onChange={(lowerLimit) => onPatch({ lowerLimit })} />
+                  <PropertyField label="Макс. длина" length value={joint.upperLimit} min={0.05} sliderMax={10} field="maxLength" onChange={(upperLimit) => onPatch({ upperLimit })} />
                 </>
               ) : null}
               <Checkbox checked={joint.enableMotor} onChange={(enableMotor) => onPatch({ enableMotor })}>
@@ -193,7 +193,7 @@ export function JointDialogBody({
           {beltInfo ? (
             <p className="hint">
               {kind === 'belt'
-                ? `Радиусы ${formatUiReadonly(beltInfo.radiusA)} / ${formatUiReadonly(beltInfo.radiusB)} м · отношение ${formatUiReadonly(beltInfo.ratio)} · ω ${formatUiReadonly(beltInfo.omegaA)} / ${formatUiReadonly(beltInfo.omegaB)} рад/с · скольжение ${formatUiReadonly(beltInfo.slip)} м/с`
+                ? `Радиусы ${formatLength(beltInfo.radiusA)} / ${formatLength(beltInfo.radiusB)} · отношение ${formatUiReadonly(beltInfo.ratio)} · ω ${formatUiReadonly(beltInfo.omegaA)} / ${formatUiReadonly(beltInfo.omegaB)} рад/с · скольжение ${formatUiReadonly(beltInfo.slip)} м/с`
                 : `Ошибка скорости ${formatUiReadonly(beltInfo.speedError ?? 0)} рад/с`}
               {joint.rigidSync ? ` · ошибка фазы ${formatUiReadonly(beltInfo.phaseErrorDeg ?? 0)}°` : ''}
             </p>
@@ -209,7 +209,8 @@ export function JointDialogBody({
             <>
               <PropertyField
                 label={kind === 'revolute' ? 'Мин. угол' : 'Мин. ход'}
-                unit={kind === 'revolute' ? '°' : 'м'}
+                unit={kind === 'revolute' ? '°' : undefined}
+                length={kind !== 'revolute'}
                 value={kind === 'revolute' ? radToDeg(joint.lowerLimit) : joint.lowerLimit}
                 sliderMin={kind === 'revolute' ? -178 : -4}
                 sliderMax={kind === 'revolute' ? 178 : 4}
@@ -218,7 +219,8 @@ export function JointDialogBody({
               />
               <PropertyField
                 label={kind === 'revolute' ? 'Макс. угол' : 'Макс. ход'}
-                unit={kind === 'revolute' ? '°' : 'м'}
+                unit={kind === 'revolute' ? '°' : undefined}
+                length={kind !== 'revolute'}
                 value={kind === 'revolute' ? radToDeg(joint.upperLimit) : joint.upperLimit}
                 sliderMin={kind === 'revolute' ? -178 : -4}
                 sliderMax={kind === 'revolute' ? 178 : 4}

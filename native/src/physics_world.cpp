@@ -95,6 +95,11 @@ void PhysicsWorld::destroy() {
   impl_->groundBodyId = b2_nullBodyId;
   staticBodies_.clear();
   staticFigures_.clear();
+  clearEventRuntime();
+  impl_->sensorReporting = false;
+  impl_->contactReporting = false;
+  impl_->staticContactReporting = false;
+  impl_->stepIndex = 0;
   nextBodyId_ = 1;
   nextFigureId_ = 1;
   nextJointId_ = 1;
@@ -119,6 +124,10 @@ void PhysicsWorld::clearBodies() {
   impl_->angleTracks.clear();
   staticBodies_.clear();
   staticFigures_.clear();
+  clearEventRuntime();
+  impl_->sensorReporting = false;
+  impl_->contactReporting = false;
+  impl_->staticContactReporting = false;
 }
 
 void PhysicsWorld::adoptScene(const DemoSceneResult& scene) {
@@ -369,6 +378,7 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
     b2Body_SetUserData(bodyId, reinterpret_cast<void*>(static_cast<uintptr_t>(record.desc.id)));
     b2Body_UpdateMassFromShapes(bodyId);
     syncPrimaryBodyDesc(staticBodies_.size() - 1);
+    refreshEventReporting();
     return true;
   }
 
@@ -377,20 +387,22 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
   shapeDef.material.friction = record.friction;
   shapeDef.material.restitution = record.restitution;
   fillCollisionFilter(shapeDef, record.desc.collisionLayers);
+  shapeDef.enableSensorEvents = impl_->sensorReporting;
+  shapeDef.enableContactEvents = impl_->staticContactReporting && record.desc.kind == BodyKind::Dynamic;
 
   std::vector<Vec2> polygonContour = record.desc.vertices;
   float spawnX = record.x;
   float spawnY = record.y;
 
   if (record.desc.shape == ShapeKind::Circle) {
-    if (!(record.desc.radius > 0.0f) || !std::isfinite(record.desc.radius)) {
+    if (!circleRadiusValid(record.desc.radius) || !std::isfinite(record.desc.radius)) {
       b2DestroyBody(bodyId);
       return false;
     }
     const b2Circle circle{{0.0f, 0.0f}, record.desc.radius};
     b2CreateCircleShape(bodyId, &shapeDef, &circle);
   } else if (record.desc.shape == ShapeKind::Box) {
-    if (!(record.desc.halfWidth > 0.0f) || !(record.desc.halfHeight > 0.0f) || !std::isfinite(record.desc.halfWidth) ||
+    if (!boxHalfValid(record.desc.halfWidth) || !boxHalfValid(record.desc.halfHeight) || !std::isfinite(record.desc.halfWidth) ||
         !std::isfinite(record.desc.halfHeight)) {
       b2DestroyBody(bodyId);
       return false;
@@ -474,6 +486,8 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
   }
   impl_->figureShapes.back() = std::move(shapes);
   indexFigure(staticFigures_.size() - 1);
+  applyFigureEventFlags(staticFigures_.size() - 1);
+  refreshEventReporting();
   return true;
 }
 
@@ -535,6 +549,9 @@ bool PhysicsWorld::loadScene(const SceneCapture& scene) {
   }
   syncNextJointId();
   rebuildWalls();
+  clearEventRuntime();
+  refreshEventReporting();
+  dropUnusedAngleTracks();
   return true;
 }
 
@@ -592,6 +609,9 @@ bool PhysicsWorld::destroyBody(std::uint32_t id) {
   }
   const std::size_t index = it->second;
   dropJointsForBody(id);
+  for (std::uint32_t figureId : bodyFigureIds(id)) {
+    emitFigureGone(figureId);
+  }
   impl_->angleTracks.erase(id);
   if (b2Body_IsValid(impl_->bodies[index])) {
     b2DestroyBody(impl_->bodies[index]);
@@ -600,6 +620,7 @@ bool PhysicsWorld::destroyBody(std::uint32_t id) {
   staticBodies_.erase(staticBodies_.begin() + static_cast<std::ptrdiff_t>(index));
   removeFiguresOfBody(id);
   rebuildIdIndex();
+  refreshEventReporting();
   return true;
 }
 
@@ -619,6 +640,9 @@ bool PhysicsWorld::setBodyTransform(std::uint32_t id, float x, float y, float an
   b2Body_SetAwake(bodyId, true);
   followWorldJoints({id}, {static_cast<float>(oldPos.x)}, {static_cast<float>(oldPos.y)}, {oldAngle});
   recaptureRotatedTransmissions({id}, {oldAngle}, {angle});
+  for (std::uint32_t figureId : bodyFigureIds(id)) {
+    emitFigureGone(figureId);
+  }
   return true;
 }
 
@@ -714,6 +738,10 @@ bool PhysicsWorld::setBodyKind(std::uint32_t id, BodyKind kind) {
   }
   b2Body_SetAwake(bodyId, true);
   staticBodies_[it->second].kind = kind;
+  refreshEventReporting();
+  for (std::uint32_t figureId : bodyFigureIds(id)) {
+    emitFigureGone(figureId);
+  }
   return true;
 }
 
@@ -829,6 +857,8 @@ void PhysicsWorld::step(float dt, int substeps) {
 
   wakeTransmissionGraph();
   b2World_Step(impl_->worldId, dt, substeps);
+  impl_->stepIndex += 1;
+  collectFigureEvents();
   reconcileAngleTracks();
   wakeTransmissionGraph();
 
@@ -1142,7 +1172,10 @@ bool PhysicsWorld::validateLoadedScene(const SceneCapture& scene) const {
       }
       if (!std::isfinite(figure.localX) || !std::isfinite(figure.localY) || !std::isfinite(figure.localAngle) ||
           !(figure.density > 0.0f) || !std::isfinite(figure.density) || !std::isfinite(figure.friction) || figure.friction < 0.0f ||
-          !std::isfinite(figure.restitution) || figure.restitution < 0.0f) {
+          !std::isfinite(figure.restitution) || figure.restitution < 0.0f || !figureGeometryValid(figure)) {
+        return false;
+      }
+      if (figure.sensor && figure.contactEvents) {
         return false;
       }
       figureOwner[figure.id] = body.desc.id;

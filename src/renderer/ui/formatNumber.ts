@@ -19,6 +19,60 @@ export function formatUiNumber(value: number, integer = false): string {
   return trimDecimal(value.toFixed(decimals));
 }
 
+export const MIN_CIRCLE_RADIUS_M = 0.0078125;
+export const MIN_BOX_HALF_M = 0.0078125;
+
+export type LengthUnit = 'м' | 'см';
+
+export function lengthDisplayUnit(meters: number): LengthUnit {
+  return Math.abs(meters) < 1 ? 'см' : 'м';
+}
+
+export function metersToLengthValue(meters: number, unit: LengthUnit): number {
+  return unit === 'см' ? meters * 100 : meters;
+}
+
+export function lengthValueToMeters(value: number, unit: LengthUnit): number {
+  return unit === 'см' ? value / 100 : value;
+}
+
+function formatLengthMagnitude(value: number): string {
+  if (!Number.isFinite(value) || value === 0 || Object.is(value, -0)) {
+    return '0';
+  }
+  const abs = Math.abs(value);
+  let decimals = 2;
+  if (abs < 0.01) {
+    decimals = 4;
+  } else if (abs < 1) {
+    decimals = 3;
+  }
+  const rounded = Number(value.toFixed(decimals));
+  if (rounded === 0) {
+    return trimDecimal(value.toPrecision(3));
+  }
+  return trimDecimal(rounded.toFixed(decimals));
+}
+
+export function formatLengthValue(meters: number, unit: LengthUnit = lengthDisplayUnit(meters)): string {
+  if (!Number.isFinite(meters)) {
+    return '0';
+  }
+  return formatLengthMagnitude(metersToLengthValue(meters, unit));
+}
+
+export function formatLength(meters: number): string {
+  if (!Number.isFinite(meters)) {
+    return '—';
+  }
+  const unit = lengthDisplayUnit(meters);
+  return `${formatLengthValue(meters, unit)} ${unit}`;
+}
+
+export function formatLengthSize(width: number, height: number): string {
+  return `${formatLength(width)} × ${formatLength(height)}`;
+}
+
 export function formatUiGeometry(value: number): string {
   if (!Number.isFinite(value)) {
     return '0';

@@ -10,7 +10,7 @@ namespace physim {
 
 inline constexpr std::uint32_t kSnapshotMagic = 0x4D595350u;  // 'PSYM'
 inline constexpr std::uint32_t kSnapshotVersion = 3;
-inline constexpr std::uint32_t kStaticSceneVersion = 7;
+inline constexpr std::uint32_t kStaticSceneVersion = 8;
 inline constexpr std::uint32_t kStaticMagic = 0x54415453u;  // 'STAT'
 
 #pragma pack(push, 1)

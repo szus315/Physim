@@ -114,14 +114,47 @@ if (roundTrip.document.simulation.gravity !== 9.81) {
 if (roundTrip.document.walls.left || roundTrip.document.walls.bottom) {
   fail('legacy capture gained walls');
 }
-if (roundTrip.document.formatVersion !== 2 || roundTrip.document.bodies[0].figures?.length !== 1) {
-  fail('v2 round trip missing figures');
+if (roundTrip.document.formatVersion !== 3 || roundTrip.document.bodies[0].figures?.length !== 1) {
+  fail('v3 round trip missing figures');
+}
+if (roundTrip.document.bodies[0].figures[0].sensor !== false || roundTrip.document.bodies[0].figures[0].contactEvents !== false) {
+  fail('default sensor flags missing');
 }
 const v1 = structuredClone(document);
 v1.formatVersion = 1;
 const rejectedV1 = loadSceneText(JSON.stringify(v1));
 if (rejectedV1.ok || !rejectedV1.error.includes('Неподдерживаемая версия')) {
   fail('v1 scene was not rejected');
+}
+const v2 = structuredClone(document);
+v2.formatVersion = 2;
+const rejectedV2 = loadSceneText(JSON.stringify(v2));
+if (rejectedV2.ok || !rejectedV2.error.includes('Неподдерживаемая версия')) {
+  fail('v2 scene was not rejected');
+}
+const missingFlags = structuredClone(document);
+delete missingFlags.bodies[0].figures[0].sensor;
+if (loadSceneText(JSON.stringify(missingFlags)).ok) {
+  fail('scene without sensor flag accepted');
+}
+const smallSquare = structuredClone(document);
+smallSquare.bodies[0].shape = 'box';
+smallSquare.bodies[0].radius = 0;
+smallSquare.bodies[0].halfWidth = 0.03125;
+smallSquare.bodies[0].halfHeight = 0.03125;
+smallSquare.bodies[0].figures[0].shape = 'box';
+smallSquare.bodies[0].figures[0].radius = 0;
+smallSquare.bodies[0].figures[0].halfWidth = 0.03125;
+smallSquare.bodies[0].figures[0].halfHeight = 0.03125;
+smallSquare.bodies[0].figures[0].sensor = true;
+if (!loadSceneText(JSON.stringify(smallSquare)).ok) {
+  fail('0.0625 sensor box rejected');
+}
+const tinySquare = structuredClone(smallSquare);
+tinySquare.bodies[0].halfWidth = 0.007;
+tinySquare.bodies[0].figures[0].halfWidth = 0.007;
+if (loadSceneText(JSON.stringify(tinySquare)).ok) {
+  fail('undersize box accepted');
 }
 const missingFigures = structuredClone(document);
 delete missingFigures.bodies[0].figures;

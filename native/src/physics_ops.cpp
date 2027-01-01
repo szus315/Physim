@@ -176,6 +176,11 @@ bool PhysicsWorld::transformBodies(
   }
   followWorldJoints(ids, oldX, oldY, oldAngle);
   recaptureRotatedTransmissions(ids, oldAngle, angles);
+  for (std::uint32_t id : ids) {
+    for (std::uint32_t figureId : bodyFigureIds(id)) {
+      emitFigureGone(figureId);
+    }
+  }
   return true;
 }
 
@@ -274,6 +279,17 @@ bool PhysicsWorld::convertBodiesShape(const std::vector<std::uint32_t>& ids, Sha
     if (!(area > 1.0e-6f)) {
       return false;
     }
+    if (shape == ShapeKind::Circle) {
+      const float radius = std::sqrt(area / 3.14159265358979323846f);
+      if (!circleRadiusValid(radius)) {
+        return false;
+      }
+    } else {
+      const float half = std::sqrt(area) * 0.5f;
+      if (!boxHalfValid(half)) {
+        return false;
+      }
+    }
     const bool previousLimit = desc.limitRotation;
     const b2BodyId bodyId = impl_->bodies[it->second];
     const int count = b2Body_GetShapeCount(bodyId);
@@ -300,6 +316,13 @@ bool PhysicsWorld::convertBodiesShape(const std::vector<std::uint32_t>& ids, Sha
     shapeDef.material.friction = friction;
     shapeDef.material.restitution = restitution;
     fillCollisionFilter(shapeDef, desc.collisionLayers);
+    const FigureStaticDesc* currentFigure = findFigure(bodyFigureIds(id).empty() ? 0 : bodyFigureIds(id).front());
+    if (currentFigure) {
+      emitFigureGone(currentFigure->id);
+      shapeDef.isSensor = currentFigure->sensor;
+      shapeDef.enableSensorEvents = impl_->sensorReporting;
+      shapeDef.enableContactEvents = !currentFigure->sensor && currentFigure->contactEvents;
+    }
     if (shape == ShapeKind::Circle) {
       desc.shape = ShapeKind::Circle;
       desc.radius = std::sqrt(area / 3.14159265358979323846f);
@@ -350,7 +373,9 @@ bool PhysicsWorld::convertBodiesShape(const std::vector<std::uint32_t>& ids, Sha
         b2Shape_SetUserData(shapeId, reinterpret_cast<void*>(static_cast<uintptr_t>(figure.id)));
       }
       impl_->figureShapes[impl_->figureToIndex[figure.id]] = std::move(created);
+      applyFigureEventFlags(impl_->figureToIndex[figure.id]);
     }
+    refreshEventReporting();
     b2Body_SetAwake(bodyId, true);
     if (desc.shape != ShapeKind::Circle && !previousLimit) {
       const auto indexIt = impl_->idToIndex.find(id);
@@ -648,7 +673,7 @@ bool PhysicsWorld::setBodyCircle(std::uint32_t id, const CirclePatch& patch, boo
   if (desc.shape != ShapeKind::Circle) {
     return false;
   }
-  if (patch.hasRadius && (!(patch.radius >= 0.05f) || !(patch.radius <= 10000.0f) || !std::isfinite(patch.radius))) {
+  if (patch.hasRadius && (!circleRadiusValid(patch.radius) || !std::isfinite(patch.radius))) {
     return false;
   }
   const float nextRadius = patch.hasRadius ? patch.radius : desc.radius;

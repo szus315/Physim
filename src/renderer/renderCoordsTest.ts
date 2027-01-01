@@ -9,7 +9,7 @@ import {
   worldToScreen,
 } from './coords';
 import { nearestMoveSnapLocal, snapWorld, snappedMoveTranslation, visibleGridStep } from './editor/gridSnap';
-import { formatUiGeometry, formatUiNumber } from './ui/formatNumber';
+import { formatLength, formatLengthSize, formatLengthValue, formatUiGeometry, formatUiNumber, lengthValueToMeters, metersToLengthValue } from './ui/formatNumber';
 import { pickBody } from './editor/hitTest';
 import { beltContour, springCoilCount } from './editor/jointPose';
 import type { DynamicBody, Snapshot, SnapshotHeader, StaticBody } from './protocol';
@@ -106,6 +106,8 @@ function rectBody(id: number, kind: number, halfWidth: number, halfHeight: numbe
     restitution: 0.1,
     limitRotation: true,
     collisionLayers: 1,
+    sensor: false,
+    contactEvents: false,
   };
 }
 
@@ -127,6 +129,8 @@ function circleBody(id: number, kind: number, radius: number): StaticBody {
     restitution: 0.1,
     limitRotation: true,
     collisionLayers: 1,
+    sensor: false,
+    contactEvents: false,
   };
 }
 
@@ -148,6 +152,8 @@ function polygonBody(id: number, kind: number): StaticBody {
     restitution: 0.1,
     limitRotation: true,
     collisionLayers: 1,
+    sensor: false,
+    contactEvents: false,
   };
 }
 
@@ -307,6 +313,24 @@ function checkGridSnap(): void {
   }
   if (formatUiGeometry(1) !== '1' || formatUiGeometry(1.5) !== '1.5') {
     fail('geometry formatting changed ordinary sizes');
+  }
+  if (formatLength(0.0625) !== '6.25 см' || formatLength(0.25) !== '25 см' || formatLength(0.8) !== '80 см') {
+    fail('length formatter missed centimetre values');
+  }
+  if (formatLength(1) !== '1 м' || formatLength(2.5) !== '2.5 м' || formatLength(0) !== '0 см') {
+    fail('length formatter missed metre boundary or zero');
+  }
+  if (formatLengthSize(0.0625, 0.0625) !== '6.25 см × 6.25 см' || formatLengthSize(1.2, 0.25) !== '1.2 м × 25 см') {
+    fail('length formatter mixed units');
+  }
+  if (formatLength(-0.25) !== '-25 см' || formatLength(0.015625) !== '1.56 см') {
+    fail('length formatter lost a signed or fine grid value');
+  }
+  if (formatLengthValue(0.0625) !== '6.25' || Math.abs(lengthValueToMeters(6.25, 'см') - 0.0625) > 1e-12) {
+    fail('length editor conversion lost precision');
+  }
+  if (Math.abs(metersToLengthValue(0.0625, 'см') - 6.25) > 1e-12) {
+    fail('length display conversion changed metres');
   }
 
   const box = {

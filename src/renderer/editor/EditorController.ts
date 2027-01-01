@@ -13,11 +13,10 @@ import {
   jointIntersectsRect,
 } from './hitTest';
 import { buildBodyPoseIndex, jointWorldPose } from './jointPose';
-import { formatUiGeometry } from '../ui/formatNumber';
+import { formatLength, formatLengthSize, MIN_BOX_HALF_M, MIN_CIRCLE_RADIUS_M } from '../ui/formatNumber';
 import { nearestMoveSnapLocal, snapPoint, visibleGridStep } from './gridSnap';
 import { isJointTool, type BodyKindUi, type EditorOverlayState, type EditorPreview, type EditorTool } from './types';
 
-const MIN_SIZE = 0.05;
 const DRAG_THRESHOLD_PX = 4;
 
 export interface PointerMods {
@@ -1272,7 +1271,9 @@ export class EditorController {
     if (this.tool === 'circle') {
       const radius = Math.hypot(worldX - this.startX, worldY - this.startY);
       this.preview = { kind: 'circle', x: this.startX, y: this.startY, radius };
-      this.previewLabel = `R ${formatUiGeometry(radius)} м`;
+      this.previewLabel = radius < MIN_CIRCLE_RADIUS_M
+        ? `R ${formatLength(radius)} · меньше минимума ${formatLength(MIN_CIRCLE_RADIUS_M)}`
+        : `R ${formatLength(radius)}`;
       return;
     }
     const halfWidth = Math.abs(worldX - this.startX) * 0.5;
@@ -1284,7 +1285,10 @@ export class EditorController {
       halfWidth,
       halfHeight,
     };
-    this.previewLabel = `${formatUiGeometry(halfWidth * 2)} × ${formatUiGeometry(halfHeight * 2)} м`;
+    const sizeLabel = formatLengthSize(halfWidth * 2, halfHeight * 2);
+    this.previewLabel = halfWidth < MIN_BOX_HALF_M || halfHeight < MIN_BOX_HALF_M
+      ? `${sizeLabel} · сторона меньше ${formatLength(MIN_BOX_HALF_M * 2)}`
+      : sizeLabel;
   }
 
   private async commitPreview(): Promise<void> {
@@ -1296,7 +1300,8 @@ export class EditorController {
       return;
     }
     if (preview.kind === 'circle') {
-      if (preview.radius < MIN_SIZE) {
+      if (preview.radius < MIN_CIRCLE_RADIUS_M) {
+        this.notice = `Круг не создан: радиус меньше ${formatLength(MIN_CIRCLE_RADIUS_M)}.`;
         return;
       }
       const id = await this.commands.spawnBody({
@@ -1307,11 +1312,18 @@ export class EditorController {
         radius: preview.radius,
       });
       if (id > 0) {
+        this.notice = '';
         this.select(id);
+        return;
       }
+      this.notice = 'Круг не создан: геометрия отклонена.';
       return;
     }
-    if (preview.kind !== 'box' || preview.halfWidth < MIN_SIZE || preview.halfHeight < MIN_SIZE) {
+    if (preview.kind !== 'box') {
+      return;
+    }
+    if (preview.halfWidth < MIN_BOX_HALF_M || preview.halfHeight < MIN_BOX_HALF_M) {
+      this.notice = `Прямоугольник не создан: сторона меньше ${formatLength(MIN_BOX_HALF_M * 2)}.`;
       return;
     }
     const id = await this.commands.spawnBody({
@@ -1323,8 +1335,11 @@ export class EditorController {
       halfHeight: preview.halfHeight,
     });
     if (id > 0) {
+      this.notice = '';
       this.select(id);
+      return;
     }
+    this.notice = 'Прямоугольник не создан: геометрия отклонена.';
   }
 
   polygonDraftActive(): boolean {

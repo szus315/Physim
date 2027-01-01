@@ -491,6 +491,8 @@ export class PixiWebglRenderer {
             restitution: 0.1,
             limitRotation: true,
             collisionLayers: 1,
+            sensor: false,
+            contactEvents: false,
           },
           editor.preview.x,
           editor.preview.y,

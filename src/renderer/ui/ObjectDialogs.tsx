@@ -4,9 +4,10 @@ import { Checkbox } from './Checkbox';
 import { ColorPicker } from './ColorPicker';
 import { PropertyField } from './PropertyField';
 import { bodyArea, hexToRgb, rgbToHex } from './bodyArea';
+import { MIN_CIRCLE_RADIUS_M } from './formatNumber';
 import { MATERIAL_PRESETS } from './materials';
 
-export type ObjectDialogKind = 'appearance' | 'text' | 'material' | 'circle' | 'velocity' | 'info' | 'layers';
+export type ObjectDialogKind = 'appearance' | 'text' | 'material' | 'circle' | 'velocity' | 'info' | 'layers' | 'sensor';
 
 export function objectDialogTitle(kind: ObjectDialogKind): string {
   if (kind === 'material') {
@@ -26,6 +27,9 @@ export function objectDialogTitle(kind: ObjectDialogKind): string {
   }
   if (kind === 'layers') {
     return 'Слои столкновений';
+  }
+  if (kind === 'sensor') {
+    return 'Сенсор';
   }
   return 'Внешний вид';
 }
@@ -305,14 +309,13 @@ export function CircleDialogBody({
       <PropertyField
         field="radius"
         label="Радиус"
-        unit="м"
         value={radius}
-        min={0.05}
-        sliderMin={0.05}
+        min={MIN_CIRCLE_RADIUS_M}
+        sliderMin={MIN_CIRCLE_RADIUS_M}
         sliderMax={Math.max(4, radius * 1.5)}
-        geometry
+        length
         onChange={(next) => {
-          const radiusValue = Math.max(0.05, next);
+          const radiusValue = Math.max(MIN_CIRCLE_RADIUS_M, next);
           pendingRadius.current = radiusValue;
           setRadius(radiusValue);
           onPatch({ radius: radiusValue });
@@ -442,6 +445,75 @@ export function CollisionLayersDialogBody({
           Ни одного
         </button>
       </div>
+    </>
+  );
+}
+
+export function SensorDialogBody({
+  bodies,
+  mixedSensor = false,
+  mixedContact = false,
+  compoundHint = false,
+  visitorCount,
+  lastEvent,
+  onSensor,
+  onContactEvents,
+}: {
+  bodies: StaticBody[];
+  mixedSensor?: boolean;
+  mixedContact?: boolean;
+  compoundHint?: boolean;
+  visitorCount?: number;
+  lastEvent?: string;
+  onSensor: (sensor: boolean) => void;
+  onContactEvents: (contactEvents: boolean) => void;
+}) {
+  const body = bodies[0];
+  const [sensor, setSensor] = useState(body?.sensor === true);
+  const [contactEvents, setContactEvents] = useState(body?.contactEvents === true);
+  useEffect(() => {
+    setSensor(body?.sensor === true);
+    setContactEvents(body?.contactEvents === true);
+  }, [body?.id, body?.sensor, body?.contactEvents]);
+
+  if (compoundHint) {
+    return <p className="hint">Выберите конкретную фигуру в меню «Фигуры», чтобы изменить сенсор составного тела.</p>;
+  }
+  if (!body) {
+    return null;
+  }
+  return (
+    <>
+      {mixedSensor ? <p className="hint">Сенсор{mixedHint(true)}</p> : null}
+      <Checkbox
+        checked={sensor}
+        onChange={(next) => {
+          setSensor(next);
+          if (next) {
+            setContactEvents(false);
+          }
+          onSensor(next);
+        }}
+      >
+        Сенсор
+      </Checkbox>
+      {mixedContact ? <p className="hint">События столкновений{mixedHint(true)}</p> : null}
+      <Checkbox
+        checked={contactEvents && !sensor}
+        disabled={sensor}
+        onChange={(next) => {
+          setContactEvents(next);
+          onContactEvents(next);
+        }}
+      >
+        События столкновений
+      </Checkbox>
+      {sensor ? (
+        <p className="muted">
+          {visitorCount && visitorCount > 0 ? `Пересекается · посетителей: ${visitorCount}` : 'Нет пересечений'}
+        </p>
+      ) : null}
+      {lastEvent ? <p className="hint">{lastEvent}</p> : null}
     </>
   );
 }

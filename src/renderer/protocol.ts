@@ -1,6 +1,6 @@
 export const SNAPSHOT_MAGIC = 0x4d595350;
 export const STATIC_MAGIC = 0x54415453;
-export const STATIC_SCENE_VERSION = 7;
+export const STATIC_SCENE_VERSION = 8;
 export const SNAPSHOT_VERSION = 3;
 export const SNAPSHOT_HEADER_SIZE = 132;
 export const SNAPSHOT_BODY_SIZE = 32;
@@ -78,6 +78,8 @@ export interface StaticBody {
   restitution: number;
   limitRotation: boolean;
   collisionLayers: number;
+  sensor: boolean;
+  contactEvents: boolean;
 }
 
 export interface SnapshotHeader {
@@ -202,6 +204,12 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
     const restitution = view.getFloat32(offset + 8, true);
     const collisionLayers = view.getUint16(offset + 12, true);
     offset += 14;
+    if (offset + 2 > view.byteLength) {
+      throw new Error('static scene figure flags are truncated');
+    }
+    const sensor = view.getUint8(offset) !== 0;
+    const contactEvents = view.getUint8(offset + 1) !== 0;
+    offset += 2;
     bodies.push({
       id,
       bodyId,
@@ -223,6 +231,8 @@ export function parseStaticScene(data: ArrayBuffer | Uint8Array): { generation: 
       restitution,
       limitRotation: shape === 0 ? limitRotation : true,
       collisionLayers,
+      sensor,
+      contactEvents,
     });
   }
   const joints: StaticJoint[] = [];

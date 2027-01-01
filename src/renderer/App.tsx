@@ -17,7 +17,7 @@ import { Icons } from './ui/icons';
 import { raiseLayer } from './ui/layerOrder';
 import { Menu, MenuItem, MenuSeparator, Submenu } from './ui/Menu';
 import { NumericInput } from './ui/NumericInput';
-import { formatUiGeometry, formatUiNumber, formatUiReadonly } from './ui/formatNumber';
+import { formatLength, formatUiNumber, formatUiReadonly } from './ui/formatNumber';
 import { visibleGridStep } from './editor/gridSnap';
 import {
   AppearanceDialogBody,
@@ -25,6 +25,7 @@ import {
   CircleDialogBody,
   MaterialDialogBody,
   CollisionLayersDialogBody,
+  SensorDialogBody,
   objectDialogTitle,
   TextDialogBody,
   VelocityDialogBody,
@@ -738,6 +739,9 @@ export function App() {
   const runEditor = async (op: Parameters<NonNullable<typeof runtimeRef.current>['commands']['editorOp']>[0]): Promise<number[]> => {
     const result = await runtimeRef.current?.commands.editorOp(op);
     runtimeRef.current?.editor.syncMissingSelection();
+    if (result && !result.ok) {
+      runtimeRef.current?.editor.setNotice(result.error || 'Операция отклонена: геометрия меньше допустимого минимума.');
+    }
     return result?.createdIds ?? [];
   };
 
@@ -964,7 +968,7 @@ export function App() {
       </div>
 
       <div id="status">
-        <span>{Math.round((hud.pixelsPerMeter / 42) * 100)}% · {formatUiGeometry(gridStep)} м</span>
+        <span>{Math.round((hud.pixelsPerMeter / 42) * 100)}% · {formatLength(gridStep)}</span>
         <div id="scale" style={{ width: scaleWidth }} />
       </div>
       <div className="toolhint">{hud.notice || TOOL_HINTS[tool]}</div>
@@ -1040,7 +1044,7 @@ export function App() {
           onHoverIdle={closeAttachedDialogs}
           onHoverPlain={closeAttachedDialogs}
           onHoverAttach={(attachId, item) => {
-            if (attachId === 'appearance' || attachId === 'text' || attachId === 'material' || attachId === 'circle' || attachId === 'layers') {
+            if (attachId === 'appearance' || attachId === 'text' || attachId === 'material' || attachId === 'circle' || attachId === 'layers' || attachId === 'sensor') {
               attachCategory(attachId, item);
             }
           }}
@@ -1112,10 +1116,10 @@ export function App() {
             min={0.1}
             max={10000}
             step={1}
-            integer
+            length
             onChange={(width) => setNewSceneDraft((current) => ({ ...current, width }))}
           />
-          <span className="unit">м</span>
+          <span className="unit">{newSceneDraft.width < 1 ? 'см' : 'м'}</span>
         </div>
         <div className="field">
           <label>Высота мира</label>
@@ -1124,10 +1128,10 @@ export function App() {
             min={0.1}
             max={10000}
             step={1}
-            integer
+            length
             onChange={(height) => setNewSceneDraft((current) => ({ ...current, height }))}
           />
-          <span className="unit">м</span>
+          <span className="unit">{newSceneDraft.height < 1 ? 'см' : 'м'}</span>
         </div>
         <Checkbox checked={newSceneDraft.bottom} onChange={(bottom) => setNewSceneDraft((current) => ({ ...current, bottom }))}>
           Нижняя физическая граница
@@ -1517,6 +1521,30 @@ export function App() {
                 }}
               />
             ) : null}
+            {item.kind === 'sensor' && body ? (
+              <SensorDialogBody
+                bodies={bodies}
+                mixedSensor={bodies.some((entry) => entry.sensor !== body.sensor)}
+                mixedContact={bodies.some((entry) => entry.contactEvents !== body.contactEvents)}
+                compoundHint={!selectedFigure && item.bodyIds.length === 1 && bodies.length > 1}
+                visitorCount={runtimeRef.current?.scene.sensorVisitorCount(selectedFigure?.id ?? body.id)}
+                lastEvent={runtimeRef.current?.scene.lastEventText(selectedFigure?.id ?? body.id)}
+                onSensor={(sensor) => {
+                  void runtimeRef.current?.commands.editorOp({
+                    kind: 'sensor',
+                    figureIds: bodies.map((entry) => entry.id),
+                    sensor: { sensor },
+                  });
+                }}
+                onContactEvents={(contactEvents) => {
+                  void runtimeRef.current?.commands.editorOp({
+                    kind: 'sensor',
+                    figureIds: bodies.map((entry) => entry.id),
+                    sensor: { contactEvents },
+                  });
+                }}
+              />
+            ) : null}
             {item.kind === 'layers' && body ? (
               <CollisionLayersDialogBody
                 bodies={bodies}
@@ -1605,6 +1633,9 @@ export function App() {
                       { label: selectedFigure ? 'Фигура' : bodies.length > 1 ? 'Составное тело' : 'Тело', value: String(selectedFigure ? body.id : owner) },
                       { label: 'Тип', value: body.kind === 1 ? 'static' : 'dynamic' },
                       { label: 'Форма', value: body.shape === 0 ? 'круг' : body.shape === 1 ? 'прямоугольник' : 'многоугольник' },
+                      { label: 'Сенсор', value: body.sensor ? 'да' : 'нет' },
+                      ...(body.shape === 0 ? [{ label: 'Радиус', value: formatLength(body.radius) }] : []),
+                      ...(body.shape === 1 ? [{ label: 'Размер', value: `${formatLength(body.halfWidth * 2)} × ${formatLength(body.halfHeight * 2)}` }] : []),
                       { label: 'Площадь', value: `${formatUiReadonly(selectedFigure || bodies.length <= 1 ? bodyArea(body) : bodies.reduce((sum, entry) => sum + bodyArea(entry), 0))} м²` },
                       { label: 'Масса', value: `${formatUiReadonly(selectedFigure ? figureMass : totalMass)} кг` },
                     ];
@@ -1613,8 +1644,8 @@ export function App() {
                     }
                     if (pose) {
                       lines.push(
-                        { label: 'X', value: `${formatUiReadonly(pose.x)} м` },
-                        { label: 'Y', value: `${formatUiReadonly(pose.y)} м` },
+                        { label: 'X', value: formatLength(pose.x) },
+                        { label: 'Y', value: formatLength(pose.y) },
                         { label: 'Угол', value: `${formatUiReadonly((pose.angle * 180) / Math.PI)}°` },
                         { label: 'Vx', value: `${formatUiReadonly(pose.vx)} м/с` },
                         { label: 'Vy', value: `${formatUiReadonly(pose.vy)} м/с` },

@@ -64,7 +64,7 @@ export interface JointPatch {
 }
 
 export interface EditorOpRequest {
-  kind: 'destroy' | 'clone' | 'transform' | 'velocity' | 'bodyKind' | 'convert' | 'flip' | 'createJoints' | 'material' | 'appearance' | 'joints' | 'circle' | 'collisionLayers' | 'merge' | 'split';
+  kind: 'destroy' | 'clone' | 'transform' | 'velocity' | 'bodyKind' | 'convert' | 'flip' | 'createJoints' | 'material' | 'appearance' | 'joints' | 'circle' | 'collisionLayers' | 'merge' | 'split' | 'sensor';
   bodyIds?: number[];
   figureIds?: number[];
   primaryId?: number;
@@ -78,6 +78,7 @@ export interface EditorOpRequest {
   appearance?: AppearancePatch;
   circle?: { radius?: number; limitRotation?: boolean };
   collision?: { mask?: number; layer?: number; enabled?: boolean };
+  sensor?: { sensor?: boolean; contactEvents?: boolean };
   bodyKind?: number;
   shape?: number;
   dx?: number;

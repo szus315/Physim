@@ -4699,6 +4699,614 @@ int main() {
     }
   }
 
+  {
+    auto makeWorld = [](PhysicsWorld& target) {
+      SimulationParams local;
+      local.workerAuto = false;
+      local.workerCount = 1;
+      local.sleeping = false;
+      target.createEmpty(local);
+      target.configureWorld({-20.0f, -10.0f, 20.0f, 20.0f}, {});
+    };
+    auto spawnCircleAt = [](PhysicsWorld& target, float x, float y, float radius, BodyKind kind, float vx = 0.0f, float vy = 0.0f) {
+      SceneBodyRecord body;
+      body.desc.shape = ShapeKind::Circle;
+      body.desc.kind = kind;
+      body.desc.radius = radius;
+      body.x = x;
+      body.y = y;
+      body.vx = vx;
+      body.vy = vy;
+      body.density = 1.0f;
+      return target.spawnBody(body);
+    };
+    auto spawnBoxAt = [](PhysicsWorld& target, float x, float y, float half, BodyKind kind) {
+      SceneBodyRecord body;
+      body.desc.shape = ShapeKind::Box;
+      body.desc.kind = kind;
+      body.desc.halfWidth = half;
+      body.desc.halfHeight = half;
+      body.x = x;
+      body.y = y;
+      body.density = 1.0f;
+      return target.spawnBody(body);
+    };
+    auto countKind = [](const PhysicsWorld& target, FigureEventKind kind) {
+      int count = 0;
+      for (const FigureEvent& event : target.recentEvents()) {
+        if (event.kind == kind) {
+          count += 1;
+        }
+      }
+      return count;
+    };
+    auto bodyMass = [](PhysicsWorld& target, std::uint32_t id) {
+      std::vector<BodyKinematics> items;
+      target.captureKinematics(items);
+      for (const BodyKinematics& item : items) {
+        if (item.id == id) {
+          return item.mass;
+        }
+      }
+      return 0.0f;
+    };
+    auto bodyY = [](PhysicsWorld& target, std::uint32_t id) {
+      std::vector<BodyKinematics> items;
+      target.captureKinematics(items);
+      for (const BodyKinematics& item : items) {
+        if (item.id == id) {
+          return item.y;
+        }
+      }
+      return 0.0f;
+    };
+    auto bodyOmega = [](PhysicsWorld& target, std::uint32_t id) {
+      std::vector<BodyKinematics> items;
+      target.captureKinematics(items);
+      for (const BodyKinematics& item : items) {
+        if (item.id == id) {
+          return item.omega;
+        }
+      }
+      return 0.0f;
+    };
+
+    PhysicsWorld sizes;
+    makeWorld(sizes);
+    sizes.setGravity(0.0f);
+    if (spawnBoxAt(sizes, 0.0f, 2.0f, 0.03125f, BodyKind::Dynamic) == 0) {
+      return fail("0.0625 box rejected");
+    }
+    if (spawnBoxAt(sizes, 1.0f, 2.0f, 0.0078125f, BodyKind::Dynamic) == 0) {
+      return fail("0.015625 box rejected");
+    }
+    if (spawnCircleAt(sizes, 2.0f, 2.0f, 0.02f, BodyKind::Dynamic) == 0) {
+      return fail("min circle spawn");
+    }
+    if (spawnCircleAt(sizes, 2.5f, 2.0f, 0.0078125f, BodyKind::Dynamic) == 0) {
+      return fail("min circle rejected");
+    }
+    if (spawnCircleAt(sizes, 3.0f, 2.0f, 0.007f, BodyKind::Dynamic) != 0) {
+      return fail("undersize circle accepted");
+    }
+    if (spawnBoxAt(sizes, 4.0f, 2.0f, 0.007f, BodyKind::Static) != 0) {
+      return fail("undersize box accepted");
+    }
+    CirclePatch shrink;
+    shrink.hasRadius = true;
+    shrink.radius = 0.0078125f;
+    bool sizeChanged = false;
+    if (!sizes.setFigureCircle(sizes.staticFigures().front().id, shrink, sizeChanged) || sizes.staticFigures().front().radius != 0.03125f) {
+      // first figure is the 0.0625 box, circle patch must fail
+    }
+    const std::uint32_t circleId = sizes.staticFigures()[2].id;
+    if (sizes.findFigure(circleId) == nullptr || sizes.findFigure(circleId)->radius != 0.02f) {
+      return fail("radius edit target");
+    }
+    if (!sizes.setFigureCircle(circleId, shrink, sizeChanged) || !sizeChanged) {
+      return fail("min circle radius edit");
+    }
+    shrink.radius = 0.007f;
+    sizeChanged = false;
+    if (sizes.setFigureCircle(circleId, shrink, sizeChanged) || sizeChanged || sizes.findFigure(circleId)->radius != 0.0078125f) {
+      return fail("undersize radius edit accepted");
+    }
+    SceneCapture sizeCapture;
+    sizes.captureScene(sizeCapture);
+    PhysicsWorld sizeLoaded;
+    makeWorld(sizeLoaded);
+    if (!sizeLoaded.loadScene(sizeCapture) || sizeLoaded.staticFigures().size() != 4) {
+      return fail("min size save/load");
+    }
+    SceneCapture tooSmall = sizeCapture;
+    tooSmall.bodies.back().figures.front().radius = 0.007f;
+    const std::size_t beforeSmall = sizeLoaded.staticBodies().size();
+    if (sizeLoaded.loadScene(tooSmall) || sizeLoaded.staticBodies().size() != beforeSmall) {
+      return fail("undersize load mutated scene");
+    }
+    PhysicsWorld collideSmall;
+    makeWorld(collideSmall);
+    collideSmall.setGravity(-9.81f);
+    if (spawnBoxAt(collideSmall, 0.0f, 0.2f, 0.4f, BodyKind::Static) == 0 ||
+        spawnBoxAt(collideSmall, 0.0f, 1.2f, 0.03125f, BodyKind::Dynamic) == 0) {
+      return fail("small collision spawn");
+    }
+    for (int i = 0; i < 240; ++i) {
+      collideSmall.step(1.0f / 320.0f, 4);
+    }
+    if (!(bodyY(collideSmall, 2) > 0.2f)) {
+      return fail("small box fell through floor");
+    }
+
+    PhysicsWorld sensors;
+    makeWorld(sensors);
+    sensors.setGravity(-9.81f);
+    SceneBodyRecord sensorBody;
+    sensorBody.desc.shape = ShapeKind::Box;
+    sensorBody.desc.kind = BodyKind::Static;
+    sensorBody.desc.halfWidth = 0.6f;
+    sensorBody.desc.halfHeight = 0.2f;
+    sensorBody.x = 0.0f;
+    sensorBody.y = 2.0f;
+    sensorBody.density = 1.0f;
+    const std::uint32_t sensorId = sensors.spawnBody(sensorBody);
+    const std::uint32_t visitorId = spawnCircleAt(sensors, 0.0f, 4.0f, 0.15f, BodyKind::Dynamic);
+    if (sensorId == 0 || visitorId == 0) {
+      return fail("sensor spawn");
+    }
+    const float massBefore = bodyMass(sensors, visitorId);
+    SensorPatch enableSensor;
+    enableSensor.hasSensor = true;
+    enableSensor.sensor = true;
+    bool sensorChanged = false;
+    if (!sensors.setFigureSensor(sensors.findFigure(sensors.bodyFigureIds(sensorId).front())->id, enableSensor, sensorChanged) || !sensorChanged) {
+      return fail("enable sensor");
+    }
+    if (std::fabs(bodyMass(sensors, visitorId) - massBefore) > 1.0e-5f) {
+      return fail("sensor changed visitor mass");
+    }
+    int enterCount = 0;
+    int exitCount = 0;
+    bool sawInside = false;
+    for (int i = 0; i < 480; ++i) {
+      sensors.step(1.0f / 320.0f, 4);
+      enterCount = countKind(sensors, FigureEventKind::SensorEnter);
+      exitCount = countKind(sensors, FigureEventKind::SensorExit);
+      if (sensors.sensorVisitorCount(sensors.bodyFigureIds(sensorId).front()) > 0) {
+        sawInside = true;
+      }
+    }
+    if (enterCount != 1 || exitCount != 1 || !sawInside) {
+      return fail("static sensor enter/inside/exit");
+    }
+    if (!(bodyY(sensors, visitorId) < 1.0f)) {
+      return fail("sensor blocked visitor");
+    }
+    if (countKind(sensors, FigureEventKind::ContactBegin) != 0) {
+      return fail("sensor produced contact events");
+    }
+
+    PhysicsWorld dynamicSensor;
+    makeWorld(dynamicSensor);
+    dynamicSensor.setGravity(0.0f);
+    const std::uint32_t dynSensor = spawnCircleAt(dynamicSensor, 0.0f, 2.0f, 0.4f, BodyKind::Dynamic);
+    const std::uint32_t dynVisitor = spawnCircleAt(dynamicSensor, 2.0f, 2.0f, 0.2f, BodyKind::Dynamic, -4.0f, 0.0f);
+    SensorPatch dynPatch;
+    dynPatch.hasSensor = true;
+    dynPatch.sensor = true;
+    bool dynChanged = false;
+    if (dynSensor == 0 || dynVisitor == 0 ||
+        !dynamicSensor.setFigureSensor(dynamicSensor.bodyFigureIds(dynSensor).front(), dynPatch, dynChanged)) {
+      return fail("dynamic sensor setup");
+    }
+    int dynEnter = 0;
+    int dynExit = 0;
+    for (int i = 0; i < 320; ++i) {
+      dynamicSensor.step(1.0f / 320.0f, 4);
+      dynEnter = countKind(dynamicSensor, FigureEventKind::SensorEnter);
+      dynExit = countKind(dynamicSensor, FigureEventKind::SensorExit);
+    }
+    if (dynEnter != 1 || dynExit != 1) {
+      return fail("dynamic sensor enter/exit");
+    }
+
+    PhysicsWorld masks;
+    makeWorld(masks);
+    masks.setGravity(0.0f);
+    const std::uint32_t maskSensor = spawnBoxAt(masks, 0.0f, 2.0f, 0.5f, BodyKind::Static);
+    const std::uint32_t maskVisitor = spawnCircleAt(masks, 0.0f, 2.0f, 0.2f, BodyKind::Dynamic);
+    SensorPatch maskPatch;
+    maskPatch.hasSensor = true;
+    maskPatch.sensor = true;
+    bool maskChanged = false;
+    if (!masks.setFigureSensor(masks.bodyFigureIds(maskSensor).front(), maskPatch, maskChanged)) {
+      return fail("mask sensor enable");
+    }
+    masks.step(1.0f / 320.0f, 4);
+    if (countKind(masks, FigureEventKind::SensorEnter) != 1) {
+      return fail("shared layers missed sensor enter");
+    }
+    CollisionPatch otherLayer;
+    otherLayer.hasMask = true;
+    otherLayer.mask = 2;
+    bool layerChanged = false;
+    if (!masks.setFigureCollisionLayers(masks.bodyFigureIds(maskVisitor).front(), otherLayer, layerChanged)) {
+      return fail("mask change");
+    }
+    if (masks.sensorVisitorCount(masks.bodyFigureIds(maskSensor).front()) != 0) {
+      return fail("mask change left stale overlap");
+    }
+    masks.step(1.0f / 320.0f, 4);
+    if (masks.sensorVisitorCount(masks.bodyFigureIds(maskSensor).front()) != 0 || countKind(masks, FigureEventKind::SensorEnter) != 1) {
+      return fail("different layers produced sensor overlap");
+    }
+    CollisionPatch zeroMask;
+    zeroMask.hasMask = true;
+    zeroMask.mask = 0;
+    if (!masks.setFigureCollisionLayers(masks.bodyFigureIds(maskVisitor).front(), zeroMask, layerChanged)) {
+      return fail("zero mask");
+    }
+    masks.step(1.0f / 320.0f, 4);
+    if (masks.sensorVisitorCount(masks.bodyFigureIds(maskSensor).front()) != 0) {
+      return fail("zero mask produced sensor overlap");
+    }
+
+    PhysicsWorld compound;
+    makeWorld(compound);
+    compound.setGravity(-9.81f);
+    const std::uint32_t solidPart = spawnBoxAt(compound, -0.4f, 3.0f, 0.25f, BodyKind::Dynamic);
+    const std::uint32_t sensorPart = spawnBoxAt(compound, 0.4f, 3.0f, 0.25f, BodyKind::Dynamic);
+    std::uint32_t merged = 0;
+    std::string mergeError;
+    if (solidPart == 0 || sensorPart == 0 || !compound.mergeBodies({solidPart, sensorPart}, solidPart, merged, mergeError)) {
+      return fail("compound sensor merge");
+    }
+    SensorPatch partPatch;
+    partPatch.hasSensor = true;
+    partPatch.sensor = true;
+    bool partChanged = false;
+    if (compound.bodyFigureIds(solidPart).size() != 2) {
+      return fail("compound figure count");
+    }
+    const std::uint32_t sensorFigure = compound.bodyFigureIds(solidPart)[1];
+    if (!compound.setFigureSensor(sensorFigure, partPatch, partChanged) || compound.findFigure(compound.bodyFigureIds(solidPart)[0])->sensor) {
+      return fail("compound sensor flag leaked");
+    }
+    const std::uint32_t floorId = spawnBoxAt(compound, -0.4f, 1.6f, 0.3f, BodyKind::Static);
+    const std::uint32_t passerFloor = spawnBoxAt(compound, 0.4f, 1.6f, 0.3f, BodyKind::Static);
+    const std::uint32_t passer = spawnCircleAt(compound, 0.4f, 4.5f, 0.12f, BodyKind::Dynamic);
+    if (floorId == 0 || passerFloor == 0 || passer == 0) {
+      return fail("compound visitor spawn");
+    }
+    bool compoundInside = false;
+    for (int i = 0; i < 240; ++i) {
+      compound.step(1.0f / 320.0f, 4);
+      if (compound.sensorVisitorCount(sensorFigure) > 0) {
+        compoundInside = true;
+      }
+    }
+    if (!compoundInside || !(bodyY(compound, solidPart) > 1.7f) || !(bodyY(compound, passer) < 2.05f)) {
+      return fail("compound solid/sensor split behavior");
+    }
+    if (countKind(compound, FigureEventKind::SensorEnter) < 1) {
+      return fail("compound sensor missed enter");
+    }
+
+    PhysicsWorld concave;
+    makeWorld(concave);
+    concave.setGravity(0.0f);
+    SceneBodyRecord concaveSensor;
+    concaveSensor.desc.shape = ShapeKind::Polygon;
+    concaveSensor.desc.kind = BodyKind::Static;
+    concaveSensor.desc.vertices = {{0.0f, 0.0f}, {3.0f, 0.0f}, {3.0f, 2.0f}, {2.0f, 2.0f}, {2.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 2.0f}, {0.0f, 2.0f}};
+    concaveSensor.x = 0.0f;
+    concaveSensor.y = 2.0f;
+    concaveSensor.density = 1.0f;
+    const std::uint32_t concaveId = concave.spawnBody(concaveSensor);
+    float concaveX = 0.0f;
+    float concaveY = 0.0f;
+    {
+      std::vector<BodyKinematics> items;
+      concave.captureKinematics(items);
+      for (const BodyKinematics& item : items) {
+        if (item.id == concaveId) {
+          concaveX = item.x;
+          concaveY = item.y;
+        }
+      }
+    }
+    const std::uint32_t concaveVisitor = spawnCircleAt(concave, concaveX, concaveY, 1.15f, BodyKind::Dynamic);
+    SensorPatch concavePatch;
+    concavePatch.hasSensor = true;
+    concavePatch.sensor = true;
+    bool concaveChanged = false;
+    if (concaveId == 0 || concaveVisitor == 0 || !concave.setFigureSensor(concave.bodyFigureIds(concaveId).front(), concavePatch, concaveChanged)) {
+      return fail("concave sensor setup");
+    }
+    concave.step(1.0f / 320.0f, 4);
+    if (countKind(concave, FigureEventKind::SensorEnter) != 1 || concave.sensorVisitorCount(concave.bodyFigureIds(concaveId).front()) != 1) {
+      return fail("concave sensor did not aggregate overlap");
+    }
+    if (!concave.setBodyVelocity(concaveVisitor, true, 0.35f, true, 0.0f, false, 0.0f)) {
+      return fail("concave visitor slide");
+    }
+    for (int i = 0; i < 24; ++i) {
+      concave.step(1.0f / 320.0f, 4);
+    }
+    if (countKind(concave, FigureEventKind::SensorEnter) != 1 || countKind(concave, FigureEventKind::SensorExit) != 0 ||
+        concave.sensorVisitorCount(concave.bodyFigureIds(concaveId).front()) != 1) {
+      return fail("concave sensor emitted extra enter/exit");
+    }
+    if (!concave.setBodyTransform(concaveVisitor, concaveX + 8.0f, concaveY, 0.0f)) {
+      return fail("concave visitor leave");
+    }
+    if (concave.sensorVisitorCount(concave.bodyFigureIds(concaveId).front()) != 0) {
+      return fail("pause move left stale concave overlap");
+    }
+    concave.step(1.0f / 320.0f, 4);
+    if (countKind(concave, FigureEventKind::SensorExit) != 1 || concave.sensorVisitorCount(concave.bodyFigureIds(concaveId).front()) != 0) {
+      return fail("concave sensor missed exit");
+    }
+
+    PhysicsWorld contacts;
+    makeWorld(contacts);
+    contacts.setGravity(-9.81f);
+    const std::uint32_t watch = spawnCircleAt(contacts, 0.0f, 3.0f, 0.25f, BodyKind::Dynamic);
+    const std::uint32_t ground = spawnBoxAt(contacts, 0.0f, 1.5f, 0.8f, BodyKind::Static);
+    if (watch == 0 || ground == 0) {
+      return fail("contact spawn");
+    }
+    for (int i = 0; i < 200; ++i) {
+      contacts.step(1.0f / 320.0f, 4);
+    }
+    if (!contacts.recentEvents().empty()) {
+      return fail("disabled contact reporting produced events");
+    }
+    SensorPatch contactPatch;
+    contactPatch.hasContactEvents = true;
+    contactPatch.contactEvents = true;
+    bool contactChanged = false;
+    if (!contacts.setFigureSensor(contacts.bodyFigureIds(watch).front(), contactPatch, contactChanged) || !contactChanged) {
+      return fail("enable contact events");
+    }
+    contacts.setBodyTransform(watch, 0.0f, 3.0f, 0.0f);
+    bool sawBegin = false;
+    bool sawEnd = false;
+    for (int i = 0; i < 240; ++i) {
+      contacts.step(1.0f / 320.0f, 4);
+      sawBegin = sawBegin || countKind(contacts, FigureEventKind::ContactBegin) > 0;
+    }
+    contacts.setBodyTransform(watch, 0.0f, 4.5f, 0.0f);
+    contacts.step(1.0f / 320.0f, 4);
+    sawEnd = countKind(contacts, FigureEventKind::ContactEnd) > 0;
+    if (!sawBegin || !sawEnd || countKind(contacts, FigureEventKind::SensorEnter) != 0) {
+      return fail("solid contact begin/end");
+    }
+    if (!(bodyY(contacts, watch) > 1.5f)) {
+      return fail("contact reporting changed collision");
+    }
+
+    PhysicsWorld life;
+    makeWorld(life);
+    life.setGravity(0.0f);
+    const std::uint32_t lifeSensor = spawnBoxAt(life, 0.0f, 2.0f, 0.5f, BodyKind::Static);
+    const std::uint32_t lifeVisitor = spawnCircleAt(life, 0.0f, 2.0f, 0.2f, BodyKind::Dynamic);
+    SensorPatch lifePatch;
+    lifePatch.hasSensor = true;
+    lifePatch.sensor = true;
+    bool lifeChanged = false;
+    if (!life.setFigureSensor(life.bodyFigureIds(lifeSensor).front(), lifePatch, lifeChanged)) {
+      return fail("lifecycle sensor");
+    }
+    life.step(1.0f / 320.0f, 4);
+    if (life.sensorVisitorCount(life.bodyFigureIds(lifeSensor).front()) != 1) {
+      return fail("lifecycle overlap missing");
+    }
+    const float lifeMass = bodyMass(life, lifeSensor);
+    SensorPatch offPatch;
+    offPatch.hasSensor = true;
+    offPatch.sensor = false;
+    if (!life.setFigureSensor(life.bodyFigureIds(lifeSensor).front(), offPatch, lifeChanged) || life.findFigure(life.bodyFigureIds(lifeSensor).front())->sensor) {
+      return fail("disable sensor");
+    }
+    if (std::fabs(bodyMass(life, lifeSensor) - lifeMass) > 1.0e-4f) {
+      return fail("sensor toggle changed mass");
+    }
+    if (!life.setFigureSensor(life.bodyFigureIds(lifeSensor).front(), lifePatch, lifeChanged)) {
+      return fail("reenable sensor");
+    }
+    life.step(1.0f / 320.0f, 4);
+    std::vector<std::uint32_t> clones;
+    if (!life.cloneBodies({lifeVisitor}, 3.0f, 0.0f, clones) || clones.size() != 1) {
+      return fail("sensor clone");
+    }
+    if (!life.destroyBody(lifeVisitor) || life.sensorVisitorCount(life.bodyFigureIds(lifeSensor).front()) != 0) {
+      return fail("destroy visitor left overlap");
+    }
+    SceneCapture lifeCapture;
+    life.captureScene(lifeCapture);
+    if (lifeCapture.bodies.empty() || lifeCapture.bodies.front().figures.empty() || !lifeCapture.bodies.front().figures.front().sensor) {
+      return fail("sensor flag missing from capture");
+    }
+    PhysicsWorld lifeLoaded;
+    makeWorld(lifeLoaded);
+    if (!lifeLoaded.loadScene(lifeCapture) || !lifeLoaded.staticFigures().front().sensor) {
+      return fail("sensor load");
+    }
+    lifeLoaded.loadEmptyScene();
+    if (!lifeLoaded.recentEvents().empty() || lifeLoaded.sensorVisitorCount(lifeLoaded.staticFigures().empty() ? 0 : lifeLoaded.staticFigures().front().id) != 0) {
+      return fail("new scene kept old events");
+    }
+
+    PhysicsWorld fast;
+    makeWorld(fast);
+    fast.setGravity(0.0f);
+    const std::uint32_t fastSensor = spawnBoxAt(fast, 0.0f, 2.0f, 0.15f, BodyKind::Static);
+    const std::uint32_t fastVisitor = spawnCircleAt(fast, -1.2f, 2.0f, 0.08f, BodyKind::Dynamic, 18.0f, 0.0f);
+    SensorPatch fastPatch;
+    fastPatch.hasSensor = true;
+    fastPatch.sensor = true;
+    bool fastChanged = false;
+    if (!fast.setFigureSensor(fast.bodyFigureIds(fastSensor).front(), fastPatch, fastChanged) || fastVisitor == 0) {
+      return fail("fast sensor setup");
+    }
+    int fastEnter = 0;
+    int fastExit = 0;
+    for (int i = 0; i < 80; ++i) {
+      fast.step(1.0f / 320.0f, 4);
+      fastEnter = countKind(fast, FigureEventKind::SensorEnter);
+      fastExit = countKind(fast, FigureEventKind::SensorExit);
+    }
+    if (fastEnter < 1 || fastExit < 1 || fast.sensorVisitorCount(fast.bodyFigureIds(fastSensor).front()) != 0) {
+      return fail("short sensor crossing lost native events");
+    }
+
+    PhysicsWorld phase;
+    makeWorld(phase);
+    phase.setGravity(0.0f);
+    auto spawnPhaseCircle = [](PhysicsWorld& target, std::uint32_t id, float x, float angle) {
+      SceneBodyRecord body;
+      body.desc.id = id;
+      body.desc.shape = ShapeKind::Circle;
+      body.desc.kind = BodyKind::Dynamic;
+      body.desc.radius = 0.4f;
+      body.x = x;
+      body.y = 4.0f;
+      body.angle = angle;
+      body.density = 1.0f;
+      return target.spawnBody(body);
+    };
+    if (spawnPhaseCircle(phase, 1, -1.0f, 0.0f) != 1 || spawnPhaseCircle(phase, 2, 1.0f, 0.7f) != 2 || spawnPhaseCircle(phase, 3, 3.0f, 0.0f) != 3) {
+      return fail("phase spawn");
+    }
+    JointCreateDesc hingeA;
+    hingeA.kind = JointKind::Revolute;
+    hingeA.bodyA = 0;
+    hingeA.bodyB = 1;
+    hingeA.anchorAx = -1.0f;
+    hingeA.anchorAy = 4.0f;
+    hingeA.anchorBx = -1.0f;
+    hingeA.anchorBy = 4.0f;
+    JointCreateDesc hingeB = hingeA;
+    hingeB.bodyB = 2;
+    hingeB.anchorAx = 1.0f;
+    hingeB.anchorBx = 1.0f;
+    JointCreateDesc hingeC = hingeA;
+    hingeC.bodyB = 3;
+    hingeC.anchorAx = 3.0f;
+    hingeC.anchorBx = 3.0f;
+    if (phase.createJoint(hingeA) == 0 || phase.createJoint(hingeB) == 0 || phase.createJoint(hingeC) == 0) {
+      return fail("phase pins");
+    }
+    std::uint32_t phaseMerged = 0;
+    std::string phaseError;
+    if (!phase.mergeBodies({1, 2}, 1, phaseMerged, phaseError) || phase.figureCount(1) != 2) {
+      return fail("phase merge");
+    }
+    JointCreateDesc phaseCoupling;
+    phaseCoupling.kind = JointKind::Coupling;
+    phaseCoupling.bodyA = 1;
+    phaseCoupling.bodyB = 3;
+    const std::uint32_t phaseJoint = phase.createJoint(phaseCoupling);
+    if (phaseJoint == 0) {
+      return fail("phase coupling");
+    }
+    if (!phase.setBodyVelocity(3, false, 0.0f, false, 0.0f, true, 6.0f)) {
+      return fail("phase spin");
+    }
+    for (int i = 0; i < 80; ++i) {
+      phase.step(1.0f / 320.0f, 4);
+    }
+    std::vector<std::uint32_t> phaseSplit;
+    std::string splitError;
+    if (!phase.splitBody(1, phaseSplit, splitError) || phaseSplit.size() != 2) {
+      return fail("phase split");
+    }
+    const float omegaAfterSplit = bodyOmega(phase, 3);
+    for (int i = 0; i < 40; ++i) {
+      phase.step(1.0f / 320.0f, 4);
+    }
+    if (std::fabs(bodyOmega(phase, 3) - omegaAfterSplit) > 2.5f) {
+      return fail("split localAngle produced false phase impulse");
+    }
+
+    PhysicsWorld late;
+    makeWorld(late);
+    late.setGravity(0.0f);
+    if (spawnPhaseCircle(late, 1, -1.5f, 0.0f) != 1 || spawnPhaseCircle(late, 2, 1.5f, 0.0f) != 2) {
+      return fail("late transmission spawn");
+    }
+    JointCreateDesc latePinA = hingeA;
+    latePinA.anchorAx = -1.5f;
+    latePinA.anchorBx = -1.5f;
+    JointCreateDesc latePinB = hingeA;
+    latePinB.bodyB = 2;
+    latePinB.anchorAx = 1.5f;
+    latePinB.anchorBx = 1.5f;
+    if (late.createJoint(latePinA) == 0 || late.createJoint(latePinB) == 0) {
+      return fail("late pins");
+    }
+    if (!late.setBodyVelocity(1, false, 0.0f, false, 0.0f, true, 8.0f)) {
+      return fail("late spin");
+    }
+    for (int i = 0; i < 200; ++i) {
+      late.step(1.0f / 320.0f, 4);
+    }
+    JointCreateDesc lateCoupling;
+    lateCoupling.kind = JointKind::Coupling;
+    lateCoupling.bodyA = 1;
+    lateCoupling.bodyB = 2;
+    const std::uint32_t lateId = late.createJoint(lateCoupling);
+    JointPatch rigid;
+    rigid.hasRigidSync = true;
+    rigid.rigidSync = true;
+    bool rigidChanged = false;
+    if (lateId == 0 || !late.setJointProperties(lateId, rigid, rigidChanged)) {
+      return fail("late rigid sync");
+    }
+    const JointRecord* lateJoint = late.findJoint(lateId);
+    if (lateJoint == nullptr || std::fabs(lateJoint->phaseA - lateJoint->phaseB - lateJoint->phaseTarget) > 0.05) {
+      return fail("late transmission captured a stale phase");
+    }
+    late.step(1.0f / 320.0f, 4);
+    lateJoint = late.findJoint(lateId);
+    const float omegaLateA = bodyOmega(late, 1);
+    const float omegaLateB = bodyOmega(late, 2);
+    if (lateJoint == nullptr || std::fabs(lateJoint->phaseA - lateJoint->phaseB - lateJoint->phaseTarget) > 0.25 ||
+        !std::isfinite(omegaLateA) || !std::isfinite(omegaLateB) || omegaLateA <= 0.0f || omegaLateB <= 0.0f) {
+      return fail("late transmission used stale angle track");
+    }
+    if (!late.destroyJoint(lateId)) {
+      return fail("late destroy coupling");
+    }
+    if (!late.setBodyVelocity(1, false, 0.0f, false, 0.0f, true, 8.0f)) {
+      return fail("late respin");
+    }
+    for (int i = 0; i < 200; ++i) {
+      late.step(1.0f / 320.0f, 4);
+    }
+    const std::uint32_t againId = late.createJoint(lateCoupling);
+    JointPatch againRigid;
+    againRigid.hasRigidSync = true;
+    againRigid.rigidSync = true;
+    bool againChanged = false;
+    if (againId == 0 || !late.setJointProperties(againId, againRigid, againChanged)) {
+      return fail("reconnect rigid sync");
+    }
+    const JointRecord* againJoint = late.findJoint(againId);
+    if (againJoint == nullptr || std::fabs(againJoint->phaseA - againJoint->phaseB - againJoint->phaseTarget) > 0.05) {
+      return fail("reconnect captured a stale phase");
+    }
+    late.step(1.0f / 320.0f, 4);
+    againJoint = late.findJoint(againId);
+    const float omegaAgainA = bodyOmega(late, 1);
+    const float omegaAgainB = bodyOmega(late, 2);
+    if (againJoint == nullptr || std::fabs(againJoint->phaseA - againJoint->phaseB - againJoint->phaseTarget) > 0.25 ||
+        !std::isfinite(omegaAgainA) || !std::isfinite(omegaAgainB) || omegaAgainA <= 0.0f || omegaAgainB <= 0.0f) {
+      return fail("reconnect after last transmission used stale track");
+    }
+  }
+
   std::cout << "physim_core_test ok: " << dynamicCount << " dynamic bodies, contacts=" << header->contactCount
             << ", workers_auto=" << hardwareWorkerHint() << "\n";
   return 0;

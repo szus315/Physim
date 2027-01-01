@@ -68,6 +68,13 @@ struct CirclePatch {
   bool limitRotation = true;
 };
 
+struct SensorPatch {
+  bool hasSensor = false;
+  bool sensor = false;
+  bool hasContactEvents = false;
+  bool contactEvents = false;
+};
+
 inline constexpr std::uint16_t kDefaultCollisionLayers = 1;
 inline constexpr std::uint16_t kAllCollisionLayers = 0xFFFFu;
 
@@ -96,6 +103,19 @@ struct Vec2 {
 inline constexpr int kMaxFiguresPerBody = 32;
 inline constexpr int kMaxCollisionShapesPerBody = 256;
 inline constexpr float kBeltCenterTolerance = 1.0e-3f;
+inline constexpr float kMinGridStep = 0.015625f;
+inline constexpr float kMinCircleRadius = 0.0078125f;
+inline constexpr float kMinBoxHalfExtent = 0.0078125f;
+inline constexpr float kMaxFigureExtent = 10000.0f;
+inline constexpr int kMaxFigureEvents = 256;
+
+inline bool circleRadiusValid(float radius) {
+  return radius >= kMinCircleRadius && radius <= kMaxFigureExtent;
+}
+
+inline bool boxHalfValid(float half) {
+  return half >= kMinBoxHalfExtent && half <= kMaxFigureExtent;
+}
 
 struct FigureStaticDesc {
   std::uint32_t id = 0;
@@ -113,9 +133,33 @@ struct FigureStaticDesc {
   float restitution = 0.1f;
   bool limitRotation = true;
   std::uint16_t collisionLayers = kDefaultCollisionLayers;
+  bool sensor = false;
+  bool contactEvents = false;
   float localX = 0.0f;
   float localY = 0.0f;
   float localAngle = 0.0f;
+};
+
+enum class FigureEventKind : std::uint8_t {
+  SensorEnter = 0,
+  SensorExit = 1,
+  ContactBegin = 2,
+  ContactEnd = 3,
+};
+
+struct FigureEvent {
+  FigureEventKind kind = FigureEventKind::SensorEnter;
+  std::uint32_t figureA = 0;
+  std::uint32_t figureB = 0;
+  std::uint32_t bodyA = 0;
+  std::uint32_t bodyB = 0;
+  std::uint64_t stepIndex = 0;
+  std::uint32_t sequence = 0;
+};
+
+struct SensorRuntime {
+  std::uint32_t figureId = 0;
+  std::uint32_t visitorCount = 0;
 };
 
 struct BodyStaticDesc {

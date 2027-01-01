@@ -273,6 +273,7 @@ bool PhysicsWorld::destroyJoint(std::uint32_t id) {
   impl_->jointHandles.erase(impl_->jointHandles.begin() + static_cast<std::ptrdiff_t>(index));
   joints_.erase(joints_.begin() + static_cast<std::ptrdiff_t>(index));
   rebuildJointIndex();
+  dropUnusedAngleTracks();
   return true;
 }
 
@@ -1108,6 +1109,25 @@ bool transmissionSolvedInCallback(const JointRecord& joint) {
 
 }  // namespace
 
+bool PhysicsWorld::bodyHasTransmission(std::uint32_t bodyId) const {
+  for (const JointRecord& joint : joints_) {
+    if (jointIsTransmission(joint.kind) && (joint.bodyA == bodyId || joint.bodyB == bodyId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void PhysicsWorld::dropUnusedAngleTracks() {
+  for (auto it = impl_->angleTracks.begin(); it != impl_->angleTracks.end();) {
+    if (!bodyHasTransmission(it->first)) {
+      it = impl_->angleTracks.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
 void PhysicsWorld::ensureAngleTrack(std::uint32_t bodyId) {
   Impl::AngleTrack& track = impl_->angleTracks[bodyId];
   if (track.ready) {
@@ -1178,6 +1198,10 @@ void PhysicsWorld::reconcileAngleTracks() {
 }
 
 void PhysicsWorld::followAuthoredRotation(std::uint32_t bodyId, float oldAngle, float newAngle) {
+  if (!bodyHasTransmission(bodyId)) {
+    impl_->angleTracks.erase(bodyId);
+    return;
+  }
   Impl::AngleTrack& track = impl_->angleTracks[bodyId];
   if (!track.ready) {
     track.continuous = newAngle;
@@ -1230,7 +1254,6 @@ void PhysicsWorld::recaptureFigureBelts(std::uint32_t figureId) {
 }
 
 double PhysicsWorld::continuousAngle(std::uint32_t bodyId) {
-  ensureAngleTrack(bodyId);
   const auto it = impl_->angleTracks.find(bodyId);
   if (it != impl_->angleTracks.end() && it->second.ready) {
     return it->second.continuous;
@@ -1368,7 +1391,7 @@ bool PhysicsWorld::remappedTransmissionsValid(const std::vector<JointRecord>& jo
   return true;
 }
 
-void PhysicsWorld::retargetTransmission(JointRecord& joint, std::uint32_t oldBodyA, std::uint32_t oldBodyB, double oldQA, double oldQB) {
+void PhysicsWorld::retargetTransmission(JointRecord& joint, std::uint32_t /*oldBodyA*/, std::uint32_t /*oldBodyB*/, double oldQA, double oldQB) {
   if (!jointIsTransmission(joint.kind)) {
     return;
   }
@@ -1379,12 +1402,6 @@ void PhysicsWorld::retargetTransmission(JointRecord& joint, std::uint32_t oldBod
   }
   const double newQA = continuousAngle(joint.bodyA);
   const double newQB = continuousAngle(joint.bodyB);
-  if (joint.bodyA == oldBodyA && joint.bodyB == oldBodyB) {
-    joint.phaseA = newQA;
-    joint.phaseB = newQB;
-    joint.phaseStored = true;
-    return;
-  }
   joint.phaseTarget += static_cast<double>(radiusA) * (newQA - oldQA) - static_cast<double>(radiusB) * (newQB - oldQB);
   joint.phaseA = newQA;
   joint.phaseB = newQB;

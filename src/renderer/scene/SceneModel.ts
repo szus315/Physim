@@ -1,5 +1,5 @@
 import type { Snapshot, StaticBody, StaticJoint } from '../protocol';
-import type { BodyPropertyUpdate } from '../gateway/PhysicsGateway';
+import type { BodyPropertyUpdate, FigureEventView, SensorRuntimeView } from '../gateway/PhysicsGateway';
 
 function rgbCss(color: { r: number; g: number; b: number }): string {
   return `rgb(${color.r}, ${color.g}, ${color.b})`;
@@ -14,6 +14,10 @@ export class SceneModel {
   propertyRevision = 0;
   snapshot: Snapshot | null = null;
   sceneEpoch = 0;
+  eventSequence = 0;
+  eventOverflow = false;
+  events: FigureEventView[] = [];
+  sensors: SensorRuntimeView[] = [];
 
   replaceStaticScene(generation: number, bodies: StaticBody[], joints: StaticJoint[] = []): void {
     this.staticGeneration = generation;
@@ -86,6 +90,10 @@ export class SceneModel {
     propertyRevision = 0,
     propertyUpdates: BodyPropertyUpdate[] = [],
     jointUpdates: StaticJoint[] = [],
+    eventSequence = 0,
+    eventOverflow = false,
+    events: FigureEventView[] = [],
+    sensors: SensorRuntimeView[] = [],
   ): boolean {
     const current = snapshot ?? this.snapshot;
     if (!current) {
@@ -103,6 +111,24 @@ export class SceneModel {
     this.propertyRevision = propertyRevision;
     this.sceneEpoch = sceneEpoch;
     this.snapshot = current;
+    this.eventSequence = eventSequence;
+    this.eventOverflow = eventOverflow;
+    this.events = events;
+    this.sensors = sensors;
     return true;
+  }
+
+  sensorVisitorCount(figureId: number): number {
+    return this.sensors.find((item) => item.figureId === figureId)?.visitorCount ?? 0;
+  }
+
+  lastEventText(figureId?: number): string {
+    const event = [...this.events].reverse().find((item) => figureId === undefined || item.figureA === figureId || item.figureB === figureId);
+    if (!event) {
+      return this.eventOverflow ? 'Буфер событий переполнен' : '';
+    }
+    const names = ['вход', 'выход', 'контакт', 'конец контакта'];
+    const prefix = this.eventOverflow ? 'переполнение · ' : '';
+    return `${prefix}${names[event.kind] ?? 'событие'} · фигуры ${event.figureA} и ${event.figureB}`;
   }
 }

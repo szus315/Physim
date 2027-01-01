@@ -1,5 +1,7 @@
 export const SCENE_FORMAT = 'physcene';
-export const SCENE_FORMAT_VERSION = 2;
+export const SCENE_FORMAT_VERSION = 3;
+export const MIN_CIRCLE_RADIUS = 0.0078125;
+export const MIN_BOX_HALF = 0.0078125;
 
 export interface SceneCamera {
   x: number;
@@ -67,6 +69,8 @@ export interface SceneFigureDocument {
   restitution: number;
   limitRotation?: boolean;
   collisionLayers?: number;
+  sensor: boolean;
+  contactEvents: boolean;
   localX: number;
   localY: number;
   localAngle: number;
@@ -185,6 +189,8 @@ export interface NativeSceneCapture {
       restitution: number;
       limitRotation?: boolean;
       collisionLayers?: number;
+      sensor?: boolean;
+      contactEvents?: boolean;
       localX?: number;
       localY?: number;
       localAngle?: number;
@@ -386,6 +392,8 @@ export function documentFromCapture(
         restitution: figure.restitution,
         limitRotation: figure.shape === 0 ? figure.limitRotation !== false : true,
         collisionLayers: figure.collisionLayers ?? 1,
+        sensor: figure.sensor === true,
+        contactEvents: figure.sensor === true ? false : figure.contactEvents === true,
         localX: figure.localX ?? 0,
         localY: figure.localY ?? 0,
         localAngle: figure.localAngle ?? 0,
@@ -488,6 +496,8 @@ export function captureFromDocument(document: SceneDocument): NativeSceneCapture
         restitution: figure.restitution,
         limitRotation: figure.shape === 'circle' ? figure.limitRotation !== false : true,
         collisionLayers: figure.collisionLayers ?? 1,
+        sensor: figure.sensor === true,
+        contactEvents: figure.sensor === true ? false : figure.contactEvents === true,
         localX: figure.localX,
         localY: figure.localY,
         localAngle: figure.localAngle,
@@ -718,12 +728,12 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
           errors.push(`Тело ${body.id}: слои столкновений должны быть целым числом от 0 до 65535.`);
         }
       }
-      if (body.shape === 'circle' && isFiniteNumber(body.radius) && !(body.radius > 0)) {
-        errors.push(`Тело ${body.id}: радиус должен быть положительным.`);
+      if (body.shape === 'circle' && isFiniteNumber(body.radius) && !(body.radius >= MIN_CIRCLE_RADIUS)) {
+        errors.push(`Тело ${body.id}: радиус меньше допустимого минимума.`);
       }
       if (body.shape === 'box' && isFiniteNumber(body.halfWidth) && isFiniteNumber(body.halfHeight)) {
-        if (!(body.halfWidth > 0) || !(body.halfHeight > 0)) {
-          errors.push(`Тело ${body.id}: размеры коробки должны быть положительными.`);
+        if (!(body.halfWidth >= MIN_BOX_HALF) || !(body.halfHeight >= MIN_BOX_HALF)) {
+          errors.push(`Тело ${body.id}: размеры коробки меньше допустимого минимума.`);
         }
       }
       if (body.shape === 'polygon' && (vertices.length < 3 || vertices.length > 128)) {
@@ -763,8 +773,19 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
               }
             });
           }
-          if (figure.shape === 'circle' && isFiniteNumber(figure.radius) && !(figure.radius > 0)) {
-            errors.push(`Тело ${body.id}: радиус фигуры должен быть положительным.`);
+          if (figure.shape === 'circle' && isFiniteNumber(figure.radius) && !(figure.radius >= MIN_CIRCLE_RADIUS)) {
+            errors.push(`Тело ${body.id}: радиус фигуры меньше допустимого минимума.`);
+          }
+          if (figure.shape === 'box' && isFiniteNumber(figure.halfWidth) && isFiniteNumber(figure.halfHeight)) {
+            if (!(Number(figure.halfWidth) >= MIN_BOX_HALF) || !(Number(figure.halfHeight) >= MIN_BOX_HALF)) {
+              errors.push(`Тело ${body.id}: размеры фигуры меньше допустимого минимума.`);
+            }
+          }
+          if (typeof figure.sensor !== 'boolean' || typeof figure.contactEvents !== 'boolean') {
+            errors.push(`Тело ${body.id}: у фигуры должны быть флаги sensor и contactEvents.`);
+          }
+          if (figure.sensor === true && figure.contactEvents === true) {
+            errors.push(`Тело ${body.id}: сенсор не может включать события столкновений.`);
           }
           if (figure.shape === 'polygon' && (figureVertices.length < 3 || figureVertices.length > 128)) {
             errors.push(`Тело ${body.id}: полигон фигуры должен иметь 3–128 вершин.`);
@@ -796,6 +817,8 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
             restitution: Number(figure.restitution ?? body.restitution),
             limitRotation: figure.shape === 'circle' ? figure.limitRotation !== false : true,
             collisionLayers: figure.collisionLayers === undefined ? 1 : Number(figure.collisionLayers),
+            sensor: figure.sensor === true,
+            contactEvents: figure.sensor === true ? false : figure.contactEvents === true,
             localX: Number(figure.localX ?? 0),
             localY: Number(figure.localY ?? 0),
             localAngle: Number(figure.localAngle ?? 0),

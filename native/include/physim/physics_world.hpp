@@ -99,6 +99,16 @@ class PhysicsWorld {
   bool setFigureAppearance(std::uint32_t figureId, const AppearancePatch& patch, bool& changed);
   bool setFigureCircle(std::uint32_t figureId, const CirclePatch& patch, bool& changed);
   bool setFigureCollisionLayers(std::uint32_t figureId, const CollisionPatch& patch, bool& changed);
+  bool setFigureSensor(std::uint32_t figureId, const SensorPatch& patch, bool& changed);
+  void collectFigureEvents();
+  const std::vector<FigureEvent>& recentEvents() const;
+  std::uint32_t eventSequence() const;
+  bool eventOverflow() const;
+  std::uint32_t sensorVisitorCount(std::uint32_t figureId) const;
+  void copySensorRuntime(std::vector<SensorRuntime>& out) const;
+  void clearEventRuntime();
+  void clearLiveOverlaps();
+  std::uint64_t stepIndex() const;
   bool scaleBodyMass(std::uint32_t bodyId, float mass, bool& changed);
   void refreshStaticMaterials();
   DragState dragState() const { return drag_; }
@@ -127,6 +137,12 @@ class PhysicsWorld {
   void indexFigure(std::size_t figureIndex);
   void syncPrimaryBodyDesc(std::size_t bodyIndex);
   bool attachFigureShapes(std::size_t figureIndex, b2BodyId bodyId);
+  bool figureGeometryValid(const FigureStaticDesc& figure) const;
+  bool recreateFigureShapes(std::size_t figureIndex);
+  void applyFigureEventFlags(std::size_t figureIndex);
+  void refreshEventReporting();
+  void emitFigureGone(std::uint32_t figureId);
+  void pushFigureEvent(FigureEvent event);
   void removeFiguresOfBody(std::uint32_t bodyId);
   FigureStaticDesc makeFigureFromBody(const SceneBodyRecord& record, std::uint32_t figureId) const;
   bool bodyHasUnlockedCircle(std::uint32_t bodyId) const;
@@ -158,6 +174,8 @@ class PhysicsWorld {
   void updateAngleTracks(bool solverPose);
   void reconcileAngleTracks();
   void ensureAngleTrack(std::uint32_t bodyId);
+  bool bodyHasTransmission(std::uint32_t bodyId) const;
+  void dropUnusedAngleTracks();
   void followAuthoredRotation(std::uint32_t bodyId, float oldAngle, float newAngle);
   void recaptureJointPhase(JointRecord& joint);
   void recaptureBodyTransmissions(std::uint32_t bodyId, bool beltsOnly);

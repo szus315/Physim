@@ -438,6 +438,9 @@ EditorOpResult Simulation::applyEditorOp(const EditorOp& op) {
       break;
     case EditorOpKind::Convert:
       result.ok = world_->convertBodiesShape(op.bodyIds, op.shape);
+      if (!result.ok) {
+        result.error = "Преобразование отклонено: итоговый размер меньше допустимого минимума или есть соединения.";
+      }
       break;
     case EditorOpKind::Flip:
       result.ok = world_->flipBodies(op.bodyIds, op.horizontal);
@@ -529,6 +532,34 @@ EditorOpResult Simulation::applyEditorOp(const EditorOp& op) {
     case EditorOpKind::Split:
       result.ok = !op.bodyIds.empty() && world_->splitBody(op.bodyIds.front(), result.createdIds, result.error);
       break;
+    case EditorOpKind::Sensor:
+      result.ok = !op.figureIds.empty() || !op.bodyIds.empty();
+      result.changed = false;
+      if (result.ok && !op.figureIds.empty()) {
+        for (std::uint32_t id : op.figureIds) {
+          bool changed = false;
+          if (!world_->setFigureSensor(id, op.sensor, changed)) {
+            result.ok = false;
+            break;
+          }
+          result.changed = result.changed || changed;
+        }
+      } else if (result.ok) {
+        for (std::uint32_t id : op.bodyIds) {
+          for (std::uint32_t figureId : world_->bodyFigureIds(id)) {
+            bool changed = false;
+            if (!world_->setFigureSensor(figureId, op.sensor, changed)) {
+              result.ok = false;
+              break;
+            }
+            result.changed = result.changed || changed;
+          }
+          if (!result.ok) {
+            break;
+          }
+        }
+      }
+      break;
     case EditorOpKind::CollisionLayers:
       result.ok = !op.bodyIds.empty() || !op.figureIds.empty();
       result.changed = false;
@@ -609,6 +640,8 @@ EditorOpResult Simulation::editorOp(const EditorOp& op, std::uint32_t sceneEpoch
             publishPropertyUpdate(id, nullptr, nullptr, &op.circle, nullptr, asFigure);
           }
         }
+      } else if (op.kind == EditorOpKind::Sensor) {
+        publishStaticScene();
       } else if (op.kind == EditorOpKind::CollisionLayers) {
         if (request->result.changed) {
           const bool asFigure = !op.figureIds.empty();
@@ -1129,6 +1162,10 @@ Simulation::FrameCopy Simulation::copyFrame(
       frame.jointUpdates.push_back(entry.second);
     }
   }
+  frame.eventSequence = eventSequence_;
+  frame.eventOverflow = eventOverflow_;
+  frame.events = latestEvents_;
+  frame.sensors = latestSensors_;
   frameCopies_ += 1;
   frameCopyMs_ += secondsSince(started, Clock::now()) * 1000.0;
   return frame;
@@ -1180,6 +1217,10 @@ void Simulation::publishStaticScene(bool replaceScene) {
   snapshot.header.staticGeneration = staticGeneration_;
   latestSnapshot_ = std::move(snapshot);
   latestSnapshotBytes_ = encodeSnapshot(latestSnapshot_);
+  eventSequence_ = world_->eventSequence();
+  eventOverflow_ = world_->eventOverflow();
+  latestEvents_ = world_->recentEvents();
+  world_->copySensorRuntime(latestSensors_);
   snapshotDirty_ = false;
 }
 
@@ -1750,6 +1791,8 @@ void Simulation::processCommands() {
                   publishPropertyUpdate(id, nullptr, nullptr, &command.editorRequest->op.circle, nullptr, asFigure);
                 }
               }
+            } else if (command.editorRequest->op.kind == EditorOpKind::Sensor) {
+              publishStaticScene();
             } else if (command.editorRequest->op.kind == EditorOpKind::CollisionLayers) {
               if (command.editorRequest->result.changed) {
                 const bool asFigure = !command.editorRequest->op.figureIds.empty();
@@ -1846,6 +1889,10 @@ void Simulation::publishSnapshot(float stepMs) {
   snapshot.header.staticGeneration = staticGeneration_;
   latestSnapshot_ = std::move(snapshot);
   latestSnapshotBytes_ = encodeSnapshot(latestSnapshot_);
+  eventSequence_ = world_->eventSequence();
+  eventOverflow_ = world_->eventOverflow();
+  latestEvents_ = world_->recentEvents();
+  world_->copySensorRuntime(latestSensors_);
   snapshotDirty_ = false;
 }
 

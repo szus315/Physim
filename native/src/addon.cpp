@@ -423,6 +423,30 @@ Napi::Value GetFrame(const Napi::CallbackInfo& info) {
     jointUpdates.Set(i, item);
   }
   out.Set("jointUpdates", jointUpdates);
+  out.Set("eventSequence", frame.eventSequence);
+  out.Set("eventOverflow", frame.eventOverflow);
+  Napi::Array events = Napi::Array::New(info.Env(), frame.events.size());
+  for (std::size_t i = 0; i < frame.events.size(); ++i) {
+    const physim::FigureEvent& event = frame.events[i];
+    Napi::Object item = Napi::Object::New(info.Env());
+    item.Set("kind", static_cast<int>(event.kind));
+    item.Set("figureA", event.figureA);
+    item.Set("figureB", event.figureB);
+    item.Set("bodyA", event.bodyA);
+    item.Set("bodyB", event.bodyB);
+    item.Set("stepIndex", Napi::Number::New(info.Env(), static_cast<double>(event.stepIndex)));
+    item.Set("sequence", event.sequence);
+    events.Set(i, item);
+  }
+  out.Set("events", events);
+  Napi::Array sensors = Napi::Array::New(info.Env(), frame.sensors.size());
+  for (std::size_t i = 0; i < frame.sensors.size(); ++i) {
+    Napi::Object item = Napi::Object::New(info.Env());
+    item.Set("figureId", frame.sensors[i].figureId);
+    item.Set("visitorCount", frame.sensors[i].visitorCount);
+    sensors.Set(i, item);
+  }
+  out.Set("sensors", sensors);
   return out;
 }
 
@@ -555,6 +579,8 @@ Napi::Object captureToJs(Napi::Env env, const physim::SceneCapture& capture) {
       figureItem.Set("restitution", figure.restitution);
       figureItem.Set("limitRotation", figure.limitRotation);
       figureItem.Set("collisionLayers", figure.collisionLayers);
+      figureItem.Set("sensor", figure.sensor);
+      figureItem.Set("contactEvents", figure.contactEvents);
       figureItem.Set("localX", figure.localX);
       figureItem.Set("localY", figure.localY);
       figureItem.Set("localAngle", figure.localAngle);
@@ -838,6 +864,11 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
             return false;
           }
           figure.collisionLayers = static_cast<std::uint16_t>(layers);
+        }
+        figure.sensor = boolField(figureItem, "sensor", false);
+        figure.contactEvents = boolField(figureItem, "contactEvents", false);
+        if (figure.sensor) {
+          figure.contactEvents = false;
         }
         if (figureItem.Has("vertices") && figureItem.Get("vertices").IsArray()) {
           const Napi::Array vertices = figureItem.Get("vertices").As<Napi::Array>();
@@ -1298,6 +1329,8 @@ Napi::Value EditorOp(const Napi::CallbackInfo& info) {
     op.kind = physim::EditorOpKind::Merge;
   } else if (kind == "split") {
     op.kind = physim::EditorOpKind::Split;
+  } else if (kind == "sensor") {
+    op.kind = physim::EditorOpKind::Sensor;
   } else {
     return out;
   }
@@ -1433,6 +1466,22 @@ Napi::Value EditorOp(const Napi::CallbackInfo& info) {
       return out;
     }
   } else if (op.kind == physim::EditorOpKind::CollisionLayers) {
+    return out;
+  }
+  if (obj.Has("sensor") && obj.Get("sensor").IsObject()) {
+    const Napi::Object sensor = obj.Get("sensor").As<Napi::Object>();
+    if (sensor.Has("sensor")) {
+      op.sensor.hasSensor = true;
+      op.sensor.sensor = boolField(sensor, "sensor", false);
+    }
+    if (sensor.Has("contactEvents")) {
+      op.sensor.hasContactEvents = true;
+      op.sensor.contactEvents = boolField(sensor, "contactEvents", false);
+    }
+    if (!op.sensor.hasSensor && !op.sensor.hasContactEvents) {
+      return out;
+    }
+  } else if (op.kind == physim::EditorOpKind::Sensor) {
     return out;
   }
   const physim::EditorOpResult result = sim().editorOp(op, epochArg(info, 1));

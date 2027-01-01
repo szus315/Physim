@@ -78,6 +78,10 @@ class Simulation {
     bool hasStatic = false;
     std::vector<BodyPropertyUpdate> propertyUpdates;
     std::vector<JointRecord> jointUpdates;
+    std::uint32_t eventSequence = 0;
+    bool eventOverflow = false;
+    std::vector<FigureEvent> events;
+    std::vector<SensorRuntime> sensors;
   };
   FrameCopy copyFrame(
       std::uint32_t knownGeneration,
@@ -257,6 +261,10 @@ class Simulation {
   std::uint32_t propertyRevision_ = 0;
   std::unordered_map<std::uint32_t, BodyPropertyUpdate> propertyUpdates_;
   std::unordered_map<std::uint32_t, JointRecord> jointUpdates_;
+  std::uint32_t eventSequence_ = 0;
+  bool eventOverflow_ = false;
+  std::vector<FigureEvent> latestEvents_;
+  std::vector<SensorRuntime> latestSensors_;
 
   std::thread thread_;
   std::atomic<bool> running_{false};

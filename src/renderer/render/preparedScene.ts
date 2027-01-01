@@ -99,6 +99,8 @@ export function createPreparedScene(count: number, seed = 169217280, kind: 'mixe
         restitution: 0.1,
         limitRotation: true,
         collisionLayers: 1,
+        sensor: false,
+        contactEvents: false,
       };
     } else if (kindRoll < 6) {
       const radius = 0.12 + Math.round(random() * 4) * 0.02;
@@ -119,6 +121,8 @@ export function createPreparedScene(count: number, seed = 169217280, kind: 'mixe
         restitution: 0.1,
         limitRotation: true,
         collisionLayers: 1,
+        sensor: false,
+        contactEvents: false,
       };
     } else if (kindRoll < 9) {
       const halfWidth = 0.12 + Math.round(random() * 3) * 0.02;
@@ -145,6 +149,8 @@ export function createPreparedScene(count: number, seed = 169217280, kind: 'mixe
         restitution: 0.1,
         limitRotation: true,
         collisionLayers: 1,
+        sensor: false,
+        contactEvents: false,
       };
     } else {
       const radius = 0.14 + Math.round(random() * 3) * 0.02;
@@ -169,6 +175,8 @@ export function createPreparedScene(count: number, seed = 169217280, kind: 'mixe
         restitution: 0.1,
         limitRotation: true,
         collisionLayers: 1,
+        sensor: false,
+        contactEvents: false,
       };
     }
     bodies.push({

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { lengthDisplayUnit, type LengthUnit } from './formatNumber';
 import { NumericInput } from './NumericInput';
 import { Slider } from './Slider';
 
@@ -13,6 +14,7 @@ export function PropertyField({
   step = 0.1,
   integer = false,
   geometry = false,
+  length = false,
   field,
   disabled = false,
   onChange,
@@ -27,6 +29,7 @@ export function PropertyField({
   step?: number;
   integer?: boolean;
   geometry?: boolean;
+  length?: boolean;
   field?: string;
   disabled?: boolean;
   onChange: (value: number) => void;
@@ -34,6 +37,7 @@ export function PropertyField({
   const [local, setLocal] = useState(value);
   const [dragging, setDragging] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [frozenUnit, setFrozenUnit] = useState<LengthUnit | null>(null);
   const frozenMin = useRef(Math.min(sliderMin ?? min ?? 0, value));
   const frozenMax = useRef(Math.max(sliderMax, value));
   const lastSent = useRef(value);
@@ -45,6 +49,7 @@ export function PropertyField({
       lastSent.current = value;
       frozenMin.current = Math.min(sliderMin ?? min ?? 0, value);
       frozenMax.current = Math.max(sliderMax, value);
+      setFrozenUnit(null);
     }
   }, [editing, min, sliderMax, sliderMin, value]);
 
@@ -68,7 +73,12 @@ export function PropertyField({
     <div
       className="property-field"
       data-field={field}
-      onFocus={() => setFocused(true)}
+      onFocus={() => {
+        setFocused(true);
+        if (length && frozenUnit === null) {
+          setFrozenUnit(lengthDisplayUnit(local));
+        }
+      }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
           setFocused(false);
@@ -84,10 +94,11 @@ export function PropertyField({
           step={integer ? step : 'any'}
           integer={integer}
           geometry={geometry}
+          length={length}
           disabled={disabled}
           onChange={emit}
         />
-        <span className="unit">{unit ?? ''}</span>
+        <span className="unit">{length ? (frozenUnit ?? lengthDisplayUnit(local)) : (unit ?? '')}</span>
       </div>
       <Slider
         value={local}
@@ -98,6 +109,9 @@ export function PropertyField({
         onDragStart={() => {
           frozenMin.current = Math.min(rangeMin, local);
           frozenMax.current = Math.max(sliderMax, local);
+          if (length) {
+            setFrozenUnit(lengthDisplayUnit(local));
+          }
           setDragging(true);
         }}
         onDragEnd={() => {

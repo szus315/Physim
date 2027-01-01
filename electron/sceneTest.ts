@@ -826,6 +826,49 @@ export async function runSceneTest(session: SceneSession, native: NativeLike, us
       throw new Error('snapshot velocity record size mismatch');
     }
 
+    native.newEmptyScene();
+    native.setPaused(true);
+    await sleep(40);
+    const sensorId = native.spawnBody({ shape: 1, kind: 1, x: 0, y: 3, halfWidth: 0.03125, halfHeight: 0.03125 });
+    const sensorOp = native.editorOp({
+      kind: 'sensor',
+      bodyIds: [sensorId],
+      sensor: { sensor: true },
+    });
+    if (sensorId <= 0 || !sensorOp.ok) {
+      throw new Error('small sensor box setup failed');
+    }
+    const sensorDoc = documentFromCapture(native.captureScene() as unknown as NativeSceneCapture, {
+      id: 'sensor-small',
+      name: 'Sensor small',
+      camera: { x: 0, y: 6, pixelsPerMeter: 42 },
+    });
+    if (sensorDoc.formatVersion !== 3 || sensorDoc.bodies[0]?.figures[0]?.sensor !== true || Math.abs((sensorDoc.bodies[0]?.halfWidth ?? 0) - 0.03125) > 1e-6) {
+      throw new Error('sensor flag or small size was not saved');
+    }
+    const sensorPath = path.join(userData, 'sensor-small.physcene');
+    fs.writeFileSync(sensorPath, serializeScene(sensorDoc));
+    const openedSensor = await session.openFile(sensorPath);
+    if (!openedSensor.ok) {
+      throw new Error(openedSensor.error || 'sensor scene failed to open');
+    }
+    const restoredSensor = (native.captureScene() as unknown as NativeSceneCapture).bodies.find((body) => body.id === sensorId);
+    if (!restoredSensor?.figures?.[0]?.sensor || Math.abs((restoredSensor.figures[0].halfWidth ?? 0) - 0.03125) > 1e-6) {
+      throw new Error('sensor flag or small size was not restored');
+    }
+    const missingSensor = JSON.parse(serializeScene(sensorDoc)) as SceneDocument;
+    delete (missingSensor.bodies[0].figures[0] as { sensor?: boolean }).sensor;
+    const missingSensorPath = path.join(userData, 'sensor-missing.physcene');
+    fs.writeFileSync(missingSensorPath, serializeScene(missingSensor));
+    const rejectedMissing = await session.openFile(missingSensorPath);
+    if (rejectedMissing.ok) {
+      throw new Error('scene without sensor flag was accepted');
+    }
+    const stillSensor = (native.captureScene() as unknown as NativeSceneCapture).bodies.find((body) => body.id === sensorId);
+    if (!stillSensor?.figures?.[0]?.sensor) {
+      throw new Error('rejected sensor scene mutated the current scene');
+    }
+
     result.ok = true;
     result.bodyCount = after.bodies.length;
     result.savedX = savedBody.x;

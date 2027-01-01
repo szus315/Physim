@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react';
-import { formatUiGeometry, formatUiNumber } from './formatNumber';
+import {
+  formatLengthValue,
+  formatUiGeometry,
+  formatUiNumber,
+  lengthDisplayUnit,
+  lengthValueToMeters,
+  metersToLengthValue,
+  type LengthUnit,
+} from './formatNumber';
 
 export function NumericInput({
   value,
@@ -8,6 +16,7 @@ export function NumericInput({
   step = 0.1,
   integer = false,
   geometry = false,
+  length = false,
   disabled = false,
   onChange,
 }: {
@@ -17,47 +26,68 @@ export function NumericInput({
   step?: number | 'any';
   integer?: boolean;
   geometry?: boolean;
+  length?: boolean;
   disabled?: boolean;
   onChange: (value: number) => void;
 }) {
   const [draft, setDraft] = useState(String(value));
   const [focused, setFocused] = useState(false);
   const [edited, setEdited] = useState(false);
-  const shown = geometry ? formatUiGeometry(value) : formatUiNumber(value, integer || (typeof step === 'number' && step >= 1));
+  const [frozenUnit, setFrozenUnit] = useState<LengthUnit | null>(null);
+  const unit = frozenUnit ?? lengthDisplayUnit(value);
+  const shown = length
+    ? formatLengthValue(value, unit)
+    : geometry
+      ? formatUiGeometry(value)
+      : formatUiNumber(value, integer || (typeof step === 'number' && step >= 1));
+  const shownMin = min === undefined ? undefined : length ? metersToLengthValue(min, unit) : min;
+  const shownMax = max === undefined ? undefined : length ? metersToLengthValue(max, unit) : max;
 
   useEffect(() => {
     if (!focused) {
       setDraft(shown);
       setEdited(false);
+      setFrozenUnit(null);
     }
   }, [focused, shown]);
+
+  const emitDisplay = (display: number): void => {
+    onChange(length ? lengthValueToMeters(display, unit) : display);
+  };
 
   return (
     <input
       type="number"
-      min={min}
-      max={max}
-      step={integer ? step : 'any'}
+      min={shownMin}
+      max={shownMax}
+      step={integer && !length ? step : 'any'}
       disabled={disabled}
       value={focused ? draft : shown}
       onFocus={() => {
+        const nextUnit = length ? lengthDisplayUnit(value) : unit;
         setFocused(true);
         setEdited(false);
+        if (length) {
+          setFrozenUnit(nextUnit);
+          setDraft(formatLengthValue(value, nextUnit));
+          return;
+        }
         setDraft(shown);
       }}
       onBlur={() => {
         setFocused(false);
         if (edited) {
-          commit(draft, min, max, onChange);
+          commit(draft, shownMin, shownMax, emitDisplay);
         }
         setEdited(false);
+        setFrozenUnit(null);
       }}
       onChange={(event) => {
         setEdited(true);
         setDraft(event.target.value);
         const next = Number(event.target.value);
         if (Number.isFinite(next)) {
-          onChange(clamp(next, min, max));
+          emitDisplay(clamp(next, shownMin, shownMax));
         }
       }}
     />
