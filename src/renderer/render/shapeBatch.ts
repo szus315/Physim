@@ -166,6 +166,7 @@ interface InstancedLayer {
   metaBuffer: Buffer;
   ids: number[];
   figures: StaticBody[];
+  capacity: number;
 }
 
 interface PolygonLayer {
@@ -310,23 +311,27 @@ export class ShapeBatch {
   }
 
   rebuild(staticBodies: StaticBody[]): void {
-    this.clear();
     this.ensureShaders();
     const circles = staticBodies.filter((body) => body.shape === 0);
     const boxes = staticBodies.filter((body) => body.shape === 1);
     const polygons = staticBodies.filter((body) => body.shape === 2);
-    if (circles.length > 0 && this.circleShader) {
-      this.circles = this.createInstanced(circles, this.circleShader);
-      this.root.addChildAt(this.circles.mesh, 0);
-    }
-    if (boxes.length > 0 && this.boxShader) {
-      this.boxes = this.createInstanced(boxes, this.boxShader);
-      this.root.addChildAt(this.boxes.mesh, this.circles ? 1 : 0);
-    }
-    if (polygons.length > 0 && this.polyShader && this.polyBorderShader) {
-      this.polygons = this.createPolygons(polygons);
-      this.root.addChild(this.polygons.fill);
-      this.root.addChild(this.polygons.border);
+    this.circles = this.syncInstancedLayer(this.circles, circles, this.circleShader, 0);
+    this.boxes = this.syncInstancedLayer(this.boxes, boxes, this.boxShader, this.circles ? 1 : 0);
+    const polygonKey = polygons
+      .map((body) => `${body.id}:${body.vertices.map((vertex) => `${vertex.x}:${vertex.y}`).join(',')}:${body.showBorder ? 1 : 0}`)
+      .join('|');
+    const currentPolygonKey = this.polygons
+      ? this.polygons.bodies
+          .map((body) => `${body.id}:${body.vertices.map((vertex) => `${vertex.x}:${vertex.y}`).join(',')}:${body.showBorder ? 1 : 0}`)
+          .join('|')
+      : '';
+    if (polygonKey !== currentPolygonKey) {
+      this.destroyPolygons();
+      if (polygons.length > 0 && this.polyShader && this.polyBorderShader) {
+        this.polygons = this.createPolygons(polygons);
+        this.root.addChild(this.polygons.fill);
+        this.root.addChild(this.polygons.border);
+      }
     }
     this.root.addChild(this.textLayer);
     this.rebuildLabels(staticBodies);
@@ -404,7 +409,83 @@ export class ShapeBatch {
       instanceCount: count,
     });
     const mesh = new Mesh({ geometry, shader });
-    return { mesh, geometry, pose, size, color, meta, poseBuffer, sizeBuffer, colorBuffer, metaBuffer, ids, figures: bodies };
+    return { mesh, geometry, pose, size, color, meta, poseBuffer, sizeBuffer, colorBuffer, metaBuffer, ids, figures: bodies, capacity: count };
+  }
+
+  private fillInstanced(layer: InstancedLayer, bodies: StaticBody[]): void {
+    layer.ids = [];
+    layer.figures = bodies;
+    bodies.forEach((body, index) => {
+      layer.ids.push(body.id);
+      if (body.shape === 0) {
+        layer.size[index * 2] = body.radius;
+        layer.size[index * 2 + 1] = body.radius;
+      } else {
+        layer.size[index * 2] = body.halfWidth;
+        layer.size[index * 2 + 1] = body.halfHeight;
+      }
+      const [r, g, b] = rgbBytes(body.color);
+      layer.color[index * 4] = r;
+      layer.color[index * 4 + 1] = g;
+      layer.color[index * 4 + 2] = b;
+      layer.color[index * 4 + 3] = 255;
+      layer.meta[index * 2] = body.showBorder ? 1 : 0;
+      layer.meta[index * 2 + 1] = body.heavy ? 1 : 0;
+      layer.pose[index * 4 + 3] = 1;
+    });
+    layer.geometry.instanceCount = bodies.length;
+    layer.sizeBuffer.update();
+    layer.colorBuffer.update();
+    layer.metaBuffer.update();
+    layer.poseBuffer.update();
+  }
+
+  private destroyInstanced(layer: InstancedLayer | null): void {
+    if (!layer) {
+      return;
+    }
+    this.root.removeChild(layer.mesh);
+    layer.mesh.destroy();
+    layer.geometry.destroy(true);
+  }
+
+  private destroyPolygons(): void {
+    if (!this.polygons) {
+      return;
+    }
+    this.root.removeChild(this.polygons.fill);
+    this.root.removeChild(this.polygons.border);
+    this.polygons.fill.destroy();
+    this.polygons.border.destroy();
+    this.polygons.fillGeometry.destroy(true);
+    this.polygons.borderGeometry.destroy(true);
+    this.polygons = null;
+  }
+
+  private syncInstancedLayer(
+    layer: InstancedLayer | null,
+    bodies: StaticBody[],
+    shader: Shader | null,
+    childIndex: number,
+  ): InstancedLayer | null {
+    if (bodies.length === 0 || !shader) {
+      this.destroyInstanced(layer);
+      return null;
+    }
+    if (layer && layer.capacity >= bodies.length) {
+      this.fillInstanced(layer, bodies);
+      return layer;
+    }
+    this.destroyInstanced(layer);
+    const capacity = Math.max(bodies.length, layer ? layer.capacity * 2 : bodies.length);
+    const padded = bodies.slice();
+    while (padded.length < capacity) {
+      padded.push(bodies[0]);
+    }
+    const created = this.createInstanced(padded, shader);
+    this.fillInstanced(created, bodies);
+    this.root.addChildAt(created.mesh, Math.min(childIndex, this.root.children.length));
+    return created;
   }
 
   private createPolygons(bodies: StaticBody[]): PolygonLayer {
@@ -654,17 +735,33 @@ export class ShapeBatch {
   }
 
   private rebuildLabels(staticBodies: StaticBody[]): void {
-    for (const label of this.labels.values()) {
-      this.textLayer.removeChild(label);
-      label.destroy();
-    }
-    this.labels.clear();
-    this.labelFigures.clear();
+    const keep = new Set<number>();
     for (const body of staticBodies) {
       if (body.shape !== 1 || !body.text) {
         continue;
       }
+      keep.add(body.id);
+      const existing = this.labels.get(body.id);
+      const previous = this.labelFigures.get(body.id);
+      if (existing && previous && previous.text === body.text && previous.halfWidth === body.halfWidth && previous.halfHeight === body.halfHeight) {
+        this.labelFigures.set(body.id, body);
+        continue;
+      }
+      if (existing) {
+        this.textLayer.removeChild(existing);
+        existing.destroy();
+        this.labels.delete(body.id);
+      }
       this.addLabel(body);
+    }
+    for (const [id, label] of this.labels) {
+      if (keep.has(id)) {
+        continue;
+      }
+      this.textLayer.removeChild(label);
+      label.destroy();
+      this.labels.delete(id);
+      this.labelFigures.delete(id);
     }
   }
 
@@ -688,31 +785,16 @@ export class ShapeBatch {
   }
 
   private clear(): void {
-    if (this.circles) {
-      this.root.removeChild(this.circles.mesh);
-      this.circles.mesh.destroy();
-      this.circles.geometry.destroy(true);
-      this.circles = null;
-    }
-    if (this.boxes) {
-      this.root.removeChild(this.boxes.mesh);
-      this.boxes.mesh.destroy();
-      this.boxes.geometry.destroy(true);
-      this.boxes = null;
-    }
-    if (this.polygons) {
-      this.root.removeChild(this.polygons.fill);
-      this.root.removeChild(this.polygons.border);
-      this.polygons.fill.destroy();
-      this.polygons.border.destroy();
-      this.polygons.fillGeometry.destroy(true);
-      this.polygons.borderGeometry.destroy(true);
-      this.polygons = null;
-    }
+    this.destroyInstanced(this.circles);
+    this.circles = null;
+    this.destroyInstanced(this.boxes);
+    this.boxes = null;
+    this.destroyPolygons();
     for (const label of this.labels.values()) {
       this.textLayer.removeChild(label);
       label.destroy();
     }
     this.labels.clear();
+    this.labelFigures.clear();
   }
 }

@@ -1075,7 +1075,10 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
       if (!intField(item, "burst", 1, emitter.burst) || !intField(item, "maxAlive", physim::kDefaultEmitterMaxAlive, emitter.maxAlive)) {
         return false;
       }
-      if (item.Has("template") && item.Get("template").IsObject()) {
+      if (!item.Has("template") || !item.Get("template").IsObject()) {
+        return false;
+      }
+      {
         const Napi::Object templ = item.Get("template").As<Napi::Object>();
         int shape = 0;
         int kind = 0;
@@ -1084,27 +1087,35 @@ bool captureFromJs(const Napi::Object& root, physim::SceneCapture& capture) {
         }
         emitter.templ.shape = static_cast<physim::ShapeKind>(shape);
         emitter.templ.kind = static_cast<physim::BodyKind>(kind);
-        if (templ.Has("color") && templ.Get("color").IsObject()) {
-          const Napi::Object color = templ.Get("color").As<Napi::Object>();
-          int r = 200;
-          int g = 200;
-          int b = 200;
-          if (!intField(color, "r", 200, r) || !intField(color, "g", 200, g) || !intField(color, "b", 200, b)) {
-            return false;
-          }
-          emitter.templ.color = {static_cast<std::uint8_t>(r), static_cast<std::uint8_t>(g), static_cast<std::uint8_t>(b)};
+        if (!templ.Has("color") || !templ.Get("color").IsObject()) {
+          return false;
         }
-        if (!numberField(templ, "radius", 0.2f, emitter.templ.radius) || !numberField(templ, "halfWidth", 0.25f, emitter.templ.halfWidth) ||
-            !numberField(templ, "halfHeight", 0.25f, emitter.templ.halfHeight) || !numberField(templ, "density", 1.0f, emitter.templ.density) ||
-            !numberField(templ, "friction", 0.4f, emitter.templ.friction) ||
+        const Napi::Object color = templ.Get("color").As<Napi::Object>();
+        int r = 0;
+        int g = 0;
+        int b = 0;
+        if (!color.Has("r") || !color.Has("g") || !color.Has("b") || !readInt(color.Get("r"), r) || !readInt(color.Get("g"), g) ||
+            !readInt(color.Get("b"), b)) {
+          return false;
+        }
+        emitter.templ.color = {static_cast<std::uint8_t>(r), static_cast<std::uint8_t>(g), static_cast<std::uint8_t>(b)};
+        if (!templ.Has("radius") || !templ.Has("halfWidth") || !templ.Has("halfHeight") || !templ.Has("density") || !templ.Has("friction") ||
+            !templ.Has("restitution") || !numberField(templ, "radius", 0.2f, emitter.templ.radius) ||
+            !numberField(templ, "halfWidth", 0.25f, emitter.templ.halfWidth) || !numberField(templ, "halfHeight", 0.25f, emitter.templ.halfHeight) ||
+            !numberField(templ, "density", 1.0f, emitter.templ.density) || !numberField(templ, "friction", 0.4f, emitter.templ.friction) ||
             !numberField(templ, "restitution", 0.1f, emitter.templ.restitution)) {
           return false;
         }
-        emitter.templ.limitRotation = boolField(templ, "limitRotation", true);
-        emitter.templ.showBorder = boolField(templ, "showBorder", true);
-        emitter.templ.sensor = boolField(templ, "sensor", false);
-        emitter.templ.contactEvents = emitter.templ.sensor ? false : boolField(templ, "contactEvents", false);
-        if (templ.Has("collisionLayers")) {
+        if (!templ.Has("limitRotation") || !templ.Get("limitRotation").IsBoolean() || !templ.Has("showBorder") ||
+            !templ.Get("showBorder").IsBoolean() || !templ.Has("sensor") || !templ.Get("sensor").IsBoolean() ||
+            !templ.Has("contactEvents") || !templ.Get("contactEvents").IsBoolean() || !templ.Has("collisionLayers")) {
+          return false;
+        }
+        emitter.templ.limitRotation = templ.Get("limitRotation").As<Napi::Boolean>().Value();
+        emitter.templ.showBorder = templ.Get("showBorder").As<Napi::Boolean>().Value();
+        emitter.templ.sensor = templ.Get("sensor").As<Napi::Boolean>().Value();
+        emitter.templ.contactEvents = emitter.templ.sensor ? false : templ.Get("contactEvents").As<Napi::Boolean>().Value();
+        {
           int layers = 1;
           if (!readInt(templ.Get("collisionLayers"), layers) || layers < 0 || layers > 65535) {
             return false;

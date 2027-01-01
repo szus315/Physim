@@ -1308,6 +1308,8 @@ void Simulation::publishStaticScene(bool replaceScene) {
   world_->copyLifetimeRuntime(latestLifetimes_);
   world_->copyEmitterRuntime(latestEmitters_);
   snapshotDirty_ = false;
+  topologyPending_ = false;
+  lastTopologyPublish_ = std::chrono::steady_clock::now();
 }
 
 void Simulation::publishMovedJointFrames() {
@@ -2027,8 +2029,13 @@ void Simulation::threadMain() {
       achievedSpeed_ = 0.0f;
       lagMs_ = 0.0f;
       backlogSteps_ = 0;
+      if (world_->consumeTopologyChanged()) {
+        topologyPending_ = true;
+      }
       const double windowWall = secondsSince(windowStart, now);
-      if (snapshotDirty_ || windowWall >= 0.25) {
+      if (topologyPending_) {
+        publishStaticScene();
+      } else if (snapshotDirty_ || windowWall >= 0.25) {
         if (windowWall >= 0.25) {
           droppedStepsInterval_ = droppedInWindow_;
           droppedInWindow_ = 0;
@@ -2107,10 +2114,19 @@ void Simulation::threadMain() {
       snapshotDirty_ = true;
     }
 
-    // Running frames still change at physics rate; keep the original publish cadence.
+    // Running snapshots stay on the physics-loop cadence. Topology is grouped to
+    // the renderer frame cadence so spawn/expire does not full-encode every step.
     if (world_->consumeTopologyChanged()) {
+      topologyPending_ = true;
+    }
+    const auto publishNow = Clock::now();
+    const bool topologyDue =
+        topologyPending_ &&
+        (doSingle || lastTopologyPublish_.time_since_epoch().count() == 0 ||
+         secondsSince(lastTopologyPublish_, publishNow) >= 1.0 / 60.0);
+    if (topologyDue) {
       publishStaticScene();
-    } else {
+    } else if (!topologyPending_) {
       publishSnapshot(lastStepMs);
     }
 

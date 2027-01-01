@@ -43,6 +43,7 @@ class PhysicsWorld {
   std::uint32_t createJoint(const JointCreateDesc& desc);
   std::uint32_t restoreJoint(const JointRecord& record);
   bool destroyJoint(std::uint32_t id);
+  void destroyJoints(const std::vector<std::uint32_t>& jointIds);
   bool setJointProperties(std::uint32_t id, const JointPatch& patch, bool& changed);
   bool setJointWorldAnchor(std::uint32_t id, bool first, float worldX, float worldY, bool& changed);
   const JointRecord* findJoint(std::uint32_t id) const;
@@ -86,8 +87,8 @@ class PhysicsWorld {
 
   void captureDynamicState(std::vector<BodyDynamicState>& out) const;
   void captureKinematics(std::vector<BodyKinematics>& out) const;
-  const std::vector<BodyStaticDesc>& staticBodies() const { return staticBodies_; }
-  const std::vector<FigureStaticDesc>& staticFigures() const { return staticFigures_; }
+  const std::vector<BodyStaticDesc>& staticBodies() const;
+  const std::vector<FigureStaticDesc>& staticFigures() const;
   const BodyStaticDesc* findStaticBody(std::uint32_t id) const;
   const FigureStaticDesc* findFigure(std::uint32_t id) const;
   std::uint32_t figureBodyId(std::uint32_t figureId) const;
@@ -148,6 +149,10 @@ class PhysicsWorld {
  private:
   bool addBody(const SceneBodyRecord& record);
   void rebuildIdIndex();
+  void rebuildDrawOrder();
+  void swapRemoveBodyAt(std::size_t index, bool updateOrder = true);
+  void swapRemoveFigureAt(std::size_t index, bool updateOrder = true);
+  void eraseOrderedId(std::vector<std::uint32_t>& order, std::uint32_t id);
   void syncNextBodyId();
   void syncNextFigureId();
   std::uint32_t allocateBodyId();
@@ -157,6 +162,7 @@ class PhysicsWorld {
   void syncPrimaryBodyDesc(std::size_t bodyIndex);
   bool attachFigureShapes(std::size_t figureIndex, b2BodyId bodyId);
   bool figureGeometryValid(const FigureStaticDesc& figure) const;
+  bool emitterRecordValid(const EmitterRecord& emitter) const;
   bool recreateFigureShapes(std::size_t figureIndex);
   void applyFigureEventFlags(std::size_t figureIndex);
   void noteFigureReporting(const FigureStaticDesc& figure, int delta);
@@ -231,6 +237,8 @@ class PhysicsWorld {
   Impl* impl_ = nullptr;
   std::vector<BodyStaticDesc> staticBodies_;
   std::vector<FigureStaticDesc> staticFigures_;
+  mutable std::vector<BodyStaticDesc> orderedBodies_;
+  mutable std::vector<FigureStaticDesc> orderedFigures_;
   std::uint32_t nextFigureId_ = 1;
   std::vector<JointRecord> joints_;
   DragState drag_{};

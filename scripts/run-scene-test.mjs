@@ -210,6 +210,37 @@ badRemaining.bodies[0].lifetimeRemaining = 1;
 if (loadSceneText(JSON.stringify(badRemaining)).ok) {
   fail('ttl remaining larger than duration accepted');
 }
+const badTemplate = structuredClone(ttlDoc);
+badTemplate.emitters[0].template.radius = 0.001;
+if (loadSceneText(JSON.stringify(badTemplate)).ok) {
+  fail('undersize emitter template accepted');
+}
+const badShape = structuredClone(ttlDoc);
+badShape.emitters[0].template.shape = 'triangle';
+if (loadSceneText(JSON.stringify(badShape)).ok) {
+  fail('invalid emitter template shape accepted');
+}
+const badMaterial = structuredClone(ttlDoc);
+badMaterial.emitters[0].template.density = 0;
+if (loadSceneText(JSON.stringify(badMaterial)).ok) {
+  fail('invalid emitter template material accepted');
+}
+const sensorContact = structuredClone(ttlDoc);
+sensorContact.emitters[0].template.sensor = true;
+sensorContact.emitters[0].template.contactEvents = true;
+if (loadSceneText(JSON.stringify(sensorContact)).ok) {
+  fail('sensor contact emitter template accepted');
+}
+const missingLayers = structuredClone(ttlDoc);
+delete missingLayers.emitters[0].template.collisionLayers;
+if (loadSceneText(JSON.stringify(missingLayers)).ok) {
+  fail('emitter template without collision layers accepted');
+}
+const badMask = structuredClone(ttlDoc);
+badMask.emitters[0].template.collisionLayers = 70000;
+if (loadSceneText(JSON.stringify(badMask)).ok) {
+  fail('invalid emitter template mask accepted');
+}
 const tinySquare = structuredClone(smallSquare);
 tinySquare.bodies[0].halfWidth = 0.007;
 tinySquare.bodies[0].figures[0].halfWidth = 0.007;

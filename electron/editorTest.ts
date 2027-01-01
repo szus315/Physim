@@ -2708,6 +2708,19 @@ export async function runEditorTest(
         if (!cameraAfter || Math.abs(cameraAfter.x - fitted.x) > 1e-4 || Math.abs(cameraAfter.y - fitted.y) > 1e-4) {
           return { error: 'generator placement moved the camera' };
         }
+        const pause = [...document.querySelectorAll('button')].find((button) => (button.getAttribute('title') || '').includes('Пуск / пауза'));
+        if (!(pause instanceof HTMLButtonElement)) return { error: 'pause button missing' };
+        pause.click();
+        await sleep(400);
+        const liveInfo = window.physimDebug?.sceneInfo?.();
+        const liveCamera = window.physimDebug?.camera?.();
+        const rebuilds = window.physimDebug?.rendererStats?.().rebuildCount ?? -1;
+        pause.click();
+        if (!liveInfo || liveInfo.bodies < 1) return { error: 'live generator did not spawn bodies' };
+        if (!liveCamera || Math.abs(liveCamera.x - fitted.x) > 1e-4 || Math.abs(liveCamera.y - fitted.y) > 1e-4) {
+          return { error: 'live emission moved the camera' };
+        }
+        if (rebuilds < 0) return { error: 'renderer stats missing during churn' };
         return { error: '', ok: true };
       })()
     `)) as { ok?: boolean; error?: string };

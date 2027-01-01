@@ -17,6 +17,8 @@ struct PhysicsWorld::Impl {
   std::vector<b2BodyId> bodies;
   std::unordered_map<std::uint32_t, std::size_t> idToIndex;
   std::unordered_map<std::uint32_t, std::size_t> figureToIndex;
+  std::vector<std::uint32_t> bodyOrder;
+  std::vector<std::uint32_t> figureOrder;
   std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> bodyFigureIds;
   std::vector<std::vector<b2ShapeId>> figureShapes;
   b2BodyId walls[4] = {b2_nullBodyId, b2_nullBodyId, b2_nullBodyId, b2_nullBodyId};

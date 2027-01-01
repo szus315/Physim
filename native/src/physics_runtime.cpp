@@ -67,21 +67,42 @@ SceneBodyRecord recordFromTemplate(const EmitterRecord& emitter) {
   return record;
 }
 
-bool emitterValid(const EmitterRecord& emitter) {
-  if (!finite(emitter.x) || !finite(emitter.y) || !finite(emitter.angle) || !finite(emitter.rate) || emitter.rate <= 0.0f ||
-      emitter.rate > kMaxEmitterRate || emitter.burst < 1 || emitter.burst > kMaxEmitterBurst || !finite(emitter.speed) ||
-      !finite(emitter.omega) || emitter.maxAlive < 1 || emitter.maxAlive > kMaxEmitterAlive || !finite(emitter.emitIntervalRemaining) ||
-      emitter.emitIntervalRemaining < 0.0f) {
-    return false;
-  }
-  if (emitter.ttlEnabled &&
-      (!finite(emitter.ttlSeconds) || emitter.ttlSeconds < kMinLifetimeSeconds || emitter.ttlSeconds > kMaxLifetimeSeconds)) {
-    return false;
-  }
-  return true;
-}
-
 }  // namespace
+
+bool PhysicsWorld::emitterRecordValid(const EmitterRecord& emitter) const {
+  if (!std::isfinite(emitter.x) || !std::isfinite(emitter.y) || !std::isfinite(emitter.angle) || !std::isfinite(emitter.rate) ||
+      emitter.rate <= 0.0f || emitter.rate > kMaxEmitterRate || !std::isfinite(1.0f / emitter.rate) || emitter.burst < 1 ||
+      emitter.burst > kMaxEmitterBurst || !std::isfinite(emitter.speed) || !std::isfinite(emitter.omega) || emitter.maxAlive < 1 ||
+      emitter.maxAlive > kMaxEmitterAlive || !std::isfinite(emitter.emitIntervalRemaining) || emitter.emitIntervalRemaining < 0.0f) {
+    return false;
+  }
+  if (emitter.ttlEnabled && (!std::isfinite(emitter.ttlSeconds) || emitter.ttlSeconds < kMinLifetimeSeconds ||
+                             emitter.ttlSeconds > kMaxLifetimeSeconds)) {
+    return false;
+  }
+  const EmitterTemplate& templ = emitter.templ;
+  if (templ.shape != ShapeKind::Circle && templ.shape != ShapeKind::Box && templ.shape != ShapeKind::Polygon) {
+    return false;
+  }
+  if (templ.kind != BodyKind::Dynamic && templ.kind != BodyKind::Static) {
+    return false;
+  }
+  if (!std::isfinite(templ.radius) || !std::isfinite(templ.halfWidth) || !std::isfinite(templ.halfHeight) || !(templ.density > 0.0f) ||
+      !std::isfinite(templ.density) || !std::isfinite(templ.friction) || templ.friction < 0.0f || !std::isfinite(templ.restitution) ||
+      templ.restitution < 0.0f) {
+    return false;
+  }
+  if (templ.sensor && templ.contactEvents) {
+    return false;
+  }
+  FigureStaticDesc figure;
+  figure.shape = templ.shape;
+  figure.radius = templ.radius;
+  figure.halfWidth = templ.halfWidth;
+  figure.halfHeight = templ.halfHeight;
+  figure.vertices = templ.vertices;
+  return figureGeometryValid(figure);
+}
 
 std::uint64_t PhysicsWorld::lifetimeSteps(float seconds) const {
   if (!(seconds > 0.0f) || !(impl_->physicsDt > 0.0f)) {
@@ -177,9 +198,7 @@ bool PhysicsWorld::destroyBodies(const std::vector<std::uint32_t>& bodyIds) {
       }
     }
   }
-  for (std::uint32_t jointId : doomedJoints) {
-    destroyJoint(jointId);
-  }
+  destroyJoints(doomedJoints);
 
   for (std::uint32_t id : ids) {
     const std::vector<std::uint32_t> figures = bodyFigureIds(id);
@@ -199,41 +218,88 @@ bool PhysicsWorld::destroyBodies(const std::vector<std::uint32_t>& bodyIds) {
     }
   }
 
-  std::vector<BodyStaticDesc> keptBodies;
-  std::vector<b2BodyId> keptHandles;
-  keptBodies.reserve(staticBodies_.size());
-  keptHandles.reserve(impl_->bodies.size());
-  for (std::size_t i = 0; i < staticBodies_.size(); ++i) {
-    if (unique.find(staticBodies_[i].id) != unique.end()) {
-      continue;
+  const bool compact = ids.size() >= 32 || ids.size() * 4 >= staticBodies_.size();
+  if (compact) {
+    std::vector<BodyStaticDesc> keptBodies;
+    std::vector<b2BodyId> keptHandles;
+    keptBodies.reserve(staticBodies_.size() - ids.size());
+    keptHandles.reserve(impl_->bodies.size() - ids.size());
+    for (std::uint32_t bodyId : impl_->bodyOrder) {
+      if (unique.find(bodyId) != unique.end()) {
+        continue;
+      }
+      const auto indexIt = impl_->idToIndex.find(bodyId);
+      if (indexIt == impl_->idToIndex.end() || indexIt->second >= staticBodies_.size()) {
+        continue;
+      }
+      keptBodies.push_back(staticBodies_[indexIt->second]);
+      if (indexIt->second < impl_->bodies.size()) {
+        keptHandles.push_back(impl_->bodies[indexIt->second]);
+      }
     }
-    keptBodies.push_back(staticBodies_[i]);
-    if (i < impl_->bodies.size()) {
-      keptHandles.push_back(impl_->bodies[i]);
-    }
-  }
-  staticBodies_.swap(keptBodies);
-  impl_->bodies.swap(keptHandles);
-  rebuildIdIndex();
+    staticBodies_.swap(keptBodies);
+    impl_->bodies.swap(keptHandles);
+    rebuildIdIndex();
 
-  std::vector<FigureStaticDesc> keptFigures;
-  std::vector<std::vector<b2ShapeId>> keptShapes;
-  keptFigures.reserve(staticFigures_.size());
-  keptShapes.reserve(impl_->figureShapes.size());
-  for (std::size_t i = 0; i < staticFigures_.size(); ++i) {
-    if (unique.find(staticFigures_[i].bodyId) != unique.end()) {
-      continue;
+    std::vector<FigureStaticDesc> keptFigures;
+    std::vector<std::vector<b2ShapeId>> keptShapes;
+    keptFigures.reserve(staticFigures_.size());
+    keptShapes.reserve(impl_->figureShapes.size());
+    for (std::uint32_t figureId : impl_->figureOrder) {
+      const auto figureIt = impl_->figureToIndex.find(figureId);
+      if (figureIt == impl_->figureToIndex.end() || figureIt->second >= staticFigures_.size()) {
+        continue;
+      }
+      if (unique.find(staticFigures_[figureIt->second].bodyId) != unique.end()) {
+        continue;
+      }
+      keptFigures.push_back(staticFigures_[figureIt->second]);
+      if (figureIt->second < impl_->figureShapes.size()) {
+        keptShapes.push_back(impl_->figureShapes[figureIt->second]);
+      } else {
+        keptShapes.emplace_back();
+      }
     }
-    keptFigures.push_back(staticFigures_[i]);
-    if (i < impl_->figureShapes.size()) {
-      keptShapes.push_back(impl_->figureShapes[i]);
-    } else {
-      keptShapes.emplace_back();
+    staticFigures_.swap(keptFigures);
+    impl_->figureShapes.swap(keptShapes);
+    rebuildFigureIndex();
+    rebuildDrawOrder();
+  } else {
+    std::vector<std::size_t> doomedFigureIndices;
+    for (std::uint32_t id : ids) {
+      const std::vector<std::uint32_t> figureIds = bodyFigureIds(id);
+      for (std::uint32_t figureId : figureIds) {
+        const auto figureIt = impl_->figureToIndex.find(figureId);
+        if (figureIt != impl_->figureToIndex.end()) {
+          doomedFigureIndices.push_back(figureIt->second);
+        }
+      }
+      impl_->bodyFigureIds.erase(id);
     }
+    std::sort(doomedFigureIndices.begin(), doomedFigureIndices.end(), std::greater<std::size_t>());
+    for (std::size_t index : doomedFigureIndices) {
+      swapRemoveFigureAt(index, false);
+    }
+
+    std::vector<std::size_t> doomedBodyIndices;
+    doomedBodyIndices.reserve(ids.size());
+    for (std::uint32_t id : ids) {
+      const auto indexIt = impl_->idToIndex.find(id);
+      if (indexIt != impl_->idToIndex.end()) {
+        doomedBodyIndices.push_back(indexIt->second);
+      }
+    }
+    std::sort(doomedBodyIndices.begin(), doomedBodyIndices.end(), std::greater<std::size_t>());
+    for (std::size_t index : doomedBodyIndices) {
+      swapRemoveBodyAt(index, false);
+    }
+    impl_->figureOrder.erase(std::remove_if(impl_->figureOrder.begin(), impl_->figureOrder.end(),
+                                           [&](std::uint32_t figureId) { return impl_->figureToIndex.find(figureId) == impl_->figureToIndex.end(); }),
+                             impl_->figureOrder.end());
+    impl_->bodyOrder.erase(std::remove_if(impl_->bodyOrder.begin(), impl_->bodyOrder.end(),
+                                         [&](std::uint32_t bodyId) { return impl_->idToIndex.find(bodyId) == impl_->idToIndex.end(); }),
+                           impl_->bodyOrder.end());
   }
-  staticFigures_.swap(keptFigures);
-  impl_->figureShapes.swap(keptShapes);
-  rebuildFigureIndex();
   dropUnusedAngleTracks();
   syncEventReportingMode();
   impl_->topologyChanged = true;
@@ -331,7 +397,7 @@ std::uint32_t PhysicsWorld::spawnEmitter(const EmitterRecord& record) {
   } else if (impl_->nextEmitterId != 0 && emitter.id >= impl_->nextEmitterId) {
     impl_->nextEmitterId = emitter.id == 0xffffffffu ? 0 : emitter.id + 1;
   }
-  if (!emitterValid(emitter)) {
+  if (!emitterRecordValid(emitter)) {
     return 0;
   }
   if (emitter.emitIntervalRemaining <= 0.0f) {
@@ -388,7 +454,7 @@ bool PhysicsWorld::setEmitterProperties(std::uint32_t id, const EmitterRecord& p
   next.ttlEnabled = patch.ttlEnabled;
   next.ttlSeconds = patch.ttlSeconds;
   next.maxAlive = patch.maxAlive;
-  if (!emitterValid(next)) {
+  if (!emitterRecordValid(next)) {
     return false;
   }
   if (!it->second.enabled && next.enabled) {
@@ -438,6 +504,12 @@ bool PhysicsWorld::setEmitterTemplateFromBody(std::uint32_t emitterId, std::uint
   templ.collisionLayers = figure->collisionLayers;
   templ.sensor = figure->sensor;
   templ.contactEvents = figure->contactEvents;
+  EmitterRecord probe = emitterIt->second;
+  probe.templ = templ;
+  if (!emitterRecordValid(probe)) {
+    error = "Шаблон объекта недопустим.";
+    return false;
+  }
   emitterIt->second.templ = templ;
   impl_->topologyChanged = true;
   return true;
@@ -529,52 +601,73 @@ void PhysicsWorld::tickEmitters() {
     return;
   }
   std::sort(ids.begin(), ids.end());
-  if (impl_->emitterCursor >= ids.size()) {
-    impl_->emitterCursor = 0;
-  }
-  int budget = kEmitterSpawnBudgetPerStep;
+  struct DueEmitter {
+    std::uint32_t id = 0;
+    int shots = 0;
+  };
+  std::vector<DueEmitter> due;
+  due.reserve(ids.size());
   impl_->lastSpawnSkipped = 0;
-  const std::size_t count = ids.size();
-  for (std::size_t n = 0; n < count && budget > 0; ++n) {
-    const std::uint32_t id = ids[(impl_->emitterCursor + n) % count];
+  for (std::uint32_t id : ids) {
     auto it = impl_->emitters.find(id);
-    if (it == impl_->emitters.end()) {
+    if (it == impl_->emitters.end() || !it->second.enabled) {
       continue;
     }
     EmitterRecord& emitter = it->second;
-    if (!emitter.enabled) {
-      continue;
-    }
     emitter.emitIntervalRemaining -= impl_->physicsDt;
-    if (emitter.emitIntervalRemaining > 0.0f) {
-      continue;
-    }
+    int shots = 0;
     int guard = 0;
     while (emitter.emitIntervalRemaining <= 1.0e-8f && guard < 8) {
       guard += 1;
-      int spawned = 0;
-      for (int b = 0; b < emitter.burst && budget > 0; ++b) {
-        std::uint32_t created = 0;
-        if (!spawnEmitterInstance(emitter, created)) {
-          impl_->lastSpawnSkipped += 1;
-          break;
-        }
-        spawned += 1;
-        budget -= 1;
-      }
+      shots += emitter.burst;
       emitter.emitIntervalRemaining += 1.0f / emitter.rate;
-      if (spawned == 0) {
-        if (emitter.emitIntervalRemaining < 0.0f) {
-          emitter.emitIntervalRemaining = 1.0f / emitter.rate;
-        }
-        break;
-      }
     }
     if (emitter.emitIntervalRemaining <= 1.0e-8f) {
       emitter.emitIntervalRemaining = 1.0f / emitter.rate;
     }
+    if (shots > 0) {
+      due.push_back({id, shots});
+    }
   }
-  impl_->emitterCursor = (impl_->emitterCursor + 1) % std::max<std::size_t>(count, 1);
+  if (due.empty()) {
+    impl_->emitterCursor = (impl_->emitterCursor + 1) % ids.size();
+    return;
+  }
+  if (impl_->emitterCursor >= due.size()) {
+    impl_->emitterCursor = 0;
+  }
+  int budget = kEmitterSpawnBudgetPerStep;
+  bool progressed = true;
+  while (budget > 0 && progressed) {
+    progressed = false;
+    for (std::size_t n = 0; n < due.size() && budget > 0; ++n) {
+      DueEmitter& item = due[(impl_->emitterCursor + n) % due.size()];
+      if (item.shots <= 0) {
+        continue;
+      }
+      auto it = impl_->emitters.find(item.id);
+      if (it == impl_->emitters.end()) {
+        impl_->lastSpawnSkipped += item.shots;
+        item.shots = 0;
+        continue;
+      }
+      std::uint32_t created = 0;
+      if (!spawnEmitterInstance(it->second, created)) {
+        impl_->lastSpawnSkipped += item.shots;
+        item.shots = 0;
+        continue;
+      }
+      item.shots -= 1;
+      budget -= 1;
+      progressed = true;
+    }
+  }
+  for (const DueEmitter& item : due) {
+    if (item.shots > 0) {
+      impl_->lastSpawnSkipped += item.shots;
+    }
+  }
+  impl_->emitterCursor = (impl_->emitterCursor + 1) % due.size();
 }
 
 }  // namespace physim

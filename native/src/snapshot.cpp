@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <unordered_map>
 
 namespace physim {
 namespace {
@@ -48,17 +49,17 @@ std::vector<std::uint8_t> encodeStaticScene(
     appendBytes(out, &limitRotation, 1);
   }
 
+  std::unordered_map<std::uint32_t, const BodyStaticDesc*> owners;
+  owners.reserve(bodies.size());
+  for (const BodyStaticDesc& item : bodies) {
+    owners[item.id] = &item;
+  }
   for (const FigureStaticDesc& body : figures) {
     const std::uint32_t id = body.id;
     const std::uint32_t bodyId = body.bodyId;
     const std::uint8_t shape = static_cast<std::uint8_t>(body.shape);
-    const BodyStaticDesc* owner = nullptr;
-    for (const BodyStaticDesc& item : bodies) {
-      if (item.id == body.bodyId) {
-        owner = &item;
-        break;
-      }
-    }
+    const auto ownerIt = owners.find(body.bodyId);
+    const BodyStaticDesc* owner = ownerIt == owners.end() ? nullptr : ownerIt->second;
     const std::uint8_t kind = owner ? static_cast<std::uint8_t>(owner->kind) : 0;
     const std::uint8_t heavy = owner && owner->heavy ? 1 : 0;
     const std::uint8_t vertexCount = static_cast<std::uint8_t>(body.vertices.size());

@@ -6040,6 +6040,141 @@ int main() {
     if (owned.bodies.empty() || owned.bodies.front().emitterId != savedEmitter) {
       return fail("spawned body lost emitter origin");
     }
+
+    PhysicsWorld smallDelete;
+    makeWorld(smallDelete);
+    std::vector<std::uint32_t> stacked;
+    for (int i = 0; i < 4; ++i) {
+      stacked.push_back(spawnCircleAt(smallDelete, 0.0f, 3.0f, 0.4f, BodyKind::Dynamic));
+    }
+    if (stacked[0] == 0 || stacked[3] == 0 || !smallDelete.destroyBody(stacked[0]) || smallDelete.staticBodies().size() != 3) {
+      return fail("small delete setup");
+    }
+    if (smallDelete.staticBodies()[0].id != stacked[1] || smallDelete.staticBodies()[2].id != stacked[3]) {
+      return fail("small delete changed remaining body order");
+    }
+    std::uint32_t picked = 0;
+    float pickedX = 0.0f;
+    float pickedY = 0.0f;
+    if (!smallDelete.findDynamicBody(0.0f, 3.0f, picked, pickedX, pickedY) || picked != stacked[3]) {
+      return fail("small delete changed overlap picking");
+    }
+    for (int i = 0; i < 8; ++i) {
+      const std::uint32_t extra = spawnCircleAt(smallDelete, 2.0f + static_cast<float>(i) * 0.3f, 2.0f, 0.12f, BodyKind::Dynamic);
+      if (extra == 0 || !smallDelete.setBodyLifetime(extra, true, 0.01f, true)) {
+        return fail("ttl churn spawn");
+      }
+    }
+    for (int i = 0; i < 8; ++i) {
+      smallDelete.step(1.0f / 320.0f, 4);
+    }
+    if (smallDelete.staticBodies().size() != 3) {
+      return fail("ttl churn left expired bodies");
+    }
+
+    PhysicsWorld saturated;
+    makeWorld(saturated);
+    EmitterRecord first;
+    first.x = -2.0f;
+    first.y = 4.0f;
+    first.rate = 1000.0f;
+    first.burst = 32;
+    first.maxAlive = 10000;
+    EmitterRecord second = first;
+    second.x = 0.0f;
+    second.rate = 1000.0f;
+    second.burst = 32;
+    EmitterRecord third = first;
+    third.x = 2.0f;
+    third.rate = 160.0f;
+    third.burst = 1;
+    const std::uint32_t firstId = saturated.spawnEmitter(first);
+    const std::uint32_t secondId = saturated.spawnEmitter(second);
+    const std::uint32_t thirdId = saturated.spawnEmitter(third);
+    if (firstId == 0 || secondId == 0 || thirdId == 0) {
+      return fail("saturated emitters spawn");
+    }
+    saturated.step(1.0f / 320.0f, 4);
+    const EmitterRecord* thirdAfterFirst = saturated.findEmitter(thirdId);
+    if (!thirdAfterFirst || !(thirdAfterFirst->emitIntervalRemaining < 1.0f / 160.0f - 1.0e-6f) ||
+        saturated.staticBodies().size() > 128) {
+      return fail("saturated budget froze later emitter schedule");
+    }
+    const float thirdRemain = thirdAfterFirst->emitIntervalRemaining;
+    const std::size_t afterFirst = saturated.staticBodies().size();
+    saturated.step(1.0f / 320.0f, 4);
+    const EmitterRecord* thirdAfter = saturated.findEmitter(thirdId);
+    if (!thirdAfter || std::fabs(thirdAfter->emitIntervalRemaining - thirdRemain) <= 1.0e-8f ||
+        saturated.staticBodies().size() > afterFirst + 128) {
+      return fail("later emitter phase stalled under saturated budget");
+    }
+
+    PhysicsWorld unsaturated;
+    makeWorld(unsaturated);
+    EmitterRecord even;
+    even.x = -1.0f;
+    even.y = 4.0f;
+    even.rate = 320.0f;
+    even.burst = 1;
+    even.maxAlive = 10000;
+    EmitterRecord odd = even;
+    odd.x = 1.0f;
+    if (unsaturated.spawnEmitter(even) == 0 || unsaturated.spawnEmitter(odd) == 0) {
+      return fail("unsaturated emitters spawn");
+    }
+    for (int i = 0; i < 10; ++i) {
+      unsaturated.step(1.0f / 320.0f, 4);
+    }
+    if (unsaturated.staticBodies().size() != 20) {
+      return fail("unsaturated emitters missed exact spawn count");
+    }
+
+    PhysicsWorld jointed;
+    makeWorld(jointed);
+    const std::uint32_t jointA = spawnCircleAt(jointed, -1.0f, 3.0f, 0.2f, BodyKind::Dynamic);
+    const std::uint32_t jointB = spawnCircleAt(jointed, 1.0f, 3.0f, 0.2f, BodyKind::Dynamic);
+    JointCreateDesc smallHinge;
+    smallHinge.kind = JointKind::Revolute;
+    smallHinge.bodyA = jointA;
+    smallHinge.bodyB = jointB;
+    smallHinge.anchorAx = -0.8f;
+    smallHinge.anchorAy = 3.0f;
+    smallHinge.anchorBx = 0.8f;
+    smallHinge.anchorBy = 3.0f;
+    const std::uint32_t smallHingeId = jointed.createJoint(smallHinge);
+    if (jointA == 0 || jointB == 0 || smallHingeId == 0 || !jointed.destroyBody(jointA) || jointed.findJoint(smallHingeId) != nullptr ||
+        jointed.findStaticBody(jointB) == nullptr || jointed.staticBodies().size() != 1) {
+      return fail("small delete left a joint or broke remaining body");
+    }
+
+    PhysicsWorld invalid;
+    makeWorld(invalid);
+    EmitterRecord badRadius;
+    badRadius.templ.radius = 0.001f;
+    if (invalid.spawnEmitter(badRadius) != 0 || !invalid.emitters().empty()) {
+      return fail("invalid emitter radius accepted");
+    }
+    EmitterRecord badRate;
+    badRate.rate = 1.0e-40f;
+    if (invalid.spawnEmitter(badRate) != 0) {
+      return fail("non-finite emitter period accepted");
+    }
+    EmitterRecord sensorContact;
+    sensorContact.templ.sensor = true;
+    sensorContact.templ.contactEvents = true;
+    if (invalid.spawnEmitter(sensorContact) != 0) {
+      return fail("sensor contact template accepted");
+    }
+    EmitterRecord validGen;
+    validGen.y = 3.0f;
+    const std::uint32_t validId = invalid.spawnEmitter(validGen);
+    SceneCapture liveBefore;
+    invalid.captureScene(liveBefore);
+    SceneCapture broken = liveBefore;
+    broken.emitters.front().templ.radius = -1.0f;
+    if (validId == 0 || invalid.loadScene(broken) || invalid.emitters().size() != 1 || invalid.findEmitter(validId) == nullptr) {
+      return fail("invalid emitter load damaged live scene");
+    }
   }
 
   std::cout << "physim_core_test ok: " << dynamicCount << " dynamic bodies, contacts=" << header->contactCount

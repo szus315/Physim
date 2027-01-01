@@ -95,6 +95,10 @@ void PhysicsWorld::destroy() {
   impl_->groundBodyId = b2_nullBodyId;
   staticBodies_.clear();
   staticFigures_.clear();
+  impl_->bodyOrder.clear();
+  impl_->figureOrder.clear();
+  orderedBodies_.clear();
+  orderedFigures_.clear();
   clearEventRuntime();
   impl_->sensorReporting = false;
   impl_->contactReporting = false;
@@ -141,6 +145,10 @@ void PhysicsWorld::clearBodies() {
   impl_->angleTracks.clear();
   staticBodies_.clear();
   staticFigures_.clear();
+  impl_->bodyOrder.clear();
+  impl_->figureOrder.clear();
+  orderedBodies_.clear();
+  orderedFigures_.clear();
   clearEventRuntime();
   impl_->sensorReporting = false;
   impl_->contactReporting = false;
@@ -195,6 +203,7 @@ void PhysicsWorld::adoptScene(const DemoSceneResult& scene) {
     }
     indexFigure(staticFigures_.size() - 1);
   }
+  rebuildDrawOrder();
   rebuildWalls();
 }
 
@@ -268,6 +277,30 @@ void PhysicsWorld::rebuildWalls() {
   }
 }
 
+const std::vector<BodyStaticDesc>& PhysicsWorld::staticBodies() const {
+  orderedBodies_.clear();
+  orderedBodies_.reserve(impl_->bodyOrder.size());
+  for (std::uint32_t id : impl_->bodyOrder) {
+    const BodyStaticDesc* body = findStaticBody(id);
+    if (body) {
+      orderedBodies_.push_back(*body);
+    }
+  }
+  return orderedBodies_;
+}
+
+const std::vector<FigureStaticDesc>& PhysicsWorld::staticFigures() const {
+  orderedFigures_.clear();
+  orderedFigures_.reserve(impl_->figureOrder.size());
+  for (std::uint32_t id : impl_->figureOrder) {
+    const FigureStaticDesc* figure = findFigure(id);
+    if (figure) {
+      orderedFigures_.push_back(*figure);
+    }
+  }
+  return orderedFigures_;
+}
+
 const BodyStaticDesc* PhysicsWorld::findStaticBody(std::uint32_t id) const {
   const auto it = impl_->idToIndex.find(id);
   if (it == impl_->idToIndex.end() || it->second >= staticBodies_.size() || staticBodies_[it->second].id != id) {
@@ -302,7 +335,12 @@ void PhysicsWorld::captureScene(SceneCapture& out) const {
     out.emitters.push_back(entry.second);
   }
   out.bodies.reserve(staticBodies_.size());
-  for (std::size_t i = 0; i < staticBodies_.size(); ++i) {
+  for (std::uint32_t orderedId : impl_->bodyOrder) {
+    const auto indexIt = impl_->idToIndex.find(orderedId);
+    if (indexIt == impl_->idToIndex.end() || indexIt->second >= staticBodies_.size()) {
+      continue;
+    }
+    const std::size_t i = indexIt->second;
     SceneBodyRecord record;
     record.desc = staticBodies_[i];
     if (i < impl_->bodies.size() && b2Body_IsValid(impl_->bodies[i])) {
@@ -401,6 +439,9 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
     staticBodies_.push_back(record.desc);
     impl_->bodies.push_back(bodyId);
     impl_->idToIndex[record.desc.id] = staticBodies_.size() - 1;
+    if (std::find(impl_->bodyOrder.begin(), impl_->bodyOrder.end(), record.desc.id) == impl_->bodyOrder.end()) {
+      impl_->bodyOrder.push_back(record.desc.id);
+    }
     int shapes = 0;
     for (FigureStaticDesc figure : record.figures) {
       if (figure.id == 0 || impl_->figureToIndex.find(figure.id) != impl_->figureToIndex.end()) {
@@ -531,6 +572,9 @@ bool PhysicsWorld::addBody(const SceneBodyRecord& record) {
   staticBodies_.push_back(desc);
   impl_->bodies.push_back(bodyId);
   impl_->idToIndex[desc.id] = staticBodies_.size() - 1;
+  if (std::find(impl_->bodyOrder.begin(), impl_->bodyOrder.end(), desc.id) == impl_->bodyOrder.end()) {
+    impl_->bodyOrder.push_back(desc.id);
+  }
   SceneBodyRecord figureRecord = record;
   figureRecord.desc = desc;
   FigureStaticDesc figure = makeFigureFromBody(figureRecord, allocateFigureId());
@@ -676,6 +720,69 @@ void PhysicsWorld::rebuildIdIndex() {
   impl_->idToIndex.clear();
   for (std::size_t i = 0; i < staticBodies_.size(); ++i) {
     impl_->idToIndex[staticBodies_[i].id] = i;
+  }
+}
+
+void PhysicsWorld::rebuildDrawOrder() {
+  impl_->bodyOrder.clear();
+  impl_->figureOrder.clear();
+  impl_->bodyOrder.reserve(staticBodies_.size());
+  impl_->figureOrder.reserve(staticFigures_.size());
+  for (const BodyStaticDesc& body : staticBodies_) {
+    impl_->bodyOrder.push_back(body.id);
+  }
+  for (const FigureStaticDesc& figure : staticFigures_) {
+    impl_->figureOrder.push_back(figure.id);
+  }
+}
+
+void PhysicsWorld::eraseOrderedId(std::vector<std::uint32_t>& order, std::uint32_t id) {
+  order.erase(std::remove(order.begin(), order.end(), id), order.end());
+}
+
+void PhysicsWorld::swapRemoveBodyAt(std::size_t index, bool updateOrder) {
+  if (index >= staticBodies_.size()) {
+    return;
+  }
+  const std::uint32_t id = staticBodies_[index].id;
+  const std::size_t last = staticBodies_.size() - 1;
+  if (index != last) {
+    staticBodies_[index] = std::move(staticBodies_[last]);
+    if (last < impl_->bodies.size()) {
+      impl_->bodies[index] = impl_->bodies[last];
+    }
+    impl_->idToIndex[staticBodies_[index].id] = index;
+  }
+  staticBodies_.pop_back();
+  if (!impl_->bodies.empty()) {
+    impl_->bodies.pop_back();
+  }
+  impl_->idToIndex.erase(id);
+  if (updateOrder) {
+    eraseOrderedId(impl_->bodyOrder, id);
+  }
+}
+
+void PhysicsWorld::swapRemoveFigureAt(std::size_t index, bool updateOrder) {
+  if (index >= staticFigures_.size()) {
+    return;
+  }
+  const std::uint32_t id = staticFigures_[index].id;
+  const std::size_t last = staticFigures_.size() - 1;
+  if (index != last) {
+    staticFigures_[index] = std::move(staticFigures_[last]);
+    if (last < impl_->figureShapes.size()) {
+      impl_->figureShapes[index] = std::move(impl_->figureShapes[last]);
+    }
+    impl_->figureToIndex[staticFigures_[index].id] = index;
+  }
+  staticFigures_.pop_back();
+  if (!impl_->figureShapes.empty()) {
+    impl_->figureShapes.pop_back();
+  }
+  impl_->figureToIndex.erase(id);
+  if (updateOrder) {
+    eraseOrderedId(impl_->figureOrder, id);
   }
 }
 
@@ -1004,8 +1111,12 @@ bool PhysicsWorld::findDynamicBody(float worldX, float worldY, std::uint32_t& bo
     return false;
   }
   const b2Pos point{worldX, worldY};
-  for (int i = static_cast<int>(impl_->bodies.size()) - 1; i >= 0; --i) {
-    const b2BodyId handle = impl_->bodies[static_cast<std::size_t>(i)];
+  for (int i = static_cast<int>(impl_->bodyOrder.size()) - 1; i >= 0; --i) {
+    const auto indexIt = impl_->idToIndex.find(impl_->bodyOrder[static_cast<std::size_t>(i)]);
+    if (indexIt == impl_->idToIndex.end() || indexIt->second >= impl_->bodies.size()) {
+      continue;
+    }
+    const b2BodyId handle = impl_->bodies[indexIt->second];
     if (!b2Body_IsValid(handle) || b2Body_GetType(handle) != b2_dynamicBody) {
       continue;
     }
@@ -1277,17 +1388,7 @@ bool PhysicsWorld::validateLoadedScene(const SceneCapture& scene) const {
   }
   std::unordered_set<std::uint32_t> emitterIds;
   for (const EmitterRecord& emitter : scene.emitters) {
-    if (emitter.id == 0 || !emitterIds.insert(emitter.id).second) {
-      return false;
-    }
-    if (!std::isfinite(emitter.x) || !std::isfinite(emitter.y) || !std::isfinite(emitter.angle) || !std::isfinite(emitter.rate) ||
-        emitter.rate <= 0.0f || emitter.rate > kMaxEmitterRate || emitter.burst < 1 || emitter.burst > kMaxEmitterBurst ||
-        !std::isfinite(emitter.speed) || !std::isfinite(emitter.omega) || emitter.maxAlive < 1 || emitter.maxAlive > kMaxEmitterAlive ||
-        !std::isfinite(emitter.emitIntervalRemaining) || emitter.emitIntervalRemaining < 0.0f) {
-      return false;
-    }
-    if (emitter.ttlEnabled &&
-        (!std::isfinite(emitter.ttlSeconds) || emitter.ttlSeconds < kMinLifetimeSeconds || emitter.ttlSeconds > kMaxLifetimeSeconds)) {
+    if (emitter.id == 0 || !emitterIds.insert(emitter.id).second || !emitterRecordValid(emitter)) {
       return false;
     }
   }

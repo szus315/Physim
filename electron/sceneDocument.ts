@@ -1241,24 +1241,100 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
         errors.push(`Генератор ${emitter.id}: некорректные параметры выпуска.`);
         return;
       }
-      if (typeof emitter.enabled !== 'boolean' || typeof emitter.ttlEnabled !== 'boolean') {
+      if (typeof emitter.enabled !== 'boolean' || typeof emitter.ttlEnabled !== 'boolean' || !isFiniteNumber(emitter.ttlSeconds)) {
         errors.push(`Генератор ${emitter.id}: некорректные флаги.`);
         return;
       }
-      if (emitter.ttlEnabled && (!isFiniteNumber(emitter.ttlSeconds) || Number(emitter.ttlSeconds) <= 0)) {
+      if (
+        emitter.ttlEnabled &&
+        (!isFiniteNumber(emitter.ttlSeconds) || Number(emitter.ttlSeconds) < 1.0e-6 || Number(emitter.ttlSeconds) > 1.0e6)
+      ) {
         errors.push(`Генератор ${emitter.id}: некорректное время жизни экземпляров.`);
         return;
       }
-      const templ = (emitter.template ?? {}) as Record<string, unknown>;
-      const shape = templ.shape === 'box' || templ.shape === 'polygon' || templ.shape === 'circle' ? templ.shape : 'circle';
+      if (!Number.isFinite(1 / Number(emitter.rate))) {
+        errors.push(`Генератор ${emitter.id}: период выпуска должен быть конечным.`);
+        return;
+      }
+      if (!emitter.template || typeof emitter.template !== 'object') {
+        errors.push(`Генератор ${emitter.id}: шаблон повреждён.`);
+        return;
+      }
+      const templ = emitter.template as Record<string, unknown>;
+      if (templ.shape !== 'box' && templ.shape !== 'polygon' && templ.shape !== 'circle') {
+        errors.push(`Генератор ${emitter.id}: неизвестная форма шаблона.`);
+        return;
+      }
+      if (templ.kind !== 'static' && templ.kind !== 'dynamic') {
+        errors.push(`Генератор ${emitter.id}: неизвестный тип шаблона.`);
+        return;
+      }
+      const color = templ.color as Record<string, unknown> | undefined;
+      if (!color || !isByte(color.r) || !isByte(color.g) || !isByte(color.b)) {
+        errors.push(`Генератор ${emitter.id}: некорректный цвет шаблона.`);
+        return;
+      }
       const vertices: Array<{ x: number; y: number }> = [];
-      if (Array.isArray(templ.vertices)) {
-        templ.vertices.forEach((vertex, vertexIndex) => {
-          const parsed = readVec(vertex, `Генератор ${emitter.id} вершина ${vertexIndex}`, errors);
-          if (parsed) {
-            vertices.push(parsed);
-          }
-        });
+      if (!Array.isArray(templ.vertices)) {
+        errors.push(`Генератор ${emitter.id}: нет вершин шаблона.`);
+        return;
+      }
+      templ.vertices.forEach((vertex, vertexIndex) => {
+        const parsed = readVec(vertex, `Генератор ${emitter.id} вершина ${vertexIndex}`, errors);
+        if (parsed) {
+          vertices.push(parsed);
+        }
+      });
+      if (
+        !isFiniteNumber(templ.radius) ||
+        !isFiniteNumber(templ.halfWidth) ||
+        !isFiniteNumber(templ.halfHeight) ||
+        !isFiniteNumber(templ.density) ||
+        !(Number(templ.density) > 0) ||
+        !isFiniteNumber(templ.friction) ||
+        Number(templ.friction) < 0 ||
+        !isFiniteNumber(templ.restitution) ||
+        Number(templ.restitution) < 0
+      ) {
+        errors.push(`Генератор ${emitter.id}: некорректная геометрия или материал шаблона.`);
+        return;
+      }
+      if (templ.shape === 'circle' && !(Number(templ.radius) >= MIN_CIRCLE_RADIUS && Number(templ.radius) <= 10000)) {
+        errors.push(`Генератор ${emitter.id}: радиус шаблона вне допустимого диапазона.`);
+        return;
+      }
+      if (
+        templ.shape === 'box' &&
+        (!(Number(templ.halfWidth) >= MIN_BOX_HALF && Number(templ.halfWidth) <= 10000) ||
+          !(Number(templ.halfHeight) >= MIN_BOX_HALF && Number(templ.halfHeight) <= 10000))
+      ) {
+        errors.push(`Генератор ${emitter.id}: размеры шаблона вне допустимого диапазона.`);
+        return;
+      }
+      if (templ.shape === 'polygon' && (vertices.length < 3 || vertices.length > 128)) {
+        errors.push(`Генератор ${emitter.id}: полигон шаблона должен иметь 3–128 вершин.`);
+        return;
+      }
+      if (typeof templ.sensor !== 'boolean' || typeof templ.contactEvents !== 'boolean') {
+        errors.push(`Генератор ${emitter.id}: у шаблона должны быть флаги sensor и contactEvents.`);
+        return;
+      }
+      if (typeof templ.showBorder !== 'boolean' || typeof templ.limitRotation !== 'boolean' || typeof templ.text !== 'string') {
+        errors.push(`Генератор ${emitter.id}: шаблон повреждён.`);
+        return;
+      }
+      if (templ.sensor === true && templ.contactEvents === true) {
+        errors.push(`Генератор ${emitter.id}: сенсор не может включать события столкновений.`);
+        return;
+      }
+      if (
+        !isFiniteNumber(templ.collisionLayers) ||
+        !Number.isInteger(templ.collisionLayers) ||
+        Number(templ.collisionLayers) < 0 ||
+        Number(templ.collisionLayers) > 65535
+      ) {
+        errors.push(`Генератор ${emitter.id}: слои столкновений шаблона должны быть целым числом от 0 до 65535.`);
+        return;
       }
       emitters.push({
         id: Number(emitter.id),
@@ -1271,26 +1347,26 @@ export function validateScene(value: unknown): { ok: true; document: SceneDocume
         speed: Number(emitter.speed),
         omega: Number(emitter.omega),
         ttlEnabled: Boolean(emitter.ttlEnabled),
-        ttlSeconds: isFiniteNumber(emitter.ttlSeconds) ? Number(emitter.ttlSeconds) : 0,
+        ttlSeconds: Number(emitter.ttlSeconds),
         maxAlive: Number(emitter.maxAlive),
         emitIntervalRemaining: Number(emitter.emitIntervalRemaining),
         template: {
-          shape,
-          kind: templ.kind === 'static' ? 'static' : 'dynamic',
-          color: (templ.color as { r: number; g: number; b: number }) ?? { r: 200, g: 200, b: 200 },
-          radius: isFiniteNumber(templ.radius) ? Number(templ.radius) : 0.2,
-          halfWidth: isFiniteNumber(templ.halfWidth) ? Number(templ.halfWidth) : 0.25,
-          halfHeight: isFiniteNumber(templ.halfHeight) ? Number(templ.halfHeight) : 0.25,
+          shape: templ.shape,
+          kind: templ.kind,
+          color: { r: Number(color.r), g: Number(color.g), b: Number(color.b) },
+          radius: Number(templ.radius),
+          halfWidth: Number(templ.halfWidth),
+          halfHeight: Number(templ.halfHeight),
           vertices,
-          showBorder: templ.showBorder !== false,
-          text: typeof templ.text === 'string' ? templ.text : '',
-          density: isFiniteNumber(templ.density) ? Number(templ.density) : 1,
-          friction: isFiniteNumber(templ.friction) ? Number(templ.friction) : 0.4,
-          restitution: isFiniteNumber(templ.restitution) ? Number(templ.restitution) : 0.1,
-          limitRotation: templ.limitRotation !== false,
-          collisionLayers: isFiniteNumber(templ.collisionLayers) ? Number(templ.collisionLayers) : 1,
-          sensor: templ.sensor === true,
-          contactEvents: templ.sensor === true ? false : templ.contactEvents === true,
+          showBorder: templ.showBorder,
+          text: templ.text,
+          density: Number(templ.density),
+          friction: Number(templ.friction),
+          restitution: Number(templ.restitution),
+          limitRotation: templ.limitRotation,
+          collisionLayers: Number(templ.collisionLayers),
+          sensor: templ.sensor,
+          contactEvents: templ.sensor === true ? false : templ.contactEvents,
         },
       });
     });

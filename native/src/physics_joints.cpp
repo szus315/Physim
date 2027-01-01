@@ -9,6 +9,7 @@
 #include <cmath>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace physim {
@@ -275,6 +276,33 @@ bool PhysicsWorld::destroyJoint(std::uint32_t id) {
   rebuildJointIndex();
   dropUnusedAngleTracks();
   return true;
+}
+
+void PhysicsWorld::destroyJoints(const std::vector<std::uint32_t>& jointIds) {
+  if (jointIds.empty()) {
+    return;
+  }
+  std::unordered_set<std::uint32_t> doomed(jointIds.begin(), jointIds.end());
+  std::vector<JointRecord> keptJoints;
+  std::vector<b2JointId> keptHandles;
+  keptJoints.reserve(joints_.size());
+  keptHandles.reserve(impl_->jointHandles.size());
+  for (std::size_t i = 0; i < joints_.size(); ++i) {
+    if (doomed.find(joints_[i].id) != doomed.end()) {
+      if (i < impl_->jointHandles.size() && b2Joint_IsValid(impl_->jointHandles[i])) {
+        b2DestroyJoint(impl_->jointHandles[i]);
+      }
+      continue;
+    }
+    keptJoints.push_back(joints_[i]);
+    if (i < impl_->jointHandles.size()) {
+      keptHandles.push_back(impl_->jointHandles[i]);
+    }
+  }
+  joints_.swap(keptJoints);
+  impl_->jointHandles.swap(keptHandles);
+  rebuildJointIndex();
+  dropUnusedAngleTracks();
 }
 
 namespace {

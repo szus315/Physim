@@ -7,6 +7,7 @@
 #include "physim/types.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <memory>
@@ -278,6 +279,8 @@ class Simulation {
   std::condition_variable waitCv_;
   std::atomic<bool> wakeFlag_{false};
   bool snapshotDirty_ = true;
+  bool topologyPending_ = false;
+  std::chrono::steady_clock::time_point lastTopologyPublish_{};
 
   double simTime_ = 0.0;
   std::uint64_t stepIndex_ = 0;

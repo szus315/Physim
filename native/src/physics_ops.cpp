@@ -533,10 +533,18 @@ bool PhysicsWorld::recreateBodyKeepingFigures(std::size_t index, bool limitRotat
   publishTransmissionPhases();
   SceneCapture capture;
   captureScene(capture);
-  if (index >= capture.bodies.size()) {
+  const std::uint32_t capturedId = staticBodies_[index].id;
+  const SceneBodyRecord* found = nullptr;
+  for (const SceneBodyRecord& body : capture.bodies) {
+    if (body.desc.id == capturedId) {
+      found = &body;
+      break;
+    }
+  }
+  if (!found) {
     return false;
   }
-  const SceneBodyRecord original = capture.bodies[index];
+  const SceneBodyRecord original = *found;
   SceneBodyRecord record = original;
   record.desc.limitRotation = record.figures.size() > 1 ? true : (record.desc.shape == ShapeKind::Circle ? limitRotation : true);
   const double keptAngle = continuousAngle(record.desc.id);
@@ -598,10 +606,18 @@ bool PhysicsWorld::recreateCircleBody(std::size_t index, bool limitRotation) {
   }
   SceneCapture capture;
   captureScene(capture);
-  if (index >= capture.bodies.size()) {
+  const std::uint32_t capturedId = staticBodies_[index].id;
+  const SceneBodyRecord* found = nullptr;
+  for (const SceneBodyRecord& body : capture.bodies) {
+    if (body.desc.id == capturedId) {
+      found = &body;
+      break;
+    }
+  }
+  if (!found) {
     return false;
   }
-  const SceneBodyRecord original = capture.bodies[index];
+  const SceneBodyRecord original = *found;
   SceneBodyRecord record = original;
   record.desc.limitRotation = record.desc.shape == ShapeKind::Circle ? limitRotation : true;
   if (record.figures.size() == 1) {

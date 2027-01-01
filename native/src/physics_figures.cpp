@@ -47,6 +47,20 @@ void PhysicsWorld::rebuildFigureIndex() {
   impl_->bodyFigureIds.clear();
   for (std::size_t i = 0; i < staticFigures_.size(); ++i) {
     impl_->figureToIndex[staticFigures_[i].id] = i;
+  }
+  if (impl_->figureOrder.size() == staticFigures_.size()) {
+    for (std::uint32_t figureId : impl_->figureOrder) {
+      const auto it = impl_->figureToIndex.find(figureId);
+      if (it == impl_->figureToIndex.end() || it->second >= staticFigures_.size()) {
+        continue;
+      }
+      impl_->bodyFigureIds[staticFigures_[it->second].bodyId].push_back(figureId);
+    }
+    return;
+  }
+  impl_->figureOrder.clear();
+  for (std::size_t i = 0; i < staticFigures_.size(); ++i) {
+    impl_->figureOrder.push_back(staticFigures_[i].id);
     impl_->bodyFigureIds[staticFigures_[i].bodyId].push_back(staticFigures_[i].id);
   }
 }
@@ -58,6 +72,7 @@ void PhysicsWorld::indexFigure(std::size_t figureIndex) {
   const FigureStaticDesc& figure = staticFigures_[figureIndex];
   impl_->figureToIndex[figure.id] = figureIndex;
   impl_->bodyFigureIds[figure.bodyId].push_back(figure.id);
+  impl_->figureOrder.push_back(figure.id);
 }
 
 void PhysicsWorld::syncNextFigureId() {
@@ -152,25 +167,26 @@ void PhysicsWorld::removeFiguresOfBody(std::uint32_t bodyId) {
   const BodyStaticDesc* body = findStaticBody(bodyId);
   const BodyKind kind = body ? body->kind : BodyKind::Dynamic;
   const bool kindKnown = body != nullptr;
-  std::vector<FigureStaticDesc> kept;
-  std::vector<std::vector<b2ShapeId>> keptShapes;
-  kept.reserve(staticFigures_.size());
-  keptShapes.reserve(impl_->figureShapes.size());
-  for (std::size_t i = 0; i < staticFigures_.size(); ++i) {
-    if (staticFigures_[i].bodyId == bodyId) {
-      noteFigureReporting(staticFigures_[i], -1, kind, kindKnown);
-      continue;
-    }
-    kept.push_back(staticFigures_[i]);
-    if (i < impl_->figureShapes.size()) {
-      keptShapes.push_back(impl_->figureShapes[i]);
-    } else {
-      keptShapes.emplace_back();
+  std::vector<std::uint32_t> doomed = bodyFigureIds(bodyId);
+  for (std::uint32_t figureId : doomed) {
+    const FigureStaticDesc* figure = findFigure(figureId);
+    if (figure) {
+      noteFigureReporting(*figure, -1, kind, kindKnown);
     }
   }
-  staticFigures_.swap(kept);
-  impl_->figureShapes.swap(keptShapes);
-  rebuildFigureIndex();
+  std::vector<std::size_t> indices;
+  indices.reserve(doomed.size());
+  for (std::uint32_t figureId : doomed) {
+    const auto it = impl_->figureToIndex.find(figureId);
+    if (it != impl_->figureToIndex.end()) {
+      indices.push_back(it->second);
+    }
+  }
+  std::sort(indices.begin(), indices.end(), std::greater<std::size_t>());
+  for (std::size_t index : indices) {
+    swapRemoveFigureAt(index);
+  }
+  impl_->bodyFigureIds.erase(bodyId);
 }
 
 bool PhysicsWorld::attachFigureShapes(std::size_t figureIndex, b2BodyId bodyId) {
